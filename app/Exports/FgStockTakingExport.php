@@ -118,12 +118,21 @@ class FgStockTakingVarianceSheet implements FromArray, WithTitle, WithStyles, Wi
                     default => 'Pending',
                 };
 
-                $locationDisplay = '-';
-                if (floatval($calc['scanned_qty']) > 0.0001) {
-                    $locationDisplay = $scannedLocMap[$item->id] ?? ($item->storeLocation?->store_location ? ($item->storeLocation->store_location . ' - ' . (int)$calc['scanned_qty']) : '-');
-                }
+                $locationDisplay = \App\Http\Controllers\FgStockTakingController::resolveItemLocationDisplay($item, $scannedLocMap, $calc);
 
                 $masterBarcode = \App\Http\Controllers\FgStockTakingController::resolveMasterBarcode($item->art_no, $item->size, $item->sleeve_type, (int) $this->session->brand_id) ?: $item->sku;
+                if (!empty($masterBarcode) && (str_contains($masterBarcode, 'G') || preg_match('/^BC(1089|1091|1159|1161|1162|1163|1165)/', $masterBarcode))) {
+                    $cleanArt = trim(preg_replace('/\s*-\s*/', '-', (string)$item->art_no));
+                    $artDigits = preg_replace('/^[A-Za-z]+[-_]?(?=\d)/', '', $cleanArt);
+                    $artDigits = str_replace('-', '0', $artDigits);
+                    $artDigits = preg_replace('/[^A-Za-z0-9]/', '', $artDigits);
+                    $sizeCode = preg_replace('/[^A-Za-z0-9]/', '', (string)$item->size);
+                    $s = strtoupper(trim((string)$item->sleeve_type));
+                    $slvCode = (str_contains($s, 'HALF') || str_contains($s, 'H/S') || $s === 'H') ? '02' : '01';
+                    if (!empty($artDigits) && !empty($sizeCode)) {
+                        $masterBarcode = 'BC' . $artDigits . $sizeCode . $slvCode;
+                    }
+                }
 
                 $rows[] = [
                     $idx + 1,

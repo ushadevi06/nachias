@@ -138,8 +138,11 @@
                                     <tr>
                                         <td>{{ $index + 1 }}</td>
                                         <td>
-                                            <span class="fw-bold">{{ $item->item_name }}</span>
-                                            @if(!$isCanvasReceipt && $item->item_code && $item->item_code != $item->item_name)
+                                            @php
+                                                $displayTitle = !empty($item->description) ? $item->description : $item->item_name;
+                                            @endphp
+                                            <span class="fw-bold">{{ $displayTitle }}</span>
+                                            @if(!$isCanvasReceipt && $item->item_code && $item->item_code != $displayTitle)
                                                 <br><small class="text-muted">{{ $item->item_code }}</small>
                                             @endif
                                         </td>

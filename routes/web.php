@@ -959,3 +959,363 @@ Route::get('/run-permission-seeder', function () {
         '--class' => 'Database\\Seeders\\PermissionSeeder'
     ]);
 });
+
+Route::get('/sync-orderaxe-orders', function (\App\Services\OrderaxeService $orderaxeService) {
+    $rewind = request('rewind_days', 7);
+    $result = $orderaxeService->syncOrders(1000, $rewind);
+    return response()->json([
+        'status' => 'success',
+        'message' => 'Orderaxe Sync Completed',
+        'result' => $result
+    ]);
+});
+
+Route::get('/fix-formal-stock-barcodes', function () {
+    try {
+        $session = \App\Models\StockTakingSession::where('session_no', 'ST-20261114-013')->first();
+        if (!$session) {
+            return response()->json(['error' => 'Session ST-20261114-013 not found']);
+        }
+
+        $lotRows = \Illuminate\Support\Facades\DB::table('stock_taking_items')
+            ->where('session_id', $session->id)
+            ->where(function($q) {
+                $q->where('sku', 'like', '%G%')
+                  ->orWhere('sku', 'like', 'BC1089%')
+                  ->orWhere('sku', 'like', 'BC1091%')
+                  ->orWhere('sku', 'like', 'BC1159%')
+                  ->orWhere('sku', 'like', 'BC1161%')
+                  ->orWhere('sku', 'like', 'BC1162%')
+                  ->orWhere('sku', 'like', 'BC1163%')
+                  ->orWhere('sku', 'like', 'BC1165%');
+            })
+            ->get();
+
+        $details = [];
+        $updated = 0;
+
+        foreach ($lotRows as $lr) {
+            $cleanArt = trim(preg_replace('/\s*-\s*/', '-', (string)$lr->art_no));
+            $artDigits = preg_replace('/^[A-Za-z]+[-_]?(?=\d)/', '', $cleanArt);
+            $artDigits = str_replace('-', '0', $artDigits);
+            $artDigits = preg_replace('/[^A-Za-z0-9]/', '', $artDigits);
+
+            $sizeCode = preg_replace('/[^A-Za-z0-9]/', '', (string)$lr->size);
+            $s = strtoupper(trim((string)$lr->sleeve_type));
+            $slvCode = (str_contains($s, 'HALF') || str_contains($s, 'H/S') || $s === 'H') ? '02' : '01';
+
+            $standardBarcode = 'BC' . $artDigits . $sizeCode . $slvCode;
+
+            $details[] = [
+                'id' => $lr->id,
+                'art_no' => $lr->art_no,
+                'size' => $lr->size,
+                'sleeve' => $lr->sleeve_type,
+                'old_lot_sku' => $lr->sku,
+                'new_standard_barcode' => $standardBarcode
+            ];
+
+            if ($standardBarcode !== $lr->sku) {
+                // Check if standard barcode already exists in this session (avoid unique constraint violation)
+                $existingItem = \Illuminate\Support\Facades\DB::table('stock_taking_items')
+                    ->where('session_id', $session->id)
+                    ->where('sku', $standardBarcode)
+                    ->first();
+
+                if ($existingItem && $existingItem->id !== $lr->id) {
+                    // Merge quantities into existing row and delete lot row
+                    \Illuminate\Support\Facades\DB::table('stock_taking_items')
+                        ->where('id', $existingItem->id)
+                        ->update([
+                            'scanned_qty' => (float)$existingItem->scanned_qty + (float)$lr->scanned_qty,
+                            'system_qty' => (float)$existingItem->system_qty + (float)$lr->system_qty,
+                        ]);
+
+                    \Illuminate\Support\Facades\DB::table('stock_taking_scan_logs')
+                        ->where('session_id', $session->id)
+                        ->where('stock_taking_item_id', $lr->id)
+                        ->update([
+                            'stock_taking_item_id' => $existingItem->id,
+                            'barcode' => $standardBarcode
+                        ]);
+
+                    \Illuminate\Support\Facades\DB::table('stock_taking_items')->where('id', $lr->id)->delete();
+                } else {
+                    \Illuminate\Support\Facades\DB::table('stock_taking_items')
+                        ->where('id', $lr->id)
+                        ->update(['sku' => $standardBarcode]);
+                }
+
+                // Update stock_entry_items
+                try {
+                    \Illuminate\Support\Facades\DB::table('stock_entry_items')
+                        ->where('sku', $lr->sku)
+                        ->update(['sku' => $standardBarcode]);
+                } catch (\Throwable $e) {}
+
+                // Fix barcode_masters (handle unique constraint)
+                $existingBm = \Illuminate\Support\Facades\DB::table('barcode_masters')
+                    ->where('barcode_no', $standardBarcode)
+                    ->first();
+
+                if ($existingBm) {
+                    \Illuminate\Support\Facades\DB::table('barcode_masters')
+                        ->where('barcode_no', $lr->sku)
+                        ->delete();
+                } else {
+                    try {
+                        \Illuminate\Support\Facades\DB::table('barcode_masters')
+                            ->where('barcode_no', $lr->sku)
+                            ->update(['barcode_no' => $standardBarcode]);
+                    } catch (\Throwable $e) {}
+                }
+
+                $updated++;
+            }
+        }
+
+        // Clean any remaining lot barcodes directly in barcode_masters for Brand 5 (CASINO FORMAL)
+        $bmLots = \Illuminate\Support\Facades\DB::table('barcode_masters')
+            ->where('brand_id', $session->brand_id)
+            ->where(function($q) {
+                $q->where('barcode_no', 'like', '%G%')
+                  ->orWhere('barcode_no', 'like', 'BC1089%')
+                  ->orWhere('barcode_no', 'like', 'BC1091%')
+                  ->orWhere('barcode_no', 'like', 'BC1159%')
+                  ->orWhere('barcode_no', 'like', 'BC1161%')
+                  ->orWhere('barcode_no', 'like', 'BC1162%')
+                  ->orWhere('barcode_no', 'like', 'BC1163%')
+                  ->orWhere('barcode_no', 'like', 'BC1165%');
+            })
+            ->get();
+
+        $bmUpdated = 0;
+        foreach ($bmLots as $b) {
+            $cleanArt = trim(preg_replace('/\s*-\s*/', '-', (string)$b->art_no));
+            $artDigits = preg_replace('/^[A-Za-z]+[-_]?(?=\d)/', '', $cleanArt);
+            $artDigits = str_replace('-', '0', $artDigits);
+            $artDigits = preg_replace('/[^A-Za-z0-9]/', '', $artDigits);
+            $sizeCode = preg_replace('/[^A-Za-z0-9]/', '', (string)$b->size);
+            $s = strtoupper(trim((string)$b->sleeve_type));
+            $slvCode = (str_contains($s, 'HALF') || str_contains($s, 'H/S') || $s === 'H') ? '02' : '01';
+            $newBc = 'BC' . $artDigits . $sizeCode . $slvCode;
+
+            if ($newBc !== $b->barcode_no) {
+                $existing = \Illuminate\Support\Facades\DB::table('barcode_masters')->where('barcode_no', $newBc)->first();
+                if ($existing && $existing->id !== $b->id) {
+                    \Illuminate\Support\Facades\DB::table('barcode_masters')->where('id', $b->id)->delete();
+                } else {
+                    try {
+                        \Illuminate\Support\Facades\DB::table('barcode_masters')->where('id', $b->id)->update(['barcode_no' => $newBc]);
+                    } catch (\Throwable $e) {}
+                }
+                $bmUpdated++;
+            }
+        }
+
+        return response()->json([
+            'status' => 'success',
+            'message' => "Successfully updated {$updated} stock taking items and {$bmUpdated} barcode_masters rows to standard Article Barcodes!",
+            'total_lot_items_found' => $lotRows->count(),
+            'updated_count' => $updated,
+            'barcode_masters_updated' => $bmUpdated,
+            'details' => $details
+        ]);
+    } catch (\Throwable $e) {
+        return response()->json([
+            'status' => 'error',
+            'message' => $e->getMessage(),
+            'file' => $e->getFile(),
+            'line' => $e->getLine()
+        ], 500);
+    }
+});
+
+Route::get('/standardize-casino-white', function () {
+    try {
+        $brand = \Illuminate\Support\Facades\DB::table('brands')->where('brand_name', 'like', '%CASINO WHITE%')->first();
+        $brandId = $brand ? $brand->id : 7;
+        $whiteStyleId = 7; // WHITE
+
+        // 1. Update stock_entry_items
+        // For Full Sleeve: CW-PLN-FS, CW-PLN-F/S, CW-PLAIN, CW-WHT-F/S => CW-WHT-FS
+        $seiFsUpdated = \Illuminate\Support\Facades\DB::table('stock_entry_items')
+            ->where(function($q) use ($brandId) {
+                $q->where('brand_id', $brandId)
+                  ->orWhere('finished_item_code', 'like', 'CW-%');
+            })
+            ->where(function($q) {
+                $q->where('finished_item_code', 'CW-PLN-FS')
+                  ->orWhere('finished_item_code', 'CW-PLN-F/S')
+                  ->orWhere('finished_item_code', 'CW-PLAIN')
+                  ->orWhere('finished_item_code', 'CW-WHT-F/S')
+                  ->orWhere(function($sub) {
+                      $sub->where('finished_item_code', 'like', 'CW-%')
+                          ->where(function($s) {
+                              $s->where('sleeve_type', 'Full')
+                                ->orWhere('sleeve_type', 'FULL')
+                                ->orWhere('sleeve_type', 'F/S');
+                          })
+                          ->where('finished_item_code', '!=', 'CW-WHT-FS');
+                  });
+            })
+            ->update([
+                'finished_item_code' => 'CW-WHT-FS',
+                'style_id' => $whiteStyleId
+            ]);
+
+        // For Half Sleeve: CW-PLN-HS, CW-PLN-H/S, CW-WHT-H/S => CW-WHT-HS
+        $seiHsUpdated = \Illuminate\Support\Facades\DB::table('stock_entry_items')
+            ->where(function($q) use ($brandId) {
+                $q->where('brand_id', $brandId)
+                  ->orWhere('finished_item_code', 'like', 'CW-%');
+            })
+            ->where(function($q) {
+                $q->where('finished_item_code', 'CW-PLN-HS')
+                  ->orWhere('finished_item_code', 'CW-PLN-H/S')
+                  ->orWhere('finished_item_code', 'CW-WHT-H/S')
+                  ->orWhere(function($sub) {
+                      $sub->where('finished_item_code', 'like', 'CW-%')
+                          ->where(function($s) {
+                              $s->where('sleeve_type', 'Half')
+                                ->orWhere('sleeve_type', 'HALF')
+                                ->orWhere('sleeve_type', 'H/S');
+                          })
+                          ->where('finished_item_code', '!=', 'CW-WHT-HS');
+                  });
+            })
+            ->update([
+                'finished_item_code' => 'CW-WHT-HS',
+                'style_id' => $whiteStyleId
+            ]);
+
+        // Ensure all remaining Casino White items have style_id = 7
+        $seiStyleUpdated = \Illuminate\Support\Facades\DB::table('stock_entry_items')
+            ->where(function($q) use ($brandId) {
+                $q->where('brand_id', $brandId)
+                  ->orWhere('finished_item_code', 'like', 'CW-%');
+            })
+            ->where('style_id', '!=', $whiteStyleId)
+            ->update(['style_id' => $whiteStyleId]);
+
+        // Fix any remaining Casino White rows where finished_item_code is NULL or empty
+        $seiEmptyFsUpdated = \Illuminate\Support\Facades\DB::table('stock_entry_items')
+            ->where('brand_id', $brandId)
+            ->where(function($q) {
+                $q->whereNull('finished_item_code')
+                  ->orWhere('finished_item_code', '');
+            })
+            ->where(function($q) {
+                $q->where('sleeve_type', 'Full')
+                  ->orWhere('sleeve_type', 'FULL')
+                  ->orWhere('sleeve_type', 'F/S')
+                  ->orWhere('sku', 'like', '%01');
+            })
+            ->update([
+                'finished_item_code' => 'CW-WHT-FS',
+                'style_id' => $whiteStyleId
+            ]);
+
+        $seiEmptyHsUpdated = \Illuminate\Support\Facades\DB::table('stock_entry_items')
+            ->where('brand_id', $brandId)
+            ->where(function($q) {
+                $q->whereNull('finished_item_code')
+                  ->orWhere('finished_item_code', '');
+            })
+            ->where(function($q) {
+                $q->where('sleeve_type', 'Half')
+                  ->orWhere('sleeve_type', 'HALF')
+                  ->orWhere('sleeve_type', 'H/S')
+                  ->orWhere('sku', 'like', '%02');
+            })
+            ->update([
+                'finished_item_code' => 'CW-WHT-HS',
+                'style_id' => $whiteStyleId
+            ]);
+
+        // 2. Update barcode_masters
+        $bmFsUpdated = \Illuminate\Support\Facades\DB::table('barcode_masters')
+            ->where('brand_id', $brandId)
+            ->where(function($q) {
+                $q->where('item_code', 'like', 'CW-PLN%')
+                  ->orWhere('item_code', 'like', 'CW-WHT-F%')
+                  ->orWhere('sleeve_type', 'F/S')
+                  ->orWhere('sleeve_type', 'Full')
+                  ->orWhere('sleeve_type', 'FULL');
+            })
+            ->update([
+                'item_code' => 'CW-WHT-FS',
+                'style_id' => $whiteStyleId
+            ]);
+
+        $bmHsUpdated = \Illuminate\Support\Facades\DB::table('barcode_masters')
+            ->where('brand_id', $brandId)
+            ->where(function($q) {
+                $q->where('item_code', 'like', 'CW-PLN-H%')
+                  ->orWhere('item_code', 'like', 'CW-WHT-H%')
+                  ->orWhere('sleeve_type', 'H/S')
+                  ->orWhere('sleeve_type', 'Half')
+                  ->orWhere('sleeve_type', 'HALF');
+            })
+            ->update([
+                'item_code' => 'CW-WHT-HS',
+                'style_id' => $whiteStyleId
+            ]);
+
+        $bmStyleUpdated = \Illuminate\Support\Facades\DB::table('barcode_masters')
+            ->where('brand_id', $brandId)
+            ->where('style_id', '!=', $whiteStyleId)
+            ->update(['style_id' => $whiteStyleId]);
+
+        // 3. Update stock_taking_items
+        $stFsUpdated = \Illuminate\Support\Facades\DB::table('stock_taking_items')
+            ->where('finished_item_code', 'like', 'CW-%')
+            ->where(function($q) {
+                $q->where('sleeve_type', 'Full')
+                  ->orWhere('sleeve_type', 'FULL')
+                  ->orWhere('finished_item_code', 'like', '%FS%')
+                  ->orWhere('finished_item_code', 'like', '%F/S%');
+            })
+            ->update([
+                'finished_item_code' => 'CW-WHT-FS',
+                'style_id' => $whiteStyleId,
+                'style_name' => 'WHITE'
+            ]);
+
+        $stHsUpdated = \Illuminate\Support\Facades\DB::table('stock_taking_items')
+            ->where('finished_item_code', 'like', 'CW-%')
+            ->where(function($q) {
+                $q->where('sleeve_type', 'Half')
+                  ->orWhere('sleeve_type', 'HALF')
+                  ->orWhere('finished_item_code', 'like', '%HS%')
+                  ->orWhere('finished_item_code', 'like', '%H/S%');
+            })
+            ->update([
+                'finished_item_code' => 'CW-WHT-HS',
+                'style_id' => $whiteStyleId,
+                'style_name' => 'WHITE'
+            ]);
+
+        return response()->json([
+            'status' => 'success',
+            'message' => 'Successfully standardized all CASINO WHITE records to style WHITE (id: 7) and finished item codes CW-WHT-FS / CW-WHT-HS!',
+            'stock_entry_items_full_updated' => $seiFsUpdated,
+            'stock_entry_items_half_updated' => $seiHsUpdated,
+            'stock_entry_items_style_updated' => $seiStyleUpdated,
+            'barcode_masters_full_updated' => $bmFsUpdated,
+            'barcode_masters_half_updated' => $bmHsUpdated,
+            'barcode_masters_style_updated' => $bmStyleUpdated,
+            'stock_taking_items_full_updated' => $stFsUpdated,
+            'stock_taking_items_half_updated' => $stHsUpdated,
+        ]);
+    } catch (\Throwable $e) {
+        return response()->json([
+            'status' => 'error',
+            'message' => $e->getMessage(),
+            'file' => $e->getFile(),
+            'line' => $e->getLine()
+        ], 500);
+    }
+});
+
+

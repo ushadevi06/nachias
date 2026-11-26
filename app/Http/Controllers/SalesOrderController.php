@@ -97,14 +97,13 @@ class SalesOrderController extends Controller
             $query = $this->buildSalesOrderQuery($request);
             $totalRecords = $query->count();
 
-            // Ordering
             if ($request->has('order')) {
                 $orderColumnIndex = $request->order[0]['column'];
                 $orderDirection = $request->order[0]['dir'];
                 
                 $columns = [
-                    0 => null, // checkbox
-                    1 => 'id', // DT_RowIndex
+                    0 => null,
+                    1 => 'id', 
                     2 => 'so_no',
                     3 => 'so_date',
                     4 => 'customer_id',
@@ -113,12 +112,12 @@ class SalesOrderController extends Controller
                     7 => 'sales_agent_id',
                     8 => 'status',
                     9 => 'total_amount',
-                    10 => null, // action
+                    10 => null, 
                 ];
                 
                 if (isset($columns[$orderColumnIndex]) && $columns[$orderColumnIndex] !== null) {
                     if (in_array($columns[$orderColumnIndex], ['customer_id', 'sales_agent_id'])) {
-                        $query->orderBy('id', 'desc'); // Fallback for related models
+                        $query->orderBy('id', 'desc'); 
                     } else {
                         $query->orderBy($columns[$orderColumnIndex], $orderDirection);
                     }
@@ -129,7 +128,6 @@ class SalesOrderController extends Controller
                 $query->orderBy('id', 'desc');
             }
 
-            // Pagination
             $start = $request->input('start', 0);
             $length = $request->input('length', 10);
             
@@ -828,7 +826,6 @@ class SalesOrderController extends Controller
         DB::beginTransaction();
         try {
             foreach ($orders as $so) {
-                // If closing: do not allow if already Dispatched, Cancelled, or Closed
                 if ($status === 'Closed') {
                     if (in_array($so->status, ['Dispatched', 'Cancelled', 'Closed'])) {
                         $skipped[] = "{$so->so_no} ({$so->status})";
@@ -980,14 +977,7 @@ class SalesOrderController extends Controller
 
     public function getFinishedItemDetails($code, $color_id)
     {
-        $stockItem = DB::table('stock_entry_items')
-            ->where('finished_item_code', $code)
-            ->where('color_id', $color_id)
-            ->where('stock_type', 'finished_goods')
-            ->whereNull('deleted_at')
-            ->select('item_id', 'art_no', 'size', 'price', 'uom_id', DB::raw('SUM(qty_in - qty_out) as balance'))
-            ->groupBy('item_id', 'art_no', 'size', 'price', 'uom_id')
-            ->first();
+        $stockItem = DB::table('stock_entry_items')->where('finished_item_code', $code)->where('color_id', $color_id)->where('stock_type', 'finished_goods')->whereNull('deleted_at')->select('item_id', 'art_no', 'size', 'price', 'uom_id', DB::raw('SUM(qty_in - qty_out) as balance'))->groupBy('item_id', 'art_no', 'size', 'price', 'uom_id')->first();
 
         if ($stockItem) {
             $item = Item::find($stockItem->item_id);
@@ -1009,6 +999,57 @@ class SalesOrderController extends Controller
         return response()->json(['success' => false, 'message' => 'Item not found in stock']);
     }
 
+    private function applyBrandPrefixFilter($query, $brandId)
+    {
+        if (empty($brandId)) {
+            return;
+        }
+        $brand = Brand::find($brandId);
+        if (!$brand || empty($brand->code)) {
+            return;
+        }
+        $bCode = strtoupper(trim($brand->code));
+        $query->where(function($q) use ($bCode) {
+            if ($bCode === 'CB') {
+                $q->where(function($sub) {
+                    $sub->where('stock_entry_items.finished_item_code', 'LIKE', 'CB-%')
+                        ->orWhere('stock_entry_items.finished_item_code', 'LIKE', 'CB -%');
+                })->where('stock_entry_items.finished_item_code', 'NOT LIKE', 'CBC-%');
+            } elseif ($bCode === 'CF') {
+                $q->where(function($sub) {
+                    $sub->where('stock_entry_items.finished_item_code', 'LIKE', 'CF-%')
+                        ->orWhere('stock_entry_items.finished_item_code', 'LIKE', 'CF -%');
+                })->where('stock_entry_items.finished_item_code', 'NOT LIKE', 'CFC-%');
+            } elseif ($bCode === 'CBC') {
+                $q->where(function($sub) {
+                    $sub->where('stock_entry_items.finished_item_code', 'LIKE', 'CBC-%')
+                        ->orWhere('stock_entry_items.finished_item_code', 'LIKE', 'CBC -%');
+                });
+            } elseif ($bCode === 'CFC') {
+                $q->where(function($sub) {
+                    $sub->where('stock_entry_items.finished_item_code', 'LIKE', 'CFC-%')
+                        ->orWhere('stock_entry_items.finished_item_code', 'LIKE', 'CFC -%');
+                });
+            } elseif ($bCode === 'CC') {
+                $q->where(function($sub) {
+                    $sub->where('stock_entry_items.finished_item_code', 'LIKE', 'CC-%')
+                        ->orWhere('stock_entry_items.finished_item_code', 'LIKE', 'CC -%');
+                })->where('stock_entry_items.finished_item_code', 'NOT LIKE', 'CFC-%')
+                  ->where('stock_entry_items.finished_item_code', 'NOT LIKE', 'CDC-%');
+            } elseif ($bCode === 'CDW' || $bCode === 'CD') {
+                $q->where(function($sub) {
+                    $sub->where('stock_entry_items.finished_item_code', 'LIKE', 'CDW-%')
+                        ->orWhere('stock_entry_items.finished_item_code', 'LIKE', 'CD-%');
+                });
+            } else {
+                $q->where(function($sub) use ($bCode) {
+                    $sub->where('stock_entry_items.finished_item_code', 'LIKE', "{$bCode}-%")
+                        ->orWhere('stock_entry_items.finished_item_code', 'LIKE', "{$bCode} -%");
+                });
+            }
+        });
+    }
+
     public function getFinishedItemStock(Request $request)
     {
         $code = $request->code;
@@ -1027,6 +1068,7 @@ class SalesOrderController extends Controller
                       $sq->select(DB::raw(1))->from('items')->whereColumn('items.id', 'stock_entry_items.item_id')->where('items.brand_id', $brandId);
                   });
             });
+            $this->applyBrandPrefixFilter($exactMatchQuery, $brandId);
         }
         if ($itemCode) {
             $exactMatchQuery->where('finished_item_code', $itemCode);
@@ -1060,6 +1102,7 @@ class SalesOrderController extends Controller
                 $q->where('stock_entry_items.brand_id', $brandId)
                   ->orWhere('items.brand_id', $brandId);
             });
+            $this->applyBrandPrefixFilter($query, $brandId);
         }
 
         if ($exactMatch) {
@@ -1096,8 +1139,19 @@ class SalesOrderController extends Controller
             }
         }
 
-        $items = $query->select('stock_entry_items.finished_item_code', 'stock_entry_items.color_id', 'stock_entry_items.item_id', 'stock_entry_items.art_no', 'stock_entry_items.size', 'stock_entry_items.price', 'stock_entry_items.uom_id', 'stock_entry_items.sleeve_type', 'stock_entry_items.sku', DB::raw('MAX(stock_entry_items.id) as stock_entry_item_id'), DB::raw('SUM(stock_entry_items.qty_in - stock_entry_items.qty_out) as balance'))
-            ->groupBy('stock_entry_items.finished_item_code', 'stock_entry_items.color_id', 'stock_entry_items.item_id', 'stock_entry_items.art_no', 'stock_entry_items.size', 'stock_entry_items.price', 'stock_entry_items.uom_id', 'stock_entry_items.sleeve_type', 'stock_entry_items.sku')->get();
+        $items = $query->select(
+            'stock_entry_items.finished_item_code',
+            'stock_entry_items.color_id',
+            'stock_entry_items.item_id',
+            'stock_entry_items.art_no',
+            'stock_entry_items.size',
+            DB::raw('MAX(stock_entry_items.price) as price'),
+            'stock_entry_items.uom_id',
+            'stock_entry_items.sleeve_type',
+            'stock_entry_items.sku',
+            DB::raw('MAX(stock_entry_items.id) as stock_entry_item_id'),
+            DB::raw('SUM(stock_entry_items.qty_in - stock_entry_items.qty_out) as balance')
+        )->groupBy('stock_entry_items.finished_item_code', 'stock_entry_items.color_id', 'stock_entry_items.item_id', 'stock_entry_items.art_no', 'stock_entry_items.size', 'stock_entry_items.uom_id', 'stock_entry_items.sleeve_type', 'stock_entry_items.sku')->get();
 
         if ($items->isNotEmpty()) {
             $first = $items->first();
@@ -1110,6 +1164,18 @@ class SalesOrderController extends Controller
             }
             
             $item = Item::find($target->item_id);
+            if (!$item && !empty($target->finished_item_code)) {
+                $item = Item::where('code', $target->finished_item_code)->first();
+            }
+            $brandName = '';
+            if ($item && $item->brand) {
+                $brandName = $item->brand->brand_name;
+            } elseif (!empty($target->brand_id)) {
+                $b = DB::table('brands')->where('id', $target->brand_id)->first();
+                if ($b) $brandName = $b->brand_name;
+            }
+            $itemName = $item ? $item->name : ($brandName ? $brandName . ' ' . ($target->art_no ?? '') : ($target->art_no ?? ''));
+
             $sizeStock = [];
             foreach ($items as $si) {
                 if ($si->finished_item_code === $target->finished_item_code) {
@@ -1132,7 +1198,6 @@ class SalesOrderController extends Controller
                 ];
             }
 
-            //05-08
             $api_color = 'A';
             if ($target->art_no) {
                 $parts = explode('-', (string)$target->art_no);
@@ -1145,12 +1210,11 @@ class SalesOrderController extends Controller
                 'success' => true,
                 'finished_item_code' => $target->finished_item_code,
                 'item_id' => $target->item_id,
-                'item_name' => $item ? $item->name : '',
-                'brand_name' => ($item && $item->brand) ? $item->brand->brand_name : '',
+                'item_name' => $itemName,
+                'brand_name' => $brandName,
                 'brand_cat_id' => $item ? $item->brand_category_id : null,
                 'stock_entry_item_id' => $target->stock_entry_item_id ?? $target->id,
                 'color_id' => $target->color_id,
-                // 05-08
                 'api_color' => $api_color,
                 'size' => $target->size,
                 'art_no' => $target->art_no,
@@ -1162,7 +1226,7 @@ class SalesOrderController extends Controller
                 'uom_id' => $target->uom_id,
                 'sleeve_type' => $target->sleeve_type,
                 'sku' => $target->sku,
-                'balance' => max(0, (float)$target->balance),
+                'balance' => max(0, (float)($sizeStock[$target->size] ?? $target->balance)),
                 'size_stock' => collect($sizeStock)->map(function ($stock) { return max(0, $stock); })->toArray()
             ]);
         }
@@ -1182,16 +1246,26 @@ class SalesOrderController extends Controller
                       ->orWhere('stock_entry_items.finished_item_code', $code);
                 })
                 ->whereNotNull('brands.brand_name')
-                ->select('brands.brand_name')
+                ->select('brands.brand_name', 'stock_entry_items.finished_item_code')
                 ->first();
 
-            if ($otherBrandItem && !empty($otherBrandItem->brand_name)) {
+            if ($otherBrandItem) {
+                $detectedBrandName = $otherBrandItem->brand_name;
+                if (!empty($otherBrandItem->finished_item_code)) {
+                    $prefix = strtoupper(trim(explode('-', $otherBrandItem->finished_item_code)[0]));
+                    $prefixBrand = Brand::where('code', $prefix)->first();
+                    if ($prefixBrand) {
+                        $detectedBrandName = $prefixBrand->brand_name;
+                    }
+                }
                 $selBrand = Brand::find($brandId);
                 $selBrandName = $selBrand ? $selBrand->brand_name : 'Selected Brand';
-                return response()->json([
-                    'success' => false,
-                    'message' => "Item belongs to '{$otherBrandItem->brand_name}', but current order brand is '{$selBrandName}'. Only items from '{$selBrandName}' can be added!"
-                ]);
+                if ($detectedBrandName !== $selBrandName) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => "Item belongs to '{$detectedBrandName}', but current order brand is '{$selBrandName}'. Only items from '{$selBrandName}' can be added!"
+                    ]);
+                }
             }
         }
 
@@ -1218,6 +1292,7 @@ class SalesOrderController extends Controller
                 $q->where('stock_entry_items.brand_id', $brandId)
                   ->orWhere('items.brand_id', $brandId);
             });
+            $this->applyBrandPrefixFilter($query, $brandId);
         }
 
         $results = $query->where(function ($query) use ($term) {
@@ -1233,14 +1308,16 @@ class SalesOrderController extends Controller
                 'brands.brand_name',
                 'stock_entry_items.art_no',
                 'stock_entry_items.size',
-                'stock_entry_items.price as fallback_price',
+                DB::raw('MAX(stock_entry_items.price) as fallback_price'),
                 'stock_entry_items.sleeve_type',
                 DB::raw('SUM(stock_entry_items.qty_in - stock_entry_items.qty_out) as balance')
-            )->groupBy('stock_entry_items.finished_item_code', 'stock_entry_items.sku', 'items.name', 'brands.brand_name', 'stock_entry_items.art_no', 'stock_entry_items.size', 'stock_entry_items.price', 'stock_entry_items.sleeve_type')->limit(20)->get();
+            )->groupBy('stock_entry_items.finished_item_code', 'stock_entry_items.sku', 'items.name', 'brands.brand_name', 'stock_entry_items.art_no', 'stock_entry_items.size', 'stock_entry_items.sleeve_type')->limit(20)->get();
 
         $formattedResults = [];
         foreach ($results as $item) {
-            $label = $item->finished_item_code . ' - ' . $item->item_name;
+            $codePart = $item->finished_item_code ?: $item->sku;
+            $namePart = $item->item_name ?: ($item->brand_name ? $item->brand_name . ' ' . ($item->art_no ?? '') : ($item->art_no ?? ''));
+            $label = $namePart ? ($codePart . ' - ' . $namePart) : $codePart;
             if ($item->sleeve_type) {
                 $label .= ' (' . $item->sleeve_type . ')';
             }
@@ -1264,11 +1341,11 @@ class SalesOrderController extends Controller
             $finalMrp = $itemPrice ? $itemPrice->selling_price : 0;
 
             $formattedResults[] = [
-                'id' => $item->finished_item_code,
+                'id' => $item->finished_item_code ?: $item->sku,
                 'label' => $label,
                 'value' => $item->sku ?: $item->finished_item_code,
                 'sku' => $item->sku,
-                'item_name' => $item->item_name,
+                'item_name' => $namePart,
                 'brand_name' => $item->brand_name,
                 'art_no' => $item->art_no,
                 'size' => $item->size,
@@ -1352,7 +1429,6 @@ class SalesOrderController extends Controller
         $monthParam = strtolower(trim((string)$request->query('month', 'july')));
         $dryRun = filter_var($request->query('dry_run', false), FILTER_VALIDATE_BOOLEAN);
 
-        // Normalize month
         $monthMap = [
             'july' => '2026-07',
             'jul' => '2026-07',
@@ -1403,7 +1479,6 @@ class SalesOrderController extends Controller
                 continue;
             }
 
-            // Extract order date from Orderaxe
             $orderDateMs = $ord['order_date'] ?? $ord['created_at'] ?? $ord['submitted_on'] ?? 0;
             if ($orderDateMs <= 0) {
                 continue;
@@ -1420,7 +1495,6 @@ class SalesOrderController extends Controller
 
             $monthMatched++;
 
-            // Find in local DB
             $existingSo = null;
             if ($orderNo) {
                 $existingSo = SalesOrder::where('order_no', $orderNo)->first();

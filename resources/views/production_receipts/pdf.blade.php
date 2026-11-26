@@ -147,7 +147,7 @@
                 <tr>
                     <td class="text-center">{{ $index + 1 }}</td>
                     <td>
-                        <strong>{{ $item->item_name }}</strong><br>
+                        <strong>{{ !empty($item->description) ? $item->description : $item->item_name }}</strong><br>
                         <small>{{ $item->item_code }}</small>
                         @if(!empty($item->art_no))
                             <small class="art-label">[ Art No: <span class="art-value">{{ $item->art_no }}</span> ]</small>

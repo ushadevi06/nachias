@@ -1449,7 +1449,7 @@ class JobCardEntryController extends Controller
                         $costPerPc = ($producedQty > 0) ? ($totalCost / $producedQty) : 0;
 
                         $matrixFgArtNo = !empty($matrix->fg_art_no) ? trim((string)$matrix->fg_art_no) : '';
-                        $effectiveArtNo = ($matrixFgArtNo !== '' && $matrixFgArtNo !== 'null' && $matrixFgArtNo !== 'NULL') ? $matrixFgArtNo : $artNo;
+                        $effectiveArtNo = preg_replace('/^([A-Za-z]+)-(\d)/', '$1$2', ($matrixFgArtNo !== '' && $matrixFgArtNo !== 'null' && $matrixFgArtNo !== 'NULL') ? $matrixFgArtNo : $artNo);
 
                         $isStringArtNo = false;
                         $cleanedArtNo = '';
@@ -1471,8 +1471,7 @@ class JobCardEntryController extends Controller
                             $formattedSuffix = str_pad($suffix, 2, '0', STR_PAD_LEFT);
 
                             if ($numericBase === '') {
-                                $noPrefix = preg_replace('/^[a-zA-Z]+/', '', $jobCard->job_card_no ?? '0000');
-                                $numericBase = preg_replace('/[^A-Za-z0-9]/', '', $noPrefix);
+                                throw new \Exception("Art No is required to generate barcodes! Please enter a valid Art No in Fabric / Article details.");
                             }
                             $formattedSize = "00"; 
                             $sleeveCode = "00";
@@ -4353,7 +4352,7 @@ class JobCardEntryController extends Controller
             $artNo = trim($issueItem->rawMaterial->code);
         }
 
-        $artNo = $isValidArt($artNo) ? $artNo : '-';
+        $artNo = preg_replace('/^([A-Za-z]+)-(\d)/', '$1$2', $isValidArt($artNo) ? $artNo : '-');
         $isStringArtNo = false;
         $cleanedArtNo = '';
         if ($artNo && $artNo !== '-') {
@@ -4375,11 +4374,7 @@ class JobCardEntryController extends Controller
             $formattedSuffix = str_pad($suffix, 2, '0', STR_PAD_LEFT);
 
             if ($numericBase === '') {
-                $noPrefix = preg_replace('/^[a-zA-Z]+/', '', $jobCard->job_card_no ?? '0000');
-                $numericBase = preg_replace('/[^A-Za-z0-9]/', '', $noPrefix);
-                if ($numericBase === '') {
-                    $numericBase = str_pad($jobCard->id ?? '1', 4, '0', STR_PAD_LEFT);
-                }
+                throw new \Exception("Cannot print barcode: Art No is missing or invalid for Job Card item (" . ($artNo ?: 'Empty Art No') . ").");
             }
         }
 
@@ -4641,7 +4636,7 @@ class JobCardEntryController extends Controller
             $artNo = trim($issueItem->rawMaterial->code);
         }
 
-        $artNo = $isValidArt($artNo) ? $artNo : '-';
+        $artNo = preg_replace('/^([A-Za-z]+)-(\d)/', '$1$2', $isValidArt($artNo) ? $artNo : '-');
 
         $priceRecord = null;
         if ($artNo && $artNo !== '-') {

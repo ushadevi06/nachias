@@ -35,7 +35,7 @@
                         </button>
                         <ul class="dropdown-menu dropdown-menu-end shadow">
                             <li>
-                                <a class="dropdown-item d-flex align-items-center py-2" href="javascript:void(0)" id="export_excel_link">
+                                <a class="dropdown-item d-flex align-items-center py-2 btn-download-excel" href="javascript:void(0)" id="export_excel_link">
                                     <i class="ri ri-file-excel-line text-success fs-5 me-2"></i>
                                     <div>
                                         <div class="fw-semibold">Excel Format</div>
@@ -462,7 +462,7 @@ $(document).ready(function() {
                         ${qtyBadge}
                     </div>
                     <div class="small text-muted mt-1">
-                        ${escapeHtml(it.finished_item_code || it.item_name || it.style_name || '-')}${sleeveText} &bull; Size: <strong>${escapeHtml(it.size || '-')}</strong>${it.brand_name && it.brand_name !== '-' ? ' &bull; ' + escapeHtml(it.brand_name) : ''}
+                        <strong class="text-dark">${escapeHtml(it.finished_item_code || it.item_name || (it.art_no && it.art_no.startsWith('CFC') ? 'CFC-PLN-' + (it.sleeve_type && it.sleeve_type.toLowerCase().includes('half') ? 'HS' : 'FS') : (it.style_name || '-')))}</strong>${sleeveText} &bull; Size: <strong>${escapeHtml(it.size || '-')}</strong>${it.brand_name && it.brand_name !== '-' ? ' &bull; ' + escapeHtml(it.brand_name) : ''}
                     </div>
                 </button>
             `;
@@ -910,7 +910,7 @@ $(document).ready(function() {
                         </div>
                         <div class="text-muted small mb-2 fw-semibold">Download Stock Taking Reports:</div>
                         <div class="d-flex justify-content-center gap-2 mt-2">
-                            <a href="${baseUrl}/session/${currentSessionId}/export" class="btn btn-success">
+                            <a href="${baseUrl}/session/${currentSessionId}/export" class="btn btn-success btn-download-excel">
                                 <i class="ri ri-file-excel-line me-1"></i> Download Excel
                             </a>
                             <a href="${baseUrl}/session/${currentSessionId}/pdf" target="_blank" class="btn btn-danger">
@@ -998,7 +998,7 @@ $(document).ready(function() {
                     name: 'finished_item_code',
                     defaultContent: '-',
                     render: function (data, type, r) {
-                        const displayName = r.finished_item_code || r.item_name || r.style_name || '-';
+                        const displayName = r.finished_item_code || r.item_name || (r.art_no && r.art_no.startsWith('CFC') ? 'CFC-PLN-' + (r.sleeve_type && r.sleeve_type.toLowerCase().includes('half') ? 'HS' : 'FS') : (r.style_name || '-'));
                         const sleeve = r.sleeve_type && r.sleeve_type !== '-' ? ' (' + escapeHtml(r.sleeve_type) + ')' : '';
                         return `${escapeHtml(displayName)}${sleeve}<br><small class="text-muted">Size: ${escapeHtml(r.size)}</small>`;
                     }
@@ -1593,6 +1593,80 @@ $(document).ready(function() {
 
     $('#modalStoreLocations').on('hidden.bs.modal', function () {
         refocusScanner();
+    });
+    $(document).on('click', '.btn-download-excel, #export_excel_link', function (e) {
+        e.preventDefault();
+        const url = $(this).attr('href');
+        const sessionNo = currentSessionNo || '';
+        if (!url || url === '#' || url.startsWith('javascript:')) return;
+
+        const $btn = $(this);
+        if ($btn.hasClass('downloading')) return;
+
+        $btn.addClass('downloading').css({'pointer-events': 'none', 'opacity': '0.5'});
+
+        Swal.fire({
+            title: 'Generating Excel Report...',
+            html: `
+                <div class="py-2 text-center">
+                    <div class="spinner-border text-success mb-3" style="width: 3.2rem; height: 3.2rem;" role="status">
+                        <span class="visually-hidden">Loading...</span>
+                    </div>
+                    <div class="fw-bold fs-6 text-dark mb-1">${sessionNo ? escapeHtml(sessionNo) : 'Stock Taking Report'}</div>
+                    <p class="text-muted small mb-2">Compiling SKUs, variance calculations, store locations & formulas...</p>
+                    <div class="badge bg-label-warning text-dark px-3 py-2" style="white-space: normal; line-height: 1.5;">
+                        <i class="ri ri-time-line me-1"></i> Large brands (5,000+ SKUs) may take 20–35 seconds.<br><strong>Please do not refresh or click again.</strong>
+                    </div>
+                </div>
+            `,
+            allowOutsideClick: false,
+            allowEscapeKey: false,
+            showConfirmButton: false
+        });
+
+        fetch(url)
+            .then(res => {
+                if (!res.ok) throw new Error('Export request failed');
+                let filename = (sessionNo ? sessionNo + '_StockTaking.xlsx' : 'StockTaking_Report.xlsx');
+                const disposition = res.headers.get('Content-Disposition');
+                if (disposition && disposition.indexOf('filename=') !== -1) {
+                    const matches = /filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/.exec(disposition);
+                    if (matches != null && matches[1]) {
+                        filename = matches[1].replace(/['"]/g, '');
+                    }
+                }
+                return res.blob().then(blob => ({ blob, filename }));
+            })
+            .then(({ blob, filename }) => {
+                const blobUrl = window.URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.style.display = 'none';
+                a.href = blobUrl;
+                a.download = filename;
+                document.body.appendChild(a);
+                a.click();
+                window.URL.revokeObjectURL(blobUrl);
+                document.body.removeChild(a);
+
+                Swal.fire({
+                    icon: 'success',
+                    title: 'Downloaded!',
+                    text: `${filename} downloaded successfully.`,
+                    timer: 2500,
+                    showConfirmButton: false
+                });
+            })
+            .catch(err => {
+                console.error('Download error:', err);
+                Swal.fire({
+                    icon: 'error',
+                    title: 'Download Failed',
+                    text: 'Unable to generate Excel report. Please try again or check server logs.'
+                });
+            })
+            .finally(() => {
+                $btn.removeClass('downloading').css({'pointer-events': 'auto', 'opacity': '1'});
+            });
     });
 });
 </script>

@@ -1556,9 +1556,9 @@ class ProductionReceiptController extends Controller
                     $sleeveCode = str_replace('/', '', $sleeve);
                     $fallbackCode = implode('-', array_filter([trim($brandCode), trim($styleCode), $sleeveCode], function($v) { return $v !== ''; }));
                     $itemCode = str_replace('/', '', $barcodeMaster && $barcodeMaster->item_code ? $barcodeMaster->item_code : $fallbackCode);
-                    $itemName = $brandName . ' ' . $styleName . ' ' . $sleeve;
+                    $itemName = $barcodeMaster && $barcodeMaster->item_name ? $barcodeMaster->item_name : trim($brandName . ' ' . $styleName . ' ' . $sleeve);
 
-                    if (!empty($fgArtNo)) {
+                    if (!empty($fgArtNo) && empty($styleName)) {
                         $styleCode = trim($fgArtNo);
                         $styleName = trim($fgArtNo);
                         $itemCode = str_replace('/', '', trim($fgArtNo));

@@ -933,10 +933,6 @@
                                         @if (!empty($openOrderItems))
                                             @foreach ($openOrderItems as $index => $row)
                                                 @php
-                                                    /* $displayName = !empty($row->finished_item_code) ? $row->finished_item_code : ($row->sku ?? '');
-                                                if (!empty($row->item_name)) {
-                                                    $displayName .= ' - ' . $row->item_name;
-                                                } */
                                                     $displayName = !empty($row->brand_name)
                                                         ? $row->brand_name . ' '
                                                         : (!empty($row->finished_item_code)
@@ -1764,43 +1760,66 @@
             var rawSoIds = @json(old('so_ids', isset($invoice) && $invoice->so_ids ? (json_decode($invoice->so_ids, true) ?: []) : []));
             var preselectedSoIds = Array.isArray(rawSoIds) ? rawSoIds.map(String) : (rawSoIds ? [String(rawSoIds)] : []);
 
-            if (preselectedCustomer) {
+            window.loadCustomerSalesOrders = function(keepSelected = false) {
+                var customerId = $('#customer_id').val();
+                var brandId = $('#brand_id').val();
+                var soSelect = $('#so_ids');
+
+                if (!customerId) {
+                    soSelect.empty().val(null).trigger('change.select2');
+                    window.availableSOItems = [];
+                    return;
+                }
+
+                var currentVal = soSelect.val();
+                var currentSelected = keepSelected
+                    ? ((Array.isArray(currentVal) && currentVal.length > 0) ? currentVal.map(String) : preselectedSoIds)
+                    : [];
+
                 $.ajax({
                     url: "{{ url('sales_invoices/get-customer-sales-orders') }}",
                     type: "GET",
                     data: {
-                        customer_id: preselectedCustomer,
+                        customer_id: customerId,
+                        brand_id: brandId,
                         invoice_id: "{{ isset($invoice) ? $invoice->id : '' }}"
                     },
                     success: function(response) {
                         if (response.success) {
-                            var soSelect = $('#so_ids');
-                            var currentVal = soSelect.val();
-                            var currentSelected = (Array.isArray(currentVal) && currentVal.length > 0)
-                                ? currentVal.map(String)
-                                : preselectedSoIds;
                             soSelect.empty();
+                            if (response.customer_transport_name) {
+                                $('#transporter_name').val(response.customer_transport_name);
+                            }
+                            var validSelected = [];
                             $.each(response.data, function(index, so) {
-                                var selected = currentSelected.includes(so.id.toString());
+                                var isSel = currentSelected.includes(so.id.toString());
+                                if (isSel) validSelected.push(so.id.toString());
                                 soSelect.append(new Option(
                                     so.so_no + ' (Pending: ' + so.pending_qty + ')',
                                     so.id,
-                                    selected,
-                                    selected
+                                    isSel,
+                                    isSel
                                 ));
                             });
                             @if((isset($invoice) || old('so_ids')) && isset($saleOrders))
                                 @foreach($saleOrders as $existingSo)
                                     if (!soSelect.find('option[value="{{ $existingSo->id }}"]').length) {
                                         var isSel = currentSelected.includes("{{ $existingSo->id }}");
-                                        soSelect.append(new Option("{{ $existingSo->so_no }}", "{{ $existingSo->id }}", isSel, isSel));
+                                        if (isSel) {
+                                            validSelected.push("{{ $existingSo->id }}");
+                                            soSelect.append(new Option("{{ $existingSo->so_no }}", "{{ $existingSo->id }}", true, true));
+                                        }
                                     }
                                 @endforeach
                             @endif
-                            soSelect.val(currentSelected).trigger('change.select2');
+                            soSelect.val(validSelected).trigger('change.select2');
                         }
                     }
                 });
+            };
+
+            if (preselectedCustomer) {
+                window.loadCustomerSalesOrders(true);
 
                 if (preselectedSoIds.length > 0) {
                     $.ajax({
@@ -1853,37 +1872,8 @@
 
 
             $('#customer_id').on('change', function() {
-                var customerId = $(this).val();
-                var soSelect = $('#so_ids');
-                soSelect.empty().val(null).trigger('change.select2');
-                window.availableSOItems = [];
-
-                if (customerId) {
-                    $.ajax({
-                        url: "{{ url('sales_invoices/get-customer-sales-orders') }}",
-                        type: "GET",
-                        data: {
-                            customer_id: customerId,
-                            invoice_id: "{{ isset($invoice) ? $invoice->id : '' }}"
-                        },
-                        success: function(response) {
-                            if (response.success) {
-                                soSelect.empty();
-                                if (response.customer_transport_name) {
-                                    $('#transporter_name').val(response.customer_transport_name);
-                                }
-                                $.each(response.data, function(index, so) {
-                                    soSelect.append(new Option(
-                                        so.so_no + ' (Pending: ' + so.pending_qty + ')',
-                                        so.id,
-                                        false,
-                                        false
-                                    ));
-                                });
-                                soSelect.val(null).trigger('change.select2');
-                            }
-                        }
-                    });
+                if (typeof window.loadCustomerSalesOrders === 'function') {
+                    window.loadCustomerSalesOrders(false);
                 }
             });
 
@@ -3451,8 +3441,6 @@
             }
 
             let index = parseInt($('#openOrderItemIndex').val()) || 0;
-            /* let displayName = res.finished_item_code || res.sku || '';
-            if (res.item_name) displayName += ' - ' + res.item_name; */
             let displayName = res.brand_name ? res.brand_name + ' ' : (res.finished_item_code || res.sku || '');
 
             let isMissingPrice = (res.is_price_from_master === false || res.price_converted_from_mrp);
@@ -4061,6 +4049,9 @@
 
         $('#brand_id').on('change', function() {
             updateInvoiceNo();
+            if (typeof window.loadCustomerSalesOrders === 'function') {
+                window.loadCustomerSalesOrders(false);
+            }
         });
 
         $('input[name="inv_date"]').on('change input', function() {

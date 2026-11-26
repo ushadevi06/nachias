@@ -14,8 +14,14 @@
         "bold": "roboto_condensed_bold_82a9d85f664ba905ac11c5ca9abd1e65"
     },
     "montserrat": {
-        "normal": "D:\\xampp\\htdocs\\nachias\\storage\\fonts\/montserrat_normal_cfd2d9d68275e71ef7ea0a3cb86eeb6c",
-        "bold": "montserrat_bold_eb871046dfe8cd9629b4499fcabfcf3c"
+        "normal": "D:\/xampp\/htdocs\/nachias\/storage\/fonts\/montserrat_normal_6133d7c8d5fdd8fe64037534b7bb99e0",
+        "bold": "D:\/xampp\/htdocs\/nachias\/storage\/fonts\/montserrat_bold_cf3a2eaec658aed131fe6a8cc3cb19ca",
+        "600": "D:\/xampp\/htdocs\/nachias\/storage\/fonts\/montserrat_600_bef57ba1c2f4d8e08058e9e3377af8fb",
+        "500": "D:\/xampp\/htdocs\/nachias\/storage\/fonts\/montserrat_500_af37bf893061c3cdadab069f65420975",
+        "800": "D:\/xampp\/htdocs\/nachias\/storage\/fonts\/montserrat_800_171fa2772645ee97739d3d2143cdefcd",
+        "900": "D:\/xampp\/htdocs\/nachias\/storage\/fonts\/montserrat_900_3d024975ee7c4a295413256237711698",
+        "italic": "D:\/xampp\/htdocs\/nachias\/storage\/fonts\/montserrat_normal_6133d7c8d5fdd8fe64037534b7bb99e0",
+        "bold_italic": "D:\/xampp\/htdocs\/nachias\/storage\/fonts\/montserrat_bold_cf3a2eaec658aed131fe6a8cc3cb19ca"
     },
     "montserratblack": {
         "normal": "montserratblack_normal_3d11ff2578dcdf4c78958dfaaa5f3536"

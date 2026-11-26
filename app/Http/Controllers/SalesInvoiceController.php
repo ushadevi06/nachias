@@ -1100,17 +1100,24 @@ class SalesInvoiceController extends Controller
                 ->orWhere(function($q) use ($invoice) {
                     $q->where('customer_id', $invoice->customer_id)
                       ->whereIn('status', ['Approved', 'Dispatched']);
+                    if (!empty($invoice->brand_id)) {
+                        $q->where('brand_id', $invoice->brand_id);
+                    }
                 })
                 ->orderBy('id', 'desc')
                 ->get();
         } else {
             $oldCustomer = old('customer_id');
+            $oldBrand = old('brand_id');
             $oldSoIds = old('so_ids', []);
             if ($oldCustomer || !empty($oldSoIds)) {
-                $saleOrders = SalesOrder::where(function($q) use ($oldCustomer, $oldSoIds) {
+                $saleOrders = SalesOrder::where(function($q) use ($oldCustomer, $oldBrand, $oldSoIds) {
                     if ($oldCustomer) {
                         $q->where('customer_id', $oldCustomer)
                           ->whereIn('status', ['Approved', 'Dispatched']);
+                        if (!empty($oldBrand)) {
+                            $q->where('brand_id', $oldBrand);
+                        }
                     }
                     if (!empty($oldSoIds)) {
                         $q->orWhereIn('id', (array)$oldSoIds);
@@ -1221,11 +1228,24 @@ class SalesInvoiceController extends Controller
     {
         $customerId = $request->customer_id;
         $currentInvoiceId = $request->invoice_id ?? null;
+        $brandId = $request->brand_id ?? null;
         if (!$customerId) {
             return response()->json(['success' => false, 'message' => 'Customer ID required']);
         }
 
-        $saleOrders = SalesOrder::with(['items'])->where('customer_id', $customerId)->whereIn('status', ['Approved', 'Dispatched'])->orderBy('id', 'desc')->get();
+        $query = SalesOrder::with(['items'])->where('customer_id', $customerId)->whereIn('status', ['Approved', 'Dispatched']);
+        if (!empty($brandId)) {
+            $query->where(function($q) use ($brandId) {
+                $q->where('brand_id', $brandId)
+                  ->orWhere(function($sub) use ($brandId) {
+                      $sub->whereNull('brand_id')
+                          ->whereHas('items.item', function($iq) use ($brandId) {
+                              $iq->where('brand_id', $brandId);
+                          });
+                  });
+            });
+        }
+        $saleOrders = $query->orderBy('id', 'desc')->get();
         $soItemInvoiced = $this->getCustomerPendingItems($customerId, $currentInvoiceId);
 
         $data = $saleOrders->map(function($so) use ($soItemInvoiced) {

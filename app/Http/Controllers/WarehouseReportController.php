@@ -851,9 +851,15 @@ class WarehouseReportController extends Controller
         }
 
         if ($search) {
-            $stockQuery->where(function($q) use ($search, $sleeveNormalizedSql) {
+            $cleanSearch = trim(preg_replace('/\s*-\s*/', '-', $search));
+            $collapsedSearch = preg_replace('/[^a-zA-Z0-9]/', '', $search);
+            $stockQuery->where(function($q) use ($search, $cleanSearch, $collapsedSearch, $sleeveNormalizedSql) {
                 $q->where('stock_entry_items.art_no', 'like', "%{$search}%")
+                  ->orWhere('stock_entry_items.art_no', 'like', "%{$cleanSearch}%")
                   ->orWhere(DB::raw($sleeveNormalizedSql), 'like', "%{$search}%");
+                if ($collapsedSearch !== '') {
+                    $q->orWhereRaw("REPLACE(REPLACE(stock_entry_items.art_no, '-', ''), ' ', '') LIKE ?", ["%{$collapsedSearch}%"]);
+                }
             });
         }
         $stockQuery->groupBy('stock_entry_items.art_no', DB::raw('sleeve_type'))->havingRaw('SUM(stock_entry_items.qty_in - stock_entry_items.qty_out) > 0');
@@ -1294,9 +1300,15 @@ class WarehouseReportController extends Controller
         }
 
         if ($search) {
-            $query->where(function ($q) use ($search, $sleeveNormalizedSql) {
+            $cleanSearch = trim(preg_replace('/\s*-\s*/', '-', $search));
+            $collapsedSearch = preg_replace('/[^a-zA-Z0-9]/', '', $search);
+            $query->where(function ($q) use ($search, $cleanSearch, $collapsedSearch, $sleeveNormalizedSql) {
                 $q->where('stock_entry_items.art_no', 'like', "%{$search}%")
+                  ->orWhere('stock_entry_items.art_no', 'like', "%{$cleanSearch}%")
                   ->orWhere(DB::raw($sleeveNormalizedSql), 'like', "%{$search}%");
+                if ($collapsedSearch !== '') {
+                    $q->orWhereRaw("REPLACE(REPLACE(stock_entry_items.art_no, '-', ''), ' ', '') LIKE ?", ["%{$collapsedSearch}%"]);
+                }
             });
         }
 
@@ -5255,12 +5267,14 @@ class WarehouseReportController extends Controller
         $stockItemsQuery = DB::table('stock_entry_items')
             ->leftJoin('stock_entries', 'stock_entry_items.stock_entry_id', '=', 'stock_entries.id')
             ->leftJoin('styles', 'stock_entry_items.style_id', '=', 'styles.id')
+            ->leftJoin('store_locations', 'stock_entry_items.store_location_id', '=', 'store_locations.id')
             ->select(
                 'stock_entry_items.art_no',
                 DB::raw('MAX(stock_entry_items.finished_item_code) as finished_item_code'),
                 'stock_entry_items.size',
                 'stock_entry_items.sleeve_type',
                 DB::raw('MAX(styles.style_name) as style_name'),
+                DB::raw("COALESCE(NULLIF(GROUP_CONCAT(DISTINCT CASE WHEN (stock_entry_items.qty_in - stock_entry_items.qty_out) > 0 THEN store_locations.store_location END ORDER BY store_locations.store_location SEPARATOR ', '), ''), GROUP_CONCAT(DISTINCT store_locations.store_location ORDER BY store_locations.store_location SEPARATOR ', '), '-') as store_location"),
                 DB::raw('SUM(stock_entry_items.qty_in - stock_entry_items.qty_out) as current_stock')
             )
             ->where('stock_entry_items.stock_type', 'finished_goods')
@@ -5289,7 +5303,8 @@ class WarehouseReportController extends Controller
                   ->orWhere('stock_entry_items.finished_item_code', 'like', "%{$search}%")
                   ->orWhere('stock_entry_items.size', 'like', "%{$search}%")
                   ->orWhere('stock_entry_items.sleeve_type', 'like', "%{$search}%")
-                  ->orWhere('styles.style_name', 'like', "%{$search}%");
+                  ->orWhere('styles.style_name', 'like', "%{$search}%")
+                  ->orWhere('store_locations.store_location', 'like', "%{$search}%");
             });
         }
 
@@ -5538,6 +5553,87 @@ class WarehouseReportController extends Controller
         $totSalesReturn = 0;
         $totNetClosing = 0;
 
+        // Fetch physical locations from Stock Taking scan logs / open stock logs
+        $stLocMap = [];
+        $sessionQuery = DB::table('stock_taking_sessions as s')
+            ->whereExists(function($q) {
+                $q->select(DB::raw(1))->from('stock_taking_scan_logs as l')
+                  ->whereColumn('l.session_id', 's.id')
+                  ->whereIn('l.scan_status', ['matched', 'excess', 'duplicate']);
+            });
+
+        if ($brandId) {
+            $sessionQuery->where('s.brand_id', $brandId);
+        }
+        if ($warehouseId) {
+            $sessionQuery->where('s.warehouse_id', $warehouseId);
+        }
+
+        $latestSessionIds = $sessionQuery->orderByDesc('s.id')->pluck('s.id')->all();
+        if (!empty($latestSessionIds)) {
+            $targetSessionIds = $brandId ? [reset($latestSessionIds)] : $latestSessionIds;
+
+            $scanLogs = DB::table('stock_taking_scan_logs as l')
+                ->leftJoin('store_locations as sl', 'sl.id', '=', 'l.store_location_id')
+                ->whereIn('l.session_id', $targetSessionIds)
+                ->whereIn('l.scan_status', ['matched', 'excess', 'duplicate'])
+                ->whereNotNull('sl.store_location')
+                ->select(
+                    'l.art_no',
+                    'l.sleeve_type',
+                    'l.size',
+                    'sl.store_location',
+                    DB::raw('SUM(l.qty) as total_qty')
+                )
+                ->groupBy('l.art_no', 'l.sleeve_type', 'l.size', 'sl.store_location')
+                ->get();
+
+            foreach ($scanLogs as $row) {
+                $k = $makeKey($row->art_no, $row->sleeve_type, $row->size);
+                $sk = $makeSimpleKey($row->art_no, $row->size);
+                $qty = (float)$row->total_qty == (int)$row->total_qty ? (int)$row->total_qty : (float)$row->total_qty;
+                $badge = '<span class="badge bg-light text-dark border me-1 mb-1 d-inline-flex align-items-center gap-1" style="font-weight: 500; font-size: 0.75rem;"><i class="ri ri-map-pin-line text-muted"></i><span>' . htmlspecialchars($row->store_location) . '</span>' . ($qty > 0 ? '<span class="badge bg-primary text-white rounded-pill px-1" style="font-size: 0.65rem;">' . $qty . ' pcs</span>' : '') . '</span>';
+
+                $stLocMap[$k][$row->store_location] = $badge;
+                $stLocMap[$sk][$row->store_location] = $badge;
+            }
+        }
+
+        if (\Illuminate\Support\Facades\Schema::hasTable('open_stock_entry_logs')) {
+            $openQuery = DB::table('open_stock_entry_logs as o')
+                ->leftJoin('store_locations as sl', 'sl.id', '=', 'o.store_location_id')
+                ->whereNotNull('sl.store_location');
+
+            if ($brandId) {
+                $openQuery->where('o.brand_id', $brandId);
+            }
+            if ($warehouseId) {
+                $openQuery->where('o.warehouse_id', $warehouseId);
+            }
+
+            $openLogs = $openQuery->select(
+                'o.art_no',
+                'o.sleeve_type',
+                'o.size',
+                'sl.store_location',
+                DB::raw('SUM(o.qty) as total_qty')
+            )->groupBy('o.art_no', 'o.sleeve_type', 'o.size', 'sl.store_location')->get();
+
+            foreach ($openLogs as $row) {
+                $k = $makeKey($row->art_no, $row->sleeve_type, $row->size);
+                $sk = $makeSimpleKey($row->art_no, $row->size);
+                $qty = (float)$row->total_qty == (int)$row->total_qty ? (int)$row->total_qty : (float)$row->total_qty;
+                $badge = '<span class="badge bg-light text-dark border me-1 mb-1 d-inline-flex align-items-center gap-1" style="font-weight: 500; font-size: 0.75rem;"><i class="ri ri-map-pin-line text-muted"></i><span>' . htmlspecialchars($row->store_location) . '</span>' . ($qty > 0 ? '<span class="badge bg-primary text-white rounded-pill px-1" style="font-size: 0.65rem;">' . $qty . ' pcs</span>' : '') . '</span>';
+
+                if (!isset($stLocMap[$k][$row->store_location])) {
+                    $stLocMap[$k][$row->store_location] = $badge;
+                }
+                if (!isset($stLocMap[$sk][$row->store_location])) {
+                    $stLocMap[$sk][$row->store_location] = $badge;
+                }
+            }
+        }
+
         $allItems = [];
         foreach ($stockItems as $item) {
             $key = $makeKey($item->art_no, $item->sleeve_type, $item->size);
@@ -5573,11 +5669,21 @@ class WarehouseReportController extends Controller
                 ? '<a href="javascript:void(0)" onclick="drillDownToStockInwardSalesInvoices(event, ' . ($brandId ?: 'null') . ', \'' . $bNameSafe . '\', \'' . $artNoSafe . '\')" class="text-primary fw-bold text-decoration-underline" title="View Sales Invoices">' . number_format($sales, 0) . '</a>'
                 : '';
 
+            $stBadges = $stLocMap[$key] ?? ($stLocMap[$simpleKey] ?? null);
+            if ($stBadges && !empty($stBadges)) {
+                $locHtml = implode(' ', $stBadges);
+            } elseif (!empty($item->store_location) && $item->store_location !== '-') {
+                $locHtml = '<span class="badge bg-label-info font-monospace">' . htmlspecialchars($item->store_location) . '</span>';
+            } else {
+                $locHtml = '<span class="text-muted">-</span>';
+            }
+
             $allItems[] = [
                 'art_no' => '<strong>' . htmlspecialchars($item->art_no ?: '-') . '</strong>',
                 'item_name' => htmlspecialchars($item->finished_item_code ?: ($item->style_name ?: '-')),
                 'sleeve_type' => htmlspecialchars($item->sleeve_type ?: '-'),
                 'size' => htmlspecialchars($item->size ?: '-'),
+                'store_location' => $locHtml,
                 'op_stock' => $opStock > 0 ? number_format($opStock, 0) : '',
                 'inward' => $inward > 0 ? number_format($inward, 0) : '',
                 'sales' => $salesLink,

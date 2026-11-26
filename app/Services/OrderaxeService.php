@@ -69,6 +69,7 @@ class OrderaxeService
 
     public function syncOrders($limit = 1000, $rewindDays = null)
     {
+        $limit = (!empty($limit) && (int)$limit > 0) ? (int)$limit : 1000;
         $bufferDays = $rewindDays ? (int)$rewindDays : 7;
         
         $latestOrder = \App\Models\SalesOrder::whereNotNull('orderaxe_id')->orderBy('id', 'desc')->first();
@@ -92,6 +93,7 @@ class OrderaxeService
             }
 
             $maxTimestamp = $currentTimestamp;
+            $batchTimestamps = [];
             foreach ($orders as $orderData) {
                 $status = $this->processOrder($orderData);
                 if ($status === 'created') {
@@ -106,6 +108,7 @@ class OrderaxeService
                 $totalProcessed++;
 
                 $transMs = $orderData['transfer_to_erp_on'] ?? $orderData['submitted_on'] ?? $orderData['created_at'] ?? $orderData['order_date'] ?? 0;
+                $batchTimestamps[] = $transMs;
                 if ($transMs > $maxTimestamp) {
                     $maxTimestamp = $transMs;
                 }
@@ -118,7 +121,23 @@ class OrderaxeService
             if ($maxTimestamp <= $currentTimestamp) {
                 break;
             }
-            $currentTimestamp = $maxTimestamp + 1;
+
+            // Smart advance: Orderaxe returns max 5 items per call.
+            // If the batch ended with duplicate timestamps, advance only up to the timestamp before the duplicate cluster,
+            // so sibling orders in the same bulk millisecond are never skipped.
+            $lastTs = end($batchTimestamps);
+            $uniqueTimestamps = array_values(array_unique($batchTimestamps));
+            if (count($orders) >= 5 && count($uniqueTimestamps) > 1 && substr_count(implode(',', $batchTimestamps), (string)$lastTs) > 1) {
+                $secondHighest = $uniqueTimestamps[count($uniqueTimestamps) - 2];
+                $nextTimestamp = $secondHighest + 1;
+            } else {
+                $nextTimestamp = $maxTimestamp + 1;
+            }
+
+            if ($nextTimestamp <= $currentTimestamp) {
+                break;
+            }
+            $currentTimestamp = $nextTimestamp;
         }
 
         $syncCount = $createdCount + $updatedCount;

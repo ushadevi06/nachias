@@ -130,7 +130,7 @@ function drillDownToStockInwardSalesDetails(brandId, brandName) {
     $('#stockInwardSalesBreadcrumb').html(breadcrumbHtml).attr('style', 'display: flex !important;');
     
     var subFootHtml = `<tr class="fw-bold bg-light">
-        <th colspan="4" class="text-end fw-bold">TOTAL</th>
+        <th colspan="5" class="text-end fw-bold">TOTAL</th>
         <th class="text-center fw-bold text-primary" id="sub_total_op_stock">0</th>
         <th class="text-center fw-bold text-primary" id="sub_total_inward">0</th>
         <th class="text-center fw-bold text-primary" id="sub_total_sales">0</th>
@@ -150,6 +150,7 @@ function drillDownToStockInwardSalesDetails(brandId, brandName) {
         <th>Item Name</th>
         <th class="text-center">Sleeve</th>
         <th class="text-center">Size</th>
+        <th class="text-center">Store Location</th>
         <th class="text-center">Op.Stock</th>
         <th class="text-center">Inward</th>
         <th class="text-center">Sales</th>
@@ -176,16 +177,17 @@ function drillDownToStockInwardSalesDetails(brandId, brandName) {
             }
         },
         columns: [
-            { data: 'art_no', name: 'art_no', width: '15%' },
-            { data: 'item_name', name: 'item_name', width: '20%' },
-            { data: 'sleeve_type', name: 'sleeve_type', className: 'text-center', width: '10%' },
-            { data: 'size', name: 'size', className: 'text-center', width: '8%' },
-            { data: 'op_stock', name: 'op_stock', className: 'text-center', width: '9%' },
-            { data: 'inward', name: 'inward', className: 'text-center', width: '9%' },
-            { data: 'sales', name: 'sales', className: 'text-center', width: '9%' },
-            { data: 'closing', name: 'closing', className: 'text-center', width: '9%' },
-            { data: 'sales_return', name: 'sales_return', className: 'text-center', width: '9%' },
-            { data: 'net_closing', name: 'net_closing', className: 'text-center', width: '12%' }
+            { data: 'art_no', name: 'art_no', width: '13%' },
+            { data: 'item_name', name: 'item_name', width: '17%' },
+            { data: 'sleeve_type', name: 'sleeve_type', className: 'text-center', width: '8%' },
+            { data: 'size', name: 'size', className: 'text-center', width: '6%' },
+            { data: 'store_location', name: 'store_location', className: 'text-center', width: '10%' },
+            { data: 'op_stock', name: 'op_stock', className: 'text-center', width: '8%' },
+            { data: 'inward', name: 'inward', className: 'text-center', width: '8%' },
+            { data: 'sales', name: 'sales', className: 'text-center', width: '7%' },
+            { data: 'closing', name: 'closing', className: 'text-center', width: '7%' },
+            { data: 'sales_return', name: 'sales_return', className: 'text-center', width: '7%' },
+            { data: 'net_closing', name: 'net_closing', className: 'text-center', width: '9%' }
         ],
         dom: '<"row"<"col-sm-12 col-md-6"l><"col-sm-12 col-md-6 d-flex justify-content-center justify-content-md-end"f>>rt<"row"<"col-sm-12 col-md-6"i><"col-sm-12 col-md-6"p>>',
         lengthMenu: [10, 25, 50, 100],
@@ -205,12 +207,12 @@ function drillDownToStockInwardSalesDetails(brandId, brandName) {
                     return typeof i === 'string' ? i.replace(/<[^>]*>/g, '').replace(/[\₹,]/g, '').trim() * 1 : typeof i === 'number' ? i : 0;
                 };
                 var fmt = function (num) { return parseFloat(num || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 }); };
-                $('#sub_total_op_stock').html(fmt(api.column(4, { page: 'current' }).data().reduce(function(a,b){ return intVal(a)+intVal(b); }, 0)));
-                $('#sub_total_inward').html(fmt(api.column(5, { page: 'current' }).data().reduce(function(a,b){ return intVal(a)+intVal(b); }, 0)));
-                $('#sub_total_sales').html(fmt(api.column(6, { page: 'current' }).data().reduce(function(a,b){ return intVal(a)+intVal(b); }, 0)));
-                $('#sub_total_closing').html(fmt(api.column(7, { page: 'current' }).data().reduce(function(a,b){ return intVal(a)+intVal(b); }, 0)));
-                $('#sub_total_sales_return').html(fmt(api.column(8, { page: 'current' }).data().reduce(function(a,b){ return intVal(a)+intVal(b); }, 0)));
-                $('#sub_total_net_closing').html(fmt(api.column(9, { page: 'current' }).data().reduce(function(a,b){ return intVal(a)+intVal(b); }, 0)));
+                $('#sub_total_op_stock').html(fmt(api.column(5, { page: 'current' }).data().reduce(function(a,b){ return intVal(a)+intVal(b); }, 0)));
+                $('#sub_total_inward').html(fmt(api.column(6, { page: 'current' }).data().reduce(function(a,b){ return intVal(a)+intVal(b); }, 0)));
+                $('#sub_total_sales').html(fmt(api.column(7, { page: 'current' }).data().reduce(function(a,b){ return intVal(a)+intVal(b); }, 0)));
+                $('#sub_total_closing').html(fmt(api.column(8, { page: 'current' }).data().reduce(function(a,b){ return intVal(a)+intVal(b); }, 0)));
+                $('#sub_total_sales_return').html(fmt(api.column(9, { page: 'current' }).data().reduce(function(a,b){ return intVal(a)+intVal(b); }, 0)));
+                $('#sub_total_net_closing').html(fmt(api.column(10, { page: 'current' }).data().reduce(function(a,b){ return intVal(a)+intVal(b); }, 0)));
             }
         }
     });

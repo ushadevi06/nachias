@@ -1444,10 +1444,7 @@ $(document).ready(function () {
     function populateRowData($row, res) {
         if (!$row || !$row.length) return;
         
-        let displayName = res.finished_item_code;
-        if (res.item_name) {
-            displayName += ' - ' + res.item_name;
-        }
+        let displayName = res.finished_item_code || res.sku || '';
         $row.find('.stock-item-autocomplete').val(displayName);
         $row.find('.stock-item-select').val(res.sku || res.finished_item_code);
         $row.find('input[name*="[item_id]"]').val(res.item_id);
