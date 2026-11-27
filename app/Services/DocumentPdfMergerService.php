@@ -107,11 +107,7 @@ class DocumentPdfMergerService
                 'items.stockEntryItem.style',
                 'items.stockEntryItem.brand',
                 'items.stockEntryItem.uom',
-                'items.sleeve',
-                'items.mrp',
-                'items.size',
-                'items.unit',
-                'transportBooking'
+                'items.uom'
             ])->findOrFail($invoice);
         }
 
@@ -315,6 +311,240 @@ class DocumentPdfMergerService
 
         @unlink($tmpInv);
         @unlink($tmpDO);
+        foreach ($tmpAttachmentFiles as $tmpLrFile) {
+            @unlink($tmpLrFile);
+        }
+
+        return $fpdi->Output('S');
+    }
+
+    /**
+     * Generate Accounts Copy PDF:
+     * 1. Triplicate Copy of Tax Invoice
+     * 2. Attached LR Receipts on the last page (if any)
+     *
+     * @param int|SalesInvoice $invoice
+     * @return string Raw PDF binary string
+     */
+    public static function generateAccountsCopyPdf($invoice): string
+    {
+        if (is_numeric($invoice)) {
+            $invoice = SalesInvoice::with([
+                'brand',
+                'store',
+                'customer.state',
+                'customer.city',
+                'salesOrder.salesAgent',
+                'items' => function ($q) {
+                    $q->orderBy('art_no');
+                },
+                'items.brandCategory',
+                'items.item.uom',
+                'items.item.style',
+                'items.stockEntryItem.rawMaterial',
+                'items.stockEntryItem.style',
+                'items.stockEntryItem.brand',
+                'items.stockEntryItem.uom',
+                'items.uom'
+            ])->findOrFail($invoice);
+        }
+
+        $setting = Setting::with(['state', 'city'])->first();
+
+        // 1. Prepare Tax Invoice with TRIPLICATE copy only
+        $actualTaxTotal = !$invoice->other_state ? ((float)$invoice->cgst + (float)$invoice->sgst) : (float)$invoice->igst;
+        $totalInWords = function_exists('numberToWords') ? numberToWords($invoice->grand_total) : '';
+        $totalTaxInWords = function_exists('numberToWords') ? numberToWords($actualTaxTotal > 0 ? $actualTaxTotal : $invoice->tax_amount) : '';
+
+        // Compute Tax Summary
+        $taxSummary = [];
+        $isOtherState = (bool)($invoice->other_state ?? false);
+        foreach ($invoice->items as $item) {
+            $hsn = $item->hsn_code ?? ($item->item->hsn_code ?? '6205');
+            $taxableVal = (float)($item->taxable_value ?? ($item->quantity * $item->rate));
+            $taxRate = (float)($item->tax_rate ?? ($item->gst_rate ?? 5));
+            $halfRate = $taxRate / 2;
+
+            if (!isset($taxSummary[$hsn])) {
+                $taxSummary[$hsn] = [
+                    'hsn' => $hsn,
+                    'taxable_value' => 0,
+                    'cgst_rate' => $isOtherState ? 0 : $halfRate,
+                    'cgst_amount' => 0,
+                    'sgst_rate' => $isOtherState ? 0 : $halfRate,
+                    'sgst_amount' => 0,
+                    'igst_rate' => $isOtherState ? $taxRate : 0,
+                    'igst_amount' => 0,
+                ];
+            }
+            $taxSummary[$hsn]['taxable_value'] += $taxableVal;
+            if (!$isOtherState) {
+                $taxSummary[$hsn]['cgst_amount'] += ($taxableVal * $halfRate) / 100;
+                $taxSummary[$hsn]['sgst_amount'] += ($taxableVal * $halfRate) / 100;
+            } else {
+                $taxSummary[$hsn]['igst_amount'] += ($taxableVal * $taxRate) / 100;
+            }
+        }
+
+        $pdfType = 'pdf1';
+        $prevCopy = request()->query('copy');
+        request()->query->set('copy', 'TRIPLICATE');
+
+        $invView = (request()->query('template') === 'old' || request()->query('design') === 'old')
+            ? 'sales_invoice.pdf'
+            : 'sales_invoice.pdf_new';
+
+        $fontDir = storage_path('fonts');
+        if (!file_exists($fontDir)) {
+            @mkdir($fontDir, 0777, true);
+        }
+
+        $pdfInv = Pdf::loadView($invView, compact('invoice', 'setting', 'taxSummary', 'totalInWords', 'totalTaxInWords', 'pdfType'));
+        $pdfInv->setPaper('A4', 'portrait');
+        $invContent = $pdfInv->output();
+
+        if ($prevCopy !== null) {
+            request()->query->set('copy', $prevCopy);
+        } else {
+            request()->query->remove('copy');
+        }
+
+        // 2. Check if LR attachments exist
+        $hasLrImageCol = false;
+        try {
+            $hasLrImageCol = Schema::hasTable('transport_bookings') && Schema::hasColumn('transport_bookings', 'lr_image');
+        } catch (\Throwable $t) {
+            $hasLrImageCol = false;
+        }
+
+        $lrBookings = $hasLrImageCol
+            ? TransportBooking::where('sales_invoice_id', $invoice->id)
+                ->whereNotNull('lr_image')
+                ->where('lr_image', '!=', '')
+                ->orderBy('box_index')
+                ->orderBy('id')
+                ->get()
+            : collect();
+
+        // Also check invoice attachment_file if no transport_bookings lr_image
+        $invoiceAttachmentPath = null;
+        if ($lrBookings->isEmpty() && !empty($invoice->attachment_file)) {
+            $attClean = ltrim(str_replace('\\', '/', $invoice->attachment_file), '/');
+            $attCandidates = [
+                public_path('uploads/sales_invoices/attachments/' . $attClean),
+                base_path('public/uploads/sales_invoices/attachments/' . $attClean),
+            ];
+            foreach ($attCandidates as $cand) {
+                if (file_exists($cand) && is_file($cand)) {
+                    $invoiceAttachmentPath = $cand;
+                    break;
+                }
+            }
+        }
+
+        if ($lrBookings->isEmpty() && !$invoiceAttachmentPath) {
+            // No LR receipts attached, return Triplicate invoice directly
+            return $invContent;
+        }
+
+        // 3. Merge Triplicate with LR Attachment(s)
+        require_once app_path('Libraries/fpdf.php');
+        require_once app_path('Libraries/fpdi/src/autoload.php');
+
+        $tmpDir = storage_path('app/temp');
+        if (!is_dir($tmpDir)) {
+            @mkdir($tmpDir, 0777, true);
+        }
+
+        $uniq = uniqid('acc_merge_', true);
+        $tmpInv = $tmpDir . '/' . $uniq . '_inv.pdf';
+        file_put_contents($tmpInv, $invContent);
+
+        $fpdi = new Fpdi();
+        $count1 = $fpdi->setSourceFile($tmpInv);
+        for ($p = 1; $p <= $count1; $p++) {
+            $tpl = $fpdi->importPage($p);
+            $size = $fpdi->getTemplateSize($tpl);
+            $fpdi->AddPage($size['orientation'], [$size['width'], $size['height']]);
+            $fpdi->useTemplate($tpl);
+        }
+
+        $tmpAttachmentFiles = [];
+        $groupedAttachments = [];
+
+        if ($lrBookings->isNotEmpty()) {
+            foreach ($lrBookings as $tb) {
+                $imgPath = self::resolveLrImagePath($tb->lr_image);
+                if (!$imgPath) {
+                    continue;
+                }
+                if (!isset($groupedAttachments[$imgPath])) {
+                    $groupedAttachments[$imgPath] = [
+                        'path' => $imgPath,
+                        'lr_no' => $tb->lr_no ?: ($invoice->lr_no ?: '-'),
+                        'transport_name' => $tb->preferred_transport ?: ($invoice->transporter_name ?: '-'),
+                        'booking_date' => $tb->booking_date ? \Carbon\Carbon::parse($tb->booking_date)->format('d-m-Y') : ($invoice->tran_doc_date ? \Carbon\Carbon::parse($invoice->tran_doc_date)->format('d-m-Y') : '-'),
+                        'boxes' => [],
+                    ];
+                }
+                if (!empty($tb->box_number) && !in_array($tb->box_number, $groupedAttachments[$imgPath]['boxes'])) {
+                    $groupedAttachments[$imgPath]['boxes'][] = $tb->box_number;
+                }
+            }
+        } elseif ($invoiceAttachmentPath) {
+            $groupedAttachments[$invoiceAttachmentPath] = [
+                'path' => $invoiceAttachmentPath,
+                'lr_no' => $invoice->lr_no ?: '-',
+                'transport_name' => $invoice->transporter_name ?: '-',
+                'booking_date' => $invoice->tran_doc_date ? \Carbon\Carbon::parse($invoice->tran_doc_date)->format('d-m-Y') : '-',
+                'boxes' => [],
+            ];
+        }
+
+        foreach ($groupedAttachments as $att) {
+            $renderedViaBlade = false;
+            $attachment = [
+                'lr_no' => $att['lr_no'],
+                'transport_name' => $att['transport_name'],
+                'booking_date' => $att['booking_date'],
+                'box_numbers' => !empty($att['boxes']) ? implode(', ', $att['boxes']) : '1/1',
+                'image_data_uri' => null,
+            ];
+
+            if (view()->exists('sales_invoice.lr_attachment_pdf')) {
+                try {
+                    $imageDataUri = self::buildPdfImageDataUri($att['path']);
+                    if ($imageDataUri) {
+                        $attachment['image_data_uri'] = $imageDataUri;
+                        $pdfLr = Pdf::loadView('sales_invoice.lr_attachment_pdf', compact('invoice', 'setting', 'attachment'));
+                        $pdfLr->setPaper('A4', 'portrait');
+                        $tmpLr = $tmpDir . '/' . $uniq . '_lr_' . count($tmpAttachmentFiles) . '.pdf';
+                        file_put_contents($tmpLr, $pdfLr->output());
+                        $tmpAttachmentFiles[] = $tmpLr;
+
+                        $countLr = $fpdi->setSourceFile($tmpLr);
+                        for ($p = 1; $p <= $countLr; $p++) {
+                            $tpl = $fpdi->importPage($p);
+                            $size = $fpdi->getTemplateSize($tpl);
+                            $fpdi->AddPage($size['orientation'], [$size['width'], $size['height']]);
+                            $fpdi->useTemplate($tpl);
+                        }
+                        $renderedViaBlade = true;
+                    }
+                } catch (\Throwable $bladeEx) {
+                    Log::warning('Accounts copy LR attachment Blade PDF fallback triggered for Invoice #' . $invoice->id . ': ' . $bladeEx->getMessage());
+                }
+            }
+
+            if (!$renderedViaBlade) {
+                $tmpJpg = self::appendLrImagePageWithFpdi($fpdi, $invoice, $setting, $att, $tmpDir, $uniq . '_' . count($tmpAttachmentFiles));
+                if ($tmpJpg) {
+                    $tmpAttachmentFiles[] = $tmpJpg;
+                }
+            }
+        }
+
+        @unlink($tmpInv);
         foreach ($tmpAttachmentFiles as $tmpLrFile) {
             @unlink($tmpLrFile);
         }

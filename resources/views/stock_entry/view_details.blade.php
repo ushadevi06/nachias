@@ -76,6 +76,7 @@
                                         <thead class="bg-light">
                                             <tr>
                                                 <th>Material Name</th>
+                                                <th>Art No</th>
                                                 <th>Store Category</th>
                                                 <th>Style</th>
                                                 @if($hasStoreLocation)
@@ -91,6 +92,7 @@
                                             @foreach($stockEntry->stockEntryItems as $item)
                                             <tr>
                                                 <td>{{ $item->rawMaterial->name ?? ($item->finished_item_code ?: '-') }}</td>
+                                                <td><span class="badge bg-label-primary">{{ $item->art_no ?: ($item->grnEntryItem->art_no ?? '-') }}</span></td>
                                                 <td>{{ $item->storeCategory->category_name ?? ($item->rawMaterial->storeCategory->category_name ?? '-') }}{{ ($item->storeCategory && $item->storeCategory->code) ? ' (' . $item->storeCategory->code . ')' : '' }}</td>
                                                 <td>{{ $item->style->style_name ?? $item->grnEntryItem->purchaseInvoiceItem->style->style_name ?? $item->grnEntryItem->purchaseInvoiceItem->purchaseOrderItem->style->style_name ?? '-' }}</td>
                                                 @if($hasStoreLocation)
@@ -105,7 +107,7 @@
                                         </tbody>
                                         <tfoot>
                                             <tr>
-                                                 <th colspan="{{ $hasStoreLocation ? 5 : 4 }}" class="text-end">Total:</th>
+                                                 <th colspan="{{ $hasStoreLocation ? 6 : 5 }}" class="text-end">Total:</th>
                                                 <th class="text-success fw-bold">+{{ floatval($totalQtyIn) }}</th>
                                                 <th></th>
                                                 <th></th>

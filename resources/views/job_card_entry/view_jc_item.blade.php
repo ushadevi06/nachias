@@ -232,12 +232,31 @@
                                                 ) : null;
 
                                                 $styleObj = null;
-                                                if ($item->art_no) {
-                                                    $stockEntryItem = \App\Models\StockEntryItem::with('style')->where('art_no', $item->art_no)->whereNotNull('style_id')->first();
+                                                $artTrimmed = trim($item->art_no ?? '');
+                                                $issuedItem = $jobCard->issueItems?->first(function($ii) use ($item, $artTrimmed) {
+                                                    return ($ii->fabric_detail_id && $ii->fabric_detail_id == $item->id)
+                                                        || (trim($ii->art_no ?? '') !== '' && trim($ii->art_no ?? '') === $artTrimmed);
+                                                });
+                                                if (!$issuedItem && $jobCard->issueItems?->isNotEmpty()) {
+                                                    $issuedItem = $jobCard->issueItems->first();
+                                                }
+                                                if ($issuedItem && $issuedItem->stock_entry_item_id) {
+                                                    $sei = \App\Models\StockEntryItem::with('style')->find($issuedItem->stock_entry_item_id);
+                                                    $styleObj = $sei?->style;
+                                                }
+                                                if (!$styleObj && $item->art_no) {
+                                                    $stockEntryItem = \App\Models\StockEntryItem::with('style')->where('art_no', $item->art_no)->whereNotNull('style_id')->latest('id')->first();
                                                     $styleObj = $stockEntryItem?->style; 
                                                 }
                                                 if (!$styleObj) {
                                                     $styleObj = $matchingPOItem?->style ?? $allPOItems?->whereNotNull('style_id')->first()?->style;
+                                                }
+                                                // Convert STRIPED (STD) to CHECKED (CKD) because stripes are priced and categorized under CHECKED
+                                                if ($styleObj && (strtoupper(trim($styleObj->code ?? '')) === 'STD' || stripos($styleObj->style_name ?? '', 'STRIPED') !== false || ($styleObj->id ?? 0) == 4)) {
+                                                    $checkedStyle = \App\Models\Style::where('code', 'CKD')->orWhere('style_name', 'CHECKED')->first();
+                                                    if ($checkedStyle) {
+                                                        $styleObj = $checkedStyle;
+                                                    }
                                                 }
 
                                                 $styleCode = $styleObj?->code ?? '';

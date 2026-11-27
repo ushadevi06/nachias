@@ -520,19 +520,40 @@
 
                                                         $stockQty = 0;
                                                         if (isset($item->sku) && $item->sku) {
+                                                            $mainSkuCandidates = array_filter([$item->sku]);
+                                                            if (\Illuminate\Support\Facades\Schema::hasTable('barcode_aliases')) {
+                                                                $aliasOld = \Illuminate\Support\Facades\DB::table('barcode_aliases')->where('new_barcode', $item->sku)->pluck('old_barcode')->toArray();
+                                                                $aliasNew = \Illuminate\Support\Facades\DB::table('barcode_aliases')->where('old_barcode', $item->sku)->pluck('new_barcode')->toArray();
+                                                                $mainSkuCandidates = array_unique(array_merge($mainSkuCandidates, $aliasOld, $aliasNew));
+                                                            }
                                                             $stockQtyQuery = \Illuminate\Support\Facades\DB::table(
                                                                 'stock_entry_items',
                                                             )
-                                                                ->where(function ($q) use ($item) {
-                                                                    $q->where('sku', $item->sku)->orWhere(
-                                                                        'barcode',
-                                                                        $item->sku,
-                                                                    );
+                                                                ->where(function ($q) use ($item, $mainSkuCandidates) {
+                                                                    $q->whereIn('sku', $mainSkuCandidates)->orWhereIn('barcode', $mainSkuCandidates);
+                                                                    if (!empty($item->art_no) && !empty($item->size)) {
+                                                                        $q->orWhere(function($sub) use ($item) {
+                                                                            $sub->where('art_no', $item->art_no)->where('size', $item->size);
+                                                                        });
+                                                                    }
                                                                 })
                                                                 ->where('stock_type', 'finished_goods')
                                                                 ->whereNull('deleted_at');
+                                                            if (isset($item->art_no) && $item->art_no) {
+                                                                $stockQtyQuery->where('art_no', $item->art_no);
+                                                            }
                                                             if (isset($item->size) && $item->size) {
                                                                 $stockQtyQuery->where('size', $item->size);
+                                                            }
+                                                            if (!empty($sleeveType)) {
+                                                                $slvUpper = strtoupper(trim($sleeveType));
+                                                                if ($slvUpper === 'FS' || $slvUpper === 'F/S' || $slvUpper === 'FULL') {
+                                                                    $stockQtyQuery->whereIn('sleeve_type', ['FULL', 'Full', 'F/S', 'Fs', 'Full Sleeve', 'F/S Sleeve', 'FS']);
+                                                                } elseif ($slvUpper === 'HS' || $slvUpper === 'H/S' || $slvUpper === 'HALF') {
+                                                                    $stockQtyQuery->whereIn('sleeve_type', ['HALF', 'Half', 'H/S', 'Hs', 'Half Sleeve', 'H/S Sleeve', 'HS']);
+                                                                } else {
+                                                                    $stockQtyQuery->where('sleeve_type', $sleeveType);
+                                                                }
                                                             }
                                                             $stockQty =
                                                                 $stockQtyQuery->sum(
@@ -647,10 +668,7 @@
                                                             }
                                                         }
                                                         if (empty($rowObj->style_name) && !empty($rowObj->art_no)) {
-                                                            $matchedSe = \App\Models\StockEntryItem::where('art_no', $rowObj->art_no)
-                                                                ->whereNotNull('style_id')
-                                                                ->with('style')
-                                                                ->first();
+                                                            $matchedSe = \App\Models\StockEntryItem::where('art_no', $rowObj->art_no)->whereNotNull('style_id')->with('style')->first();
                                                             if ($matchedSe && $matchedSe->style) {
                                                                 $rowObj->style_name = $matchedSe->style->style_name;
                                                                 $rowObj->style_id = $matchedSe->style_id;
@@ -683,14 +701,82 @@
                                                                 $rowObj->art_no = $stockItem->art_no ?? '';
                                                                 $rowObj->size_name =
                                                                     $rowObj->size ?? ($stockItem->size ?? '');
-                                                                $rowObj->stock_qty =
-                                                                    $stockItem->qty_in -
-                                                                    ($stockItem->qty_out ?? 0) +
-                                                                    (float) ($rowObj->quantity ?? 0);
                                                             }
                                                         }
+
+                                                        $rowBrandId = !empty($rowObj->brand_id) && is_numeric($rowObj->brand_id) ? (int)$rowObj->brand_id : null;
+                                                        $masterSku = \App\Http\Controllers\FgStockTakingController::resolveMasterBarcode(
+                                                            $rowObj->art_no ?? null,
+                                                            (string)($rowObj->size_name ?? $rowObj->size ?? ''),
+                                                            $rowObj->sleeve_type ?? null,
+                                                            $rowBrandId
+                                                        );
+                                                        if (!empty($masterSku)) {
+                                                            $rowObj->sku = $masterSku;
+                                                        }
+
+                                                        // Calculate unified true stock for open order item
+                                                        $openArtNo = $rowObj->art_no ?? null;
+                                                        $openSize = $rowObj->size_name ?? ($rowObj->size ?? null);
+                                                        $openSleeve = $rowObj->sleeve_type ?? null;
+                                                        $openSku = $rowObj->sku ?? null;
+
+                                                        $openSkuCandidates = array_filter([$openSku]);
+                                                        if (\Illuminate\Support\Facades\Schema::hasTable('barcode_aliases') && !empty($openSku)) {
+                                                            $aliasOld = \Illuminate\Support\Facades\DB::table('barcode_aliases')->where('new_barcode', $openSku)->pluck('old_barcode')->toArray();
+                                                            $aliasNew = \Illuminate\Support\Facades\DB::table('barcode_aliases')->where('old_barcode', $openSku)->pluck('new_barcode')->toArray();
+                                                            $openSkuCandidates = array_unique(array_merge($openSkuCandidates, $aliasOld, $aliasNew));
+                                                        }
+
+                                                        $openStockQuery = \Illuminate\Support\Facades\DB::table('stock_entry_items')
+                                                            ->where('stock_type', 'finished_goods')
+                                                            ->whereNull('deleted_at');
+
+                                                        if (!empty($openSku)) {
+                                                            $openStockQuery->where(function($q) use ($openSkuCandidates, $openArtNo, $openSize) {
+                                                                $q->whereIn('sku', $openSkuCandidates)->orWhereIn('barcode', $openSkuCandidates);
+                                                                if (!empty($openArtNo) && !empty($openSize)) {
+                                                                    $q->orWhere(function($sub) use ($openArtNo, $openSize) {
+                                                                        $sub->where('art_no', $openArtNo)->where('size', $openSize);
+                                                                    });
+                                                                }
+                                                            });
+                                                        } elseif (!empty($openArtNo)) {
+                                                            $openStockQuery->where('art_no', $openArtNo);
+                                                        }
+
+                                                        if (!empty($openSize)) {
+                                                            $openStockQuery->where('size', $openSize);
+                                                        }
+                                                        if (!empty($openArtNo)) {
+                                                            $openStockQuery->where('art_no', $openArtNo);
+                                                        }
+                                                        if (!empty($openSleeve)) {
+                                                            $slvUpper = strtoupper(trim($openSleeve));
+                                                            if ($slvUpper === 'FS' || $slvUpper === 'F/S' || $slvUpper === 'FULL') {
+                                                                $openStockQuery->whereIn('sleeve_type', ['FULL', 'Full', 'F/S', 'Fs', 'Full Sleeve', 'F/S Sleeve', 'FS']);
+                                                            } elseif ($slvUpper === 'HS' || $slvUpper === 'H/S' || $slvUpper === 'HALF') {
+                                                                $openStockQuery->whereIn('sleeve_type', ['HALF', 'Half', 'H/S', 'Hs', 'Half Sleeve', 'H/S Sleeve', 'HS']);
+                                                            } else {
+                                                                $openStockQuery->where('sleeve_type', $openSleeve);
+                                                            }
+                                                        }
+
+                                                        $rowObj->stock_qty = (float)$openStockQuery->sum(\Illuminate\Support\Facades\DB::raw('qty_in - COALESCE(qty_out, 0)'));
+
                                                         $openOrderItems[$index] = $rowObj;
                                                     } else {
+                                                        $rowBrandId = !empty($rowObj->brand_id) && is_numeric($rowObj->brand_id) ? (int)$rowObj->brand_id : null;
+                                                        $masterSku = \App\Http\Controllers\FgStockTakingController::resolveMasterBarcode(
+                                                            $rowObj->art_no ?? null,
+                                                            (string)($rowObj->size_name ?? $rowObj->size ?? ''),
+                                                            $rowObj->sleeve_type ?? null,
+                                                            $rowBrandId
+                                                        );
+                                                        if (!empty($masterSku)) {
+                                                            $rowObj->sku = $masterSku;
+                                                        }
+
                                                         $mainItems[$index] = $rowObj;
                                                     }
                                                 }
@@ -933,10 +1019,10 @@
                                         @if (!empty($openOrderItems))
                                             @foreach ($openOrderItems as $index => $row)
                                                 @php
-                                                    $displayName = !empty($row->brand_name)
-                                                        ? $row->brand_name . ' '
-                                                        : (!empty($row->finished_item_code)
-                                                            ? $row->finished_item_code
+                                                    $displayName = !empty($row->finished_item_code)
+                                                        ? $row->finished_item_code
+                                                        : (!empty($row->brand_name)
+                                                            ? $row->brand_name . ' ' . ($row->art_no ?? '')
                                                             : $row->sku ?? '');
                                                 @endphp
                                                 <tr class="item-row">
@@ -1669,6 +1755,7 @@
     <script src="https://code.jquery.com/ui/1.13.2/jquery-ui.min.js"></script>
     <script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>
     <script>
+        window.barcodeAliases = @json($barcodeAliases ?? []);
         function updateColorFromArtNo($row) {
             let artNo = $row.find('input[name$="[art_no]"]').val();
             if (!artNo) {
@@ -2129,19 +2216,25 @@
                         index = 0;
                     }
 
+                    var rowSku = matchedItem.sku || '';
+                    if (window.barcodeAliases && window.barcodeAliases[rowSku]) {
+                        rowSku = window.barcodeAliases[rowSku];
+                    }
+
                     var html = `
                     <tr class="item-row">
                     <td class="s-no text-center">${index + 1}</td>
                     <td>
                         <div class="fw-bold text-dark">${matchedItem.brand_name || ''}</div>
                         ${(matchedItem.item_name && matchedItem.item_name !== matchedItem.brand_name) ? `<div class="small text-muted">${matchedItem.item_name} (${matchedItem.sleeve || ''})</div>` : ''}
-                        ${matchedItem.sku ? `<div class="small text-primary">Barcode: ${matchedItem.sku}</div>` : ''}
+                        ${rowSku ? `<div class="small text-primary">Barcode: ${rowSku}</div>` : ''}
                         <input type="hidden" name="items[${index}][brand_id]" class="brand-id" value="${matchedItem.brand_id}">
                         <input type="hidden" name="items[${index}][brand_name]" class="brand-name" value="${matchedItem.brand_name || ''}">
                         <input type="hidden" name="items[${index}][item_id]" class="item-id" value="${matchedItem.item_id || ''}">
                         <input type="hidden" name="items[${index}][item_name]" class="item-name" value="${matchedItem.item_name || ''}">
                         <input type="hidden" name="items[${index}][sleeve_type]" class="sleeve-type" value="${matchedItem.sleeve || ''}">
-                        <input type="hidden" name="items[${index}][sku]" class="sku" value="${matchedItem.sku || ''}">
+                        <input type="hidden" name="items[${index}][sku]" class="sku" value="${rowSku}">
+                        <input type="hidden" name="items[${index}][old_sku]" class="old-sku" value="${matchedItem.old_sku || matchedItem.sku || ''}">
                         <input type="hidden" name="items[${index}][stock_entry_item_id]" class="stock-entry-item-id" value="${matchedItem.stock_entry_item_id || ''}">
                         <input type="hidden" name="items[${index}][is_extra]" class="is-extra" value="${matchedItem.is_extra || ''}">
                         <input type="hidden" name="items[${index}][hsn_sac]" class="hsn-sac" value="${matchedItem.hsn_sac || $('#hsn_sac').val() || '62053000'}">
@@ -2234,9 +2327,14 @@
                             term = term.split('|')[0].trim();
                         }
                         term = term.toLowerCase();
+                        var termUpper = term.toUpperCase();
+                        var aliasForTerm = (window.barcodeAliases && window.barcodeAliases[termUpper]) ? window.barcodeAliases[termUpper].toLowerCase() : '';
                         var matches = window.availableSOItems.filter(function(item) {
-                            return (item.sku && String(item.sku).toLowerCase().includes(
-                                term)) ||
+                            var itemSku = (item.sku || '').toLowerCase();
+                            var itemOldSku = (item.old_sku || '').toLowerCase();
+                            return (itemSku && itemSku.includes(term)) ||
+                                (itemOldSku && itemOldSku.includes(term)) ||
+                                (aliasForTerm && (itemSku.includes(aliasForTerm) || itemOldSku.includes(aliasForTerm))) ||
                                 (item.art_no && String(item.art_no).toLowerCase().includes(
                                     term)) ||
                                 (item.item_code && String(item.item_code).toLowerCase()
@@ -2362,13 +2460,17 @@
                         return;
                     }
 
+                    var searchBarcode = barcode.toLowerCase();
+                    var searchUpper = barcode.toUpperCase();
+                    var aliasForBarcode = (window.barcodeAliases && window.barcodeAliases[searchUpper]) ? window.barcodeAliases[searchUpper].toLowerCase() : '';
                     var matchedItem = window.availableSOItems.find(function(item) {
-                        return (item.sku && String(item.sku).toLowerCase() === barcode
-                            .toLowerCase()) ||
-                            (item.art_no && String(item.art_no).toLowerCase() === barcode
-                                .toLowerCase()) ||
-                            (item.item_code && String(item.item_code).toLowerCase() === barcode
-                                .toLowerCase());
+                        var itemSku = String(item.sku || '').toLowerCase();
+                        var itemOldSku = String(item.old_sku || '').toLowerCase();
+                        return (itemSku && itemSku === searchBarcode) ||
+                            (itemOldSku && itemOldSku === searchBarcode) ||
+                            (aliasForBarcode && (itemSku === aliasForBarcode || itemOldSku === aliasForBarcode)) ||
+                            (item.art_no && String(item.art_no).toLowerCase() === searchBarcode) ||
+                            (item.item_code && String(item.item_code).toLowerCase() === searchBarcode);
                     });
 
                     let $this = $(this);

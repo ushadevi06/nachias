@@ -106,6 +106,7 @@ class FinishedGoodsStockImport implements ToCollection, WithHeadingRow, SkipsEmp
         $sku = $this->nullableTrim($rawSku);
         if ($sku !== null) {
             $sku = preg_replace('/[\s\x{00A0}\x{200B}\x{FEFF}]+/u', '', $sku);
+            $sku = preg_replace('/^BC([0-9]{4,5})0([1-9][0-9])([0-9]{4})$/', 'BC$1$2$3', $sku);
             $sku = $sku === '' ? null : $sku;
         }
 

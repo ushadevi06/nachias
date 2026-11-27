@@ -323,7 +323,8 @@
                     },
                     success: function(data) {
                         if (data.length === 0) {
-                            response([{ label: 'No records found', value: '', id: '', no_record: true }]);
+                            let typed = (request.term || '').trim().toUpperCase();
+                            response([{ label: typed + ' (Use Custom Code)', value: typed, id: '', code: typed, name: typed }]);
                         } else {
                             response($.map(data, function(item) {
                                 return {
@@ -341,7 +342,6 @@
             select: function(event, ui) {
                 if (ui.item.no_record) {
                     event.preventDefault();
-                    $('#item_search').val('');
                     return false;
                 }
                 $('#item_id').val(ui.item.id);
@@ -374,14 +374,17 @@
             };
         }
 
-        $('#item_search').on('input blur', function(e) {
-            if ($(this).val() === "" || (e.type === 'blur' && $('#finished_item_code').val() === "")) {
-                if (e.type === 'blur') {
-                    $(this).val("");
-                }
-                $('#item_id').val("");
-                $('#finished_item_code').val("");
+        $('#item_search').on('blur', function() {
+            let val = $(this).val().trim();
+            if (val === '') {
+                $('#item_id').val('');
+                $('#finished_item_code').val('');
                 $('#art_no').empty().append('<option value="">Select Art No</option>').prop('disabled', true);
+            } else {
+                let code = val.toUpperCase();
+                $('#finished_item_code').val(code);
+                $(this).val(code);
+                loadArtNos(code);
             }
         });
 

@@ -3176,29 +3176,185 @@ class SalesMarketingReportController extends Controller
                     $totPendingQty = max(0, $totOrderQty - $totDeliveredQty);
 
                     $orderItemSums = DB::table('sales_order_items as soi')
+                        ->leftJoin('sales_orders as so', 'so.id', '=', 'soi.sale_order_id')
+                        ->leftJoin('brands as so_b', 'so_b.id', '=', 'so.brand_id')
                         ->leftJoin('items as i', 'i.id', '=', 'soi.item_id')
                         ->leftJoin('brands as b', 'b.id', '=', 'i.brand_id')
                         ->whereIn('soi.sale_order_id', (clone $countQuery)->select('sales_orders.id'))
                         ->whereNull('soi.deleted_at')
                         ->selectRaw("
-                            SUM(CASE WHEN UPPER(COALESCE(b.brand_name, '')) LIKE '%DHOTI%' OR UPPER(COALESCE(soi.categories_path_val, '')) LIKE '%DHOTI%' OR UPPER(COALESCE(soi.category_name, '')) LIKE '%DHOTI%' THEN soi.qty ELSE 0 END) as dhoti_qty,
-                            SUM(CASE WHEN UPPER(COALESCE(b.brand_name, '')) LIKE '%WHITE%' OR UPPER(COALESCE(soi.categories_path_val, '')) LIKE '%WHITE%' OR UPPER(COALESCE(soi.category_name, '')) LIKE '%WHITE%' THEN soi.qty ELSE 0 END) as white_qty,
-                            SUM(CASE WHEN UPPER(COALESCE(b.brand_name, '')) LIKE '%CORE%' OR UPPER(COALESCE(soi.categories_path_val, '')) LIKE '%CORE%' OR UPPER(COALESCE(soi.category_name, '')) LIKE '%CORE%' THEN soi.qty ELSE 0 END) as core_qty,
-                            SUM(CASE WHEN UPPER(COALESCE(b.brand_name, '')) LIKE '%BRAVO%' OR UPPER(COALESCE(soi.categories_path_val, '')) LIKE '%BRAVO%' OR UPPER(COALESCE(soi.category_name, '')) LIKE '%BRAVO%' THEN soi.qty ELSE 0 END) as bravo_qty,
-                            SUM(CASE WHEN UPPER(COALESCE(b.brand_name, '')) LIKE '%DEAL%' OR UPPER(COALESCE(soi.categories_path_val, '')) LIKE '%DEAL%' OR UPPER(COALESCE(soi.category_name, '')) LIKE '%DEAL%' THEN soi.qty ELSE 0 END) as deal_qty,
-                            SUM(CASE WHEN (UPPER(COALESCE(b.brand_name, '')) LIKE '%FORMAL%' OR UPPER(COALESCE(soi.categories_path_val, '')) LIKE '%FORMAL%' OR UPPER(COALESCE(soi.category_name, '')) LIKE '%FORMAL%') AND NOT (UPPER(COALESCE(b.brand_name, '')) LIKE '%CORE%' OR UPPER(COALESCE(soi.categories_path_val, '')) LIKE '%CORE%' OR UPPER(COALESCE(soi.category_name, '')) LIKE '%CORE%') THEN soi.qty ELSE 0 END) as formal_qty
+                            SUM(CASE 
+                                WHEN UPPER(COALESCE(b.brand_name, so_b.brand_name, '')) LIKE '%DHOTI SET%'
+                                  OR UPPER(COALESCE(b.brand_name, so_b.brand_name, '')) LIKE '%DHOTIS%'
+                                  OR UPPER(COALESCE(soi.category_name, '')) LIKE '%CDS%'
+                                  OR UPPER(COALESCE(soi.categories_path_val, '')) LIKE '%CDS%'
+                                  OR UPPER(COALESCE(soi.art_no, '')) LIKE 'CDS%'
+                                  OR UPPER(COALESCE(soi.category_name, '')) LIKE '%DHOTI SET%'
+                                  OR UPPER(COALESCE(soi.categories_path_val, '')) LIKE '%DHOTI SET%'
+                                THEN soi.qty ELSE 0 END) as dhoti_set_qty,
+
+                            SUM(CASE 
+                                WHEN NOT (
+                                     UPPER(COALESCE(b.brand_name, so_b.brand_name, '')) LIKE '%DHOTI%'
+                                  OR UPPER(COALESCE(soi.category_name, '')) LIKE '%DHOTI%'
+                                  OR UPPER(COALESCE(soi.categories_path_val, '')) LIKE '%DHOTI%'
+                                  OR UPPER(COALESCE(soi.art_no, '')) LIKE 'CDC%'
+                                  OR UPPER(COALESCE(soi.art_no, '')) LIKE 'CDS%'
+                                  OR UPPER(COALESCE(soi.art_no, '')) LIKE 'DTS%'
+                                  OR UPPER(COALESCE(soi.art_no, '')) LIKE '%DHOTI%'
+                                ) AND (
+                                     UPPER(COALESCE(b.brand_name, so_b.brand_name, '')) LIKE '%WHITE%'
+                                  OR UPPER(COALESCE(soi.category_name, '')) LIKE '%WHITE%'
+                                  OR UPPER(COALESCE(soi.categories_path_val, '')) LIKE '%WHITE%'
+                                  OR UPPER(COALESCE(soi.art_no, '')) LIKE 'CW%'
+                                  OR UPPER(COALESCE(soi.art_no, '')) LIKE '%WHITE%'
+                                ) THEN soi.qty ELSE 0 END) as white_qty,
+
+                            SUM(CASE 
+                                WHEN NOT (
+                                     UPPER(COALESCE(b.brand_name, so_b.brand_name, '')) LIKE '%DHOTI%'
+                                  OR UPPER(COALESCE(soi.category_name, '')) LIKE '%DHOTI%'
+                                  OR UPPER(COALESCE(soi.categories_path_val, '')) LIKE '%DHOTI%'
+                                  OR UPPER(COALESCE(soi.art_no, '')) LIKE 'CDC%'
+                                  OR UPPER(COALESCE(soi.art_no, '')) LIKE 'CDS%'
+                                  OR UPPER(COALESCE(soi.art_no, '')) LIKE 'DTS%'
+                                  OR UPPER(COALESCE(soi.art_no, '')) LIKE '%DHOTI%'
+                                  OR UPPER(COALESCE(b.brand_name, so_b.brand_name, '')) LIKE '%WHITE%'
+                                  OR UPPER(COALESCE(soi.category_name, '')) LIKE '%WHITE%'
+                                  OR UPPER(COALESCE(soi.categories_path_val, '')) LIKE '%WHITE%'
+                                  OR UPPER(COALESCE(soi.art_no, '')) LIKE 'CW%'
+                                  OR UPPER(COALESCE(soi.art_no, '')) LIKE '%WHITE%'
+                                ) AND (
+                                     UPPER(COALESCE(b.brand_name, so_b.brand_name, '')) LIKE '%BRAVO%'
+                                  OR UPPER(COALESCE(soi.category_name, '')) LIKE '%BRAVO%'
+                                  OR UPPER(COALESCE(soi.categories_path_val, '')) LIKE '%BRAVO%'
+                                  OR UPPER(COALESCE(soi.art_no, '')) LIKE 'CBC%'
+                                  OR UPPER(COALESCE(soi.art_no, '')) LIKE 'CB%'
+                                ) THEN soi.qty ELSE 0 END) as bravo_qty,
+
+                            SUM(CASE 
+                                WHEN NOT (
+                                     UPPER(COALESCE(b.brand_name, so_b.brand_name, '')) LIKE '%DHOTI%'
+                                  OR UPPER(COALESCE(soi.category_name, '')) LIKE '%DHOTI%'
+                                  OR UPPER(COALESCE(soi.categories_path_val, '')) LIKE '%DHOTI%'
+                                  OR UPPER(COALESCE(soi.art_no, '')) LIKE 'CDC%'
+                                  OR UPPER(COALESCE(soi.art_no, '')) LIKE 'CDS%'
+                                  OR UPPER(COALESCE(soi.art_no, '')) LIKE 'DTS%'
+                                  OR UPPER(COALESCE(soi.art_no, '')) LIKE '%DHOTI%'
+                                  OR UPPER(COALESCE(b.brand_name, so_b.brand_name, '')) LIKE '%WHITE%'
+                                  OR UPPER(COALESCE(soi.category_name, '')) LIKE '%WHITE%'
+                                  OR UPPER(COALESCE(soi.categories_path_val, '')) LIKE '%WHITE%'
+                                  OR UPPER(COALESCE(soi.art_no, '')) LIKE 'CW%'
+                                  OR UPPER(COALESCE(soi.art_no, '')) LIKE '%WHITE%'
+                                  OR UPPER(COALESCE(b.brand_name, so_b.brand_name, '')) LIKE '%BRAVO%'
+                                  OR UPPER(COALESCE(soi.category_name, '')) LIKE '%BRAVO%'
+                                  OR UPPER(COALESCE(soi.categories_path_val, '')) LIKE '%BRAVO%'
+                                  OR UPPER(COALESCE(soi.art_no, '')) LIKE 'CBC%'
+                                  OR UPPER(COALESCE(soi.art_no, '')) LIKE 'CB%'
+                                ) AND (
+                                     UPPER(COALESCE(b.brand_name, so_b.brand_name, '')) LIKE '%DEAL%'
+                                  OR UPPER(COALESCE(soi.category_name, '')) LIKE '%DEAL%'
+                                  OR UPPER(COALESCE(soi.categories_path_val, '')) LIKE '%DEAL%'
+                                  OR UPPER(COALESCE(soi.art_no, '')) LIKE 'CDW%'
+                                  OR (UPPER(COALESCE(soi.art_no, '')) LIKE 'CD%' AND UPPER(COALESCE(soi.art_no, '')) NOT LIKE 'CDC%' AND UPPER(COALESCE(soi.art_no, '')) NOT LIKE 'CDS%')
+                                ) THEN soi.qty ELSE 0 END) as deal_qty,
+
+                            SUM(CASE 
+                                WHEN NOT (
+                                     UPPER(COALESCE(b.brand_name, so_b.brand_name, '')) LIKE '%DHOTI%'
+                                  OR UPPER(COALESCE(soi.category_name, '')) LIKE '%DHOTI%'
+                                  OR UPPER(COALESCE(soi.categories_path_val, '')) LIKE '%DHOTI%'
+                                  OR UPPER(COALESCE(soi.art_no, '')) LIKE 'CDC%'
+                                  OR UPPER(COALESCE(soi.art_no, '')) LIKE 'CDS%'
+                                  OR UPPER(COALESCE(soi.art_no, '')) LIKE 'DTS%'
+                                  OR UPPER(COALESCE(soi.art_no, '')) LIKE '%DHOTI%'
+                                  OR UPPER(COALESCE(b.brand_name, so_b.brand_name, '')) LIKE '%WHITE%'
+                                  OR UPPER(COALESCE(soi.category_name, '')) LIKE '%WHITE%'
+                                  OR UPPER(COALESCE(soi.categories_path_val, '')) LIKE '%WHITE%'
+                                  OR UPPER(COALESCE(soi.art_no, '')) LIKE 'CW%'
+                                  OR UPPER(COALESCE(soi.art_no, '')) LIKE '%WHITE%'
+                                  OR UPPER(COALESCE(b.brand_name, so_b.brand_name, '')) LIKE '%BRAVO%'
+                                  OR UPPER(COALESCE(soi.category_name, '')) LIKE '%BRAVO%'
+                                  OR UPPER(COALESCE(soi.categories_path_val, '')) LIKE '%BRAVO%'
+                                  OR UPPER(COALESCE(soi.art_no, '')) LIKE 'CBC%'
+                                  OR UPPER(COALESCE(soi.art_no, '')) LIKE 'CB%'
+                                  OR UPPER(COALESCE(b.brand_name, so_b.brand_name, '')) LIKE '%DEAL%'
+                                  OR UPPER(COALESCE(soi.category_name, '')) LIKE '%DEAL%'
+                                  OR UPPER(COALESCE(soi.categories_path_val, '')) LIKE '%DEAL%'
+                                  OR UPPER(COALESCE(soi.art_no, '')) LIKE 'CDW%'
+                                  OR (UPPER(COALESCE(soi.art_no, '')) LIKE 'CD%' AND UPPER(COALESCE(soi.art_no, '')) NOT LIKE 'CDC%' AND UPPER(COALESCE(soi.art_no, '')) NOT LIKE 'CDS%')
+                                ) AND (
+                                     UPPER(COALESCE(b.brand_name, so_b.brand_name, '')) LIKE '%FORMAL%'
+                                  OR UPPER(COALESCE(soi.category_name, '')) LIKE '%FORMAL%'
+                                  OR UPPER(COALESCE(soi.categories_path_val, '')) LIKE '%FORMAL%'
+                                  OR UPPER(COALESCE(soi.art_no, '')) LIKE 'CFC%'
+                                  OR UPPER(COALESCE(soi.art_no, '')) LIKE 'CF%'
+                                ) THEN soi.qty ELSE 0 END) as formal_qty,
+
+                            SUM(CASE 
+                                WHEN (
+                                     NOT (
+                                          UPPER(COALESCE(b.brand_name, so_b.brand_name, '')) LIKE '%DHOTI SET%'
+                                       OR UPPER(COALESCE(b.brand_name, so_b.brand_name, '')) LIKE '%DHOTIS%'
+                                       OR UPPER(COALESCE(soi.category_name, '')) LIKE '%CDS%'
+                                       OR UPPER(COALESCE(soi.categories_path_val, '')) LIKE '%CDS%'
+                                       OR UPPER(COALESCE(soi.art_no, '')) LIKE 'CDS%'
+                                       OR UPPER(COALESCE(soi.category_name, '')) LIKE '%DHOTI SET%'
+                                       OR UPPER(COALESCE(soi.categories_path_val, '')) LIKE '%DHOTI SET%'
+                                     ) AND (
+                                          UPPER(COALESCE(b.brand_name, so_b.brand_name, '')) LIKE '%DHOTI%'
+                                       OR UPPER(COALESCE(soi.category_name, '')) LIKE '%DHOTI%'
+                                       OR UPPER(COALESCE(soi.categories_path_val, '')) LIKE '%DHOTI%'
+                                       OR UPPER(COALESCE(soi.art_no, '')) LIKE 'CDC%'
+                                       OR UPPER(COALESCE(soi.art_no, '')) LIKE 'DTS%'
+                                       OR UPPER(COALESCE(soi.art_no, '')) LIKE '%DHOTI%'
+                                       OR UPPER(COALESCE(soi.category_name, '')) LIKE '%CDC%'
+                                       OR UPPER(COALESCE(soi.categories_path_val, '')) LIKE '%CDC%'
+                                     )
+                                ) OR (
+                                     NOT (
+                                          UPPER(COALESCE(b.brand_name, so_b.brand_name, '')) LIKE '%DHOTI%'
+                                       OR UPPER(COALESCE(soi.category_name, '')) LIKE '%DHOTI%'
+                                       OR UPPER(COALESCE(soi.categories_path_val, '')) LIKE '%DHOTI%'
+                                       OR UPPER(COALESCE(soi.art_no, '')) LIKE 'CDC%'
+                                       OR UPPER(COALESCE(soi.art_no, '')) LIKE 'CDS%'
+                                       OR UPPER(COALESCE(soi.art_no, '')) LIKE 'DTS%'
+                                       OR UPPER(COALESCE(soi.art_no, '')) LIKE '%DHOTI%'
+                                       OR UPPER(COALESCE(b.brand_name, so_b.brand_name, '')) LIKE '%WHITE%'
+                                       OR UPPER(COALESCE(soi.category_name, '')) LIKE '%WHITE%'
+                                       OR UPPER(COALESCE(soi.categories_path_val, '')) LIKE '%WHITE%'
+                                       OR UPPER(COALESCE(soi.art_no, '')) LIKE 'CW%'
+                                       OR UPPER(COALESCE(soi.art_no, '')) LIKE '%WHITE%'
+                                       OR UPPER(COALESCE(b.brand_name, so_b.brand_name, '')) LIKE '%BRAVO%'
+                                       OR UPPER(COALESCE(soi.category_name, '')) LIKE '%BRAVO%'
+                                       OR UPPER(COALESCE(soi.categories_path_val, '')) LIKE '%BRAVO%'
+                                       OR UPPER(COALESCE(soi.art_no, '')) LIKE 'CBC%'
+                                       OR UPPER(COALESCE(soi.art_no, '')) LIKE 'CB%'
+                                       OR UPPER(COALESCE(b.brand_name, so_b.brand_name, '')) LIKE '%DEAL%'
+                                       OR UPPER(COALESCE(soi.category_name, '')) LIKE '%DEAL%'
+                                       OR UPPER(COALESCE(soi.categories_path_val, '')) LIKE '%DEAL%'
+                                       OR UPPER(COALESCE(soi.art_no, '')) LIKE 'CDW%'
+                                       OR (UPPER(COALESCE(soi.art_no, '')) LIKE 'CD%' AND UPPER(COALESCE(soi.art_no, '')) NOT LIKE 'CDC%' AND UPPER(COALESCE(soi.art_no, '')) NOT LIKE 'CDS%')
+                                       OR UPPER(COALESCE(b.brand_name, so_b.brand_name, '')) LIKE '%FORMAL%'
+                                       OR UPPER(COALESCE(soi.category_name, '')) LIKE '%FORMAL%'
+                                       OR UPPER(COALESCE(soi.categories_path_val, '')) LIKE '%FORMAL%'
+                                       OR UPPER(COALESCE(soi.art_no, '')) LIKE 'CFC%'
+                                       OR UPPER(COALESCE(soi.art_no, '')) LIKE 'CF%'
+                                     )
+                                )
+                                THEN soi.qty ELSE 0 END) as dhoti_qty
                         ")
                         ->first();
 
                     $totDhoti = (float)($orderItemSums->dhoti_qty ?? 0);
+                    $totDhotiSet = (float)($orderItemSums->dhoti_set_qty ?? 0);
                     $totWhite = (float)($orderItemSums->white_qty ?? 0);
-                    $totCore = (float)($orderItemSums->core_qty ?? 0);
                     $totBravo = (float)($orderItemSums->bravo_qty ?? 0);
                     $totDeal = (float)($orderItemSums->deal_qty ?? 0);
                     $totFormal = (float)($orderItemSums->formal_qty ?? 0);
 
                     $dataQuery = clone $countQuery;
-                    $ordersQuery = $dataQuery->with(['customer.city', 'items.item.brand', 'salesAgent', 'zone', 'salesInvoices.items'])->orderBy('id', 'desc');
+                    $ordersQuery = $dataQuery->with(['customer.city', 'brand', 'items.item.brand', 'salesAgent', 'zone', 'salesInvoices.items'])->orderBy('id', 'desc');
                     if ($length !== -1) {
                         $ordersQuery->offset($start)->limit($length);
                     }
@@ -3217,24 +3373,52 @@ class SalesMarketingReportController extends Controller
                             $delivered_qty += $inv->items ? $inv->items->sum('quantity') : 0;
                         }
 
-                        $dhoti_qty = 0; $white_qty = 0; $core_qty = 0; $bravo_qty = 0; $deal_qty = 0; $formal_qty = 0;
+                        $dhoti_qty = 0; $dhoti_set_qty = 0; $white_qty = 0; $bravo_qty = 0; $deal_qty = 0; $formal_qty = 0;
                         if ($order->items) {
                             foreach ($order->items as $item) {
-                                $brandStr = '';
+                                $brandName = '';
                                 if ($item->item && $item->item->brand && !empty($item->item->brand->brand_name)) {
-                                    $brandStr .= strtoupper((string)$item->item->brand->brand_name) . ' ';
+                                    $brandName = strtoupper(trim((string)$item->item->brand->brand_name));
+                                } elseif ($order->brand && !empty($order->brand->brand_name)) {
+                                    $brandName = strtoupper(trim((string)$order->brand->brand_name));
                                 }
-                                $brandStr .= strtoupper((string)($item->categories_path_val ?? '')) . ' ';
-                                $brandStr .= strtoupper((string)($item->category_name ?? ''));
 
+                                $catName = strtoupper(trim((string)($item->category_name ?? '')));
+                                $catPath = strtoupper(trim((string)($item->categories_path_val ?? '')));
+                                $artNo = strtoupper(trim((string)($item->art_no ?? '')));
                                 $itemQty = (float)($item->qty ?? 0);
-                                if (strpos($brandStr, 'DHOTI') !== false) $dhoti_qty += $itemQty;
-                                if (strpos($brandStr, 'WHITE') !== false) $white_qty += $itemQty;
-                                if (strpos($brandStr, 'CORE') !== false) $core_qty += $itemQty;
-                                if (strpos($brandStr, 'BRAVO') !== false) $bravo_qty += $itemQty;
-                                if (strpos($brandStr, 'DEAL') !== false) $deal_qty += $itemQty;
-                                if (strpos($brandStr, 'FORMAL') !== false && strpos($brandStr, 'CORE') === false) {
+
+                                // 1. DHOTI SET
+                                if (
+                                    str_contains($brandName, 'DHOTI SET') || 
+                                    str_contains($brandName, 'DHOTIS') || 
+                                    str_contains($catName, 'CDS') || 
+                                    str_contains($catPath, 'CDS') || 
+                                    str_starts_with($artNo, 'CDS') || 
+                                    str_contains($catName, 'DHOTI SET') || 
+                                    str_contains($catPath, 'DHOTI SET')
+                                ) {
+                                    $dhoti_set_qty += $itemQty;
+                                }
+                                // 2. WHITE
+                                elseif (str_contains($brandName, 'WHITE') || str_contains($catName, 'WHITE') || str_starts_with($artNo, 'CW') || str_contains($artNo, 'WHITE') || str_contains($catPath, 'WHITE')) {
+                                    $white_qty += $itemQty;
+                                }
+                                // 3. BRAVO
+                                elseif (str_contains($brandName, 'BRAVO') || str_contains($catName, 'BRAVO') || str_starts_with($artNo, 'CBC') || str_starts_with($artNo, 'CB') || str_contains($catPath, 'BRAVO')) {
+                                    $bravo_qty += $itemQty;
+                                }
+                                // 4. DEAL
+                                elseif (str_contains($brandName, 'DEAL') || str_contains($catName, 'DEAL') || str_starts_with($artNo, 'CDW') || (str_starts_with($artNo, 'CD') && !str_starts_with($artNo, 'CDC') && !str_starts_with($artNo, 'CDS')) || str_contains($catPath, 'DEAL')) {
+                                    $deal_qty += $itemQty;
+                                }
+                                // 5. FORMAL
+                                elseif (str_contains($brandName, 'FORMAL') || str_contains($catName, 'FORMAL') || str_starts_with($artNo, 'CFC') || str_starts_with($artNo, 'CF') || str_contains($catPath, 'FORMAL')) {
                                     $formal_qty += $itemQty;
+                                }
+                                // 6. DHOTI SHIRTS (Includes Dhoti Shirts + Core)
+                                else {
+                                    $dhoti_qty += $itemQty;
                                 }
                             }
                         }
@@ -3281,8 +3465,8 @@ class SalesMarketingReportController extends Controller
                             'place' => htmlspecialchars((string)(optional(optional($order->customer)->city)->city_name ?? '-')),
                             'zone' => htmlspecialchars((string)(optional($order->zone)->zone_name ?? '-')),
                             'dhoti_qty' => $dhoti_qty > 0 ? number_format($dhoti_qty, 0) : '',
+                            'dhoti_set_qty' => $dhoti_set_qty > 0 ? number_format($dhoti_set_qty, 0) : '',
                             'white_qty' => $white_qty > 0 ? number_format($white_qty, 0) : '',
-                            'core_qty' => $core_qty > 0 ? number_format($core_qty, 0) : '',
                             'bravo_qty' => $bravo_qty > 0 ? number_format($bravo_qty, 0) : '',
                             'deal_qty' => $deal_qty > 0 ? number_format($deal_qty, 0) : '',
                             'formal_qty' => $formal_qty > 0 ? number_format($formal_qty, 0) : '',
@@ -3309,8 +3493,8 @@ class SalesMarketingReportController extends Controller
                         'data' => $data,
                         'totals' => [
                             'dhoti_qty' => number_format($totDhoti, 0),
+                            'dhoti_set_qty' => number_format($totDhotiSet, 0),
                             'white_qty' => number_format($totWhite, 0),
-                            'core_qty' => number_format($totCore, 0),
                             'bravo_qty' => number_format($totBravo, 0),
                             'deal_qty' => number_format($totDeal, 0),
                             'formal_qty' => number_format($totFormal, 0),

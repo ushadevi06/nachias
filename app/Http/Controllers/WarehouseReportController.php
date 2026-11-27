@@ -4662,7 +4662,7 @@ class WarehouseReportController extends Controller
         $draw = intval($request->draw);
         $start = intval($request->start);
         $rawLen = intval($request->length); $length = ($rawLen > 0 || $rawLen === -1) ? $rawLen : 10;
-        $search = $request->search['value'] ?? '';
+        $search = is_array($request->search) ? ($request->search['value'] ?? '') : (string)($request->search ?? '');
 
         $brandName = $request->brand_name;
         $storeId = $request->store_id;
@@ -5080,7 +5080,7 @@ class WarehouseReportController extends Controller
             }
         }
 
-        $search = $request->search['value'] ?? '';
+        $search = is_array($request->search) ? ($request->search['value'] ?? '') : (string)($request->search ?? '');
         $filteredItems = $lostItems;
         if (!empty($search)) {
             $searchLower = strtolower($search);
@@ -5239,7 +5239,7 @@ class WarehouseReportController extends Controller
         $draw = intval($request->draw);
         $start = intval($request->start);
         $rawLen = intval($request->length); $length = ($rawLen > 0 || $rawLen === -1) ? $rawLen : 10;
-        $search = $request->search['value'] ?? '';
+        $search = is_array($request->search) ? ($request->search['value'] ?? '') : (string)($request->search ?? '');
 
         $brandId = $request->brand_id;
         $brandName = $request->brand_name;
@@ -5270,6 +5270,7 @@ class WarehouseReportController extends Controller
             ->leftJoin('store_locations', 'stock_entry_items.store_location_id', '=', 'store_locations.id')
             ->select(
                 'stock_entry_items.art_no',
+                DB::raw("MAX(COALESCE(NULLIF(stock_entry_items.barcode, ''), NULLIF(stock_entry_items.sku, ''))) as barcode"),
                 DB::raw('MAX(stock_entry_items.finished_item_code) as finished_item_code'),
                 'stock_entry_items.size',
                 'stock_entry_items.sleeve_type',
@@ -5298,13 +5299,22 @@ class WarehouseReportController extends Controller
             $stockItemsQuery->where('stock_entry_items.warehouse_id', $warehouseId);
         }
         if ($search) {
-            $stockItemsQuery->where(function($q) use ($search) {
+            $searchArt = null;
+            if (preg_match('/^BC([0-9]{4,5})([0-9]{2})([0-9]{2})([0-9]{2})$/i', $search, $sm)) {
+                $searchArt = $sm[1] . '-' . (int)$sm[2];
+            }
+            $stockItemsQuery->where(function($q) use ($search, $searchArt) {
                 $q->where('stock_entry_items.art_no', 'like', "%{$search}%")
+                  ->orWhere('stock_entry_items.barcode', 'like', "%{$search}%")
+                  ->orWhere('stock_entry_items.sku', 'like', "%{$search}%")
                   ->orWhere('stock_entry_items.finished_item_code', 'like', "%{$search}%")
                   ->orWhere('stock_entry_items.size', 'like', "%{$search}%")
                   ->orWhere('stock_entry_items.sleeve_type', 'like', "%{$search}%")
                   ->orWhere('styles.style_name', 'like', "%{$search}%")
                   ->orWhere('store_locations.store_location', 'like', "%{$search}%");
+                if ($searchArt) {
+                    $q->orWhere('stock_entry_items.art_no', 'like', "%{$searchArt}%");
+                }
             });
         }
 
@@ -5678,8 +5688,18 @@ class WarehouseReportController extends Controller
                 $locHtml = '<span class="text-muted">-</span>';
             }
 
+            $barcodeVal = !empty($item->barcode) ? trim($item->barcode) : '';
+            if (empty($barcodeVal) || strlen($barcodeVal) <= 8 || preg_match('/^BC[0-9]{4,6}$/i', $barcodeVal)) {
+                $masterBc = \App\Http\Controllers\FgStockTakingController::resolveMasterBarcode($item->art_no, $item->size, $item->sleeve_type, (int)($brandId ?: 0));
+                if (!empty($masterBc)) {
+                    $barcodeVal = $masterBc;
+                }
+            }
+            $barcodeHtml = $barcodeVal !== '' ? '<span class="text-dark">' . htmlspecialchars($barcodeVal) . '</span>' : '<span class="text-muted">-</span>';
+
             $allItems[] = [
                 'art_no' => '<strong>' . htmlspecialchars($item->art_no ?: '-') . '</strong>',
+                'barcode' => $barcodeHtml,
                 'item_name' => htmlspecialchars($item->finished_item_code ?: ($item->style_name ?: '-')),
                 'sleeve_type' => htmlspecialchars($item->sleeve_type ?: '-'),
                 'size' => htmlspecialchars($item->size ?: '-'),
@@ -5908,7 +5928,7 @@ class WarehouseReportController extends Controller
         $draw = intval($request->draw);
         $start = intval($request->start);
         $rawLen = intval($request->length); $length = ($rawLen > 0 || $rawLen === -1) ? $rawLen : 10;
-        $search = $request->search['value'] ?? '';
+        $search = is_array($request->search) ? ($request->search['value'] ?? '') : (string)($request->search ?? '');
 
         $brandId = $request->brand_id;
         $artNo = $request->art_no;

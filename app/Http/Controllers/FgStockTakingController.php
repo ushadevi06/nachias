@@ -203,6 +203,37 @@ class FgStockTakingController extends Controller
             return ['found' => false, 'parsed' => $parsed, 'matches' => []];
         }
 
+        if (Schema::hasTable('barcode_aliases')) {
+            $alias = DB::table('barcode_aliases')->where('old_barcode', $code)->first();
+            if ($alias && !empty($alias->new_barcode)) {
+                $code = $alias->new_barcode;
+            }
+        }
+
+        if (preg_match('/^BC([0-9]{4,5})([0-9]{2})([0-9]{2})([0-9]{2})$/', $code, $m13)) {
+            $artPrefix = $m13[1];
+            $designIdx = (int)$m13[2];
+            $legacyArt = 'CF' . $artPrefix . '-' . $designIdx;
+            $legacySize = (string)(int)$m13[3];
+            $legacySleeve = $m13[4] === '01' ? 'Full' : 'Half';
+
+            if (empty($parsed['art_no'])) {
+                $parsed['art_no'] = $legacyArt;
+            }
+            if (empty($parsed['size'])) {
+                $parsed['size'] = $legacySize;
+            }
+
+            $matchedSei = StockEntryItem::where(function($q) use ($legacyArt, $artPrefix, $designIdx) {
+                $q->where('art_no', $legacyArt)
+                  ->orWhere('art_no', 'like', "%{$artPrefix}-{$designIdx}");
+            })->where('size', $legacySize)->orderByDesc('id')->first();
+
+            if ($matchedSei && !empty($matchedSei->sku)) {
+                $code = $matchedSei->sku;
+            }
+        }
+
         $effectiveSku = $this->effectiveSkuSql();
         $runMatchQuery = function (callable $filter) use ($warehouseId, $brandFilterId, $storeTypeId, $effectiveSku) {
             $q = $this->baseFgQuery($warehouseId, $storeTypeId)
@@ -265,6 +296,54 @@ class FgStockTakingController extends Controller
         }
 
         if ($rows->isEmpty()) {
+            $zeroSei = StockEntryItem::leftJoin('brands as b', 'b.id', '=', 'stock_entry_items.brand_id')
+                ->leftJoin('styles as st', 'st.id', '=', 'stock_entry_items.style_id')
+                ->where(function($q) use ($code, $parsed) {
+                    $q->where('stock_entry_items.sku', $code)
+                      ->orWhere('stock_entry_items.barcode', $code);
+                    if (!empty($parsed['art_no']) && !empty($parsed['size'])) {
+                        $q->orWhere(function($sub) use ($parsed) {
+                            $sub->where('stock_entry_items.art_no', $parsed['art_no'])
+                                ->where('stock_entry_items.size', $parsed['size']);
+                        });
+                    }
+                });
+            if ($brandFilterId) {
+                $zeroSei->where('stock_entry_items.brand_id', $brandFilterId);
+            }
+            $zeroItem = $zeroSei->select(
+                'stock_entry_items.sku',
+                'stock_entry_items.brand_id',
+                DB::raw("COALESCE(b.brand_name, 'Unassigned') as brand_name"),
+                'stock_entry_items.style_id',
+                DB::raw("COALESCE(st.style_name, '-') as style_name"),
+                'stock_entry_items.art_no',
+                'stock_entry_items.finished_item_code',
+                'stock_entry_items.size',
+                'stock_entry_items.sleeve_type'
+            )->orderByDesc('stock_entry_items.id')->first();
+
+            if ($zeroItem) {
+                return [
+                    'found' => true,
+                    'parsed' => $parsed,
+                    'matches' => [[
+                        'sku' => $zeroItem->sku,
+                        'brand_id' => $zeroItem->brand_id ? (int) $zeroItem->brand_id : null,
+                        'brand_name' => $zeroItem->brand_name,
+                        'style_id' => $zeroItem->style_id,
+                        'style_name' => $zeroItem->style_name,
+                        'art_no' => $zeroItem->art_no,
+                        'finished_item_code' => $zeroItem->finished_item_code,
+                        'size' => $zeroItem->size,
+                        'sleeve_type' => $zeroItem->sleeve_type,
+                        'rate' => 0.0,
+                        'total_qty' => 0.0,
+                        'locations' => [],
+                    ]],
+                ];
+            }
+
             return ['found' => false, 'parsed' => $parsed, 'matches' => []];
         }
 
@@ -683,7 +762,7 @@ class FgStockTakingController extends Controller
             }
         }
 
-        if ($artNo && $size) {
+        if (!empty($openStockMap['by_sku']) && $artNo && $size) {
             $master = self::resolveMasterBarcode($artNo, $size, $sleeve, $brandId);
             if ($master) {
                 $mKey = strtoupper($master);
@@ -721,7 +800,7 @@ class FgStockTakingController extends Controller
             }
         }
 
-        if ($artNo && $size) {
+        if (!empty($openStockMap['locs_by_sku']) && $artNo && $size) {
             $master = self::resolveMasterBarcode($artNo, $size, $sleeve, $brandId);
             if ($master) {
                 $mKey = strtoupper($master);
@@ -794,12 +873,14 @@ class FgStockTakingController extends Controller
             $hasInvalidBarcode = empty($resolvedBarcode)
                 || str_contains($resolvedBarcode, 'G')
                 || preg_match('/^BC(1089|1091|1159|1161|1162|1163|1165)/', $resolvedBarcode)
+                || preg_match('/^BC[0-9]{4}0[1-9][0-9][0-9]{4}$/', $resolvedBarcode)
                 || ($hasNumericStyle && preg_match('/^BC[A-Za-z]/', $resolvedBarcode));
 
             if ($hasInvalidBarcode) {
                 if ($hasNumericStyle) {
                     $mainD = $artMatches[1];
-                    $designD = str_pad($artMatches[2] ?? '0', 2, '0', STR_PAD_LEFT);
+                    $rawDesign = isset($artMatches[2]) ? (int)$artMatches[2] : 0;
+                    $designD = str_pad((string)$rawDesign, 2, '0', STR_PAD_LEFT);
                     $resolvedBarcode = 'BC' . $mainD . $designD . $szD . $slvD;
                 } else {
                     $resolvedBarcode = 'BC' . substr($cleanArtAlpha, 0, 8) . $szD . $slvD;
@@ -827,8 +908,9 @@ class FgStockTakingController extends Controller
         }
     }
 
-    public static function resolveMasterBarcode(?string $artNo, ?string $size, ?string $sleeve, ?int $brandId = null): ?string
+    public static function resolveMasterBarcode(?string $artNo, ?string $size, ?string $sleeve, $brandId = null): ?string
     {
+        $brandId = is_numeric($brandId) ? (int)$brandId : null;
         if (empty($artNo) || empty($size)) {
             return null;
         }
@@ -865,35 +947,36 @@ class FgStockTakingController extends Controller
             }
         }
 
-        if (!Schema::hasTable('barcode_masters')) {
-            self::$masterBarcodeCache[$cacheKey] = null;
-            return null;
-        }
+        $bm = null;
+        $isBrandPreloaded = $brandId && isset(self::$preloadedBrands[$brandId]);
 
-        $q = DB::table('barcode_masters')->where('art_no', $cleanArt)->where('size', $cleanSize);
+        // Only query DB if brand wasn't preloaded and table exists
+        if (!$isBrandPreloaded && Schema::hasTable('barcode_masters')) {
+            $q = DB::table('barcode_masters')->where('art_no', $cleanArt)->where('size', $cleanSize);
 
-        if ($brandId) {
-            $q->where('brand_id', $brandId);
-        }
-
-        if ($normalizedSleeve) {
-            $q->where('sleeve_type', $normalizedSleeve);
-        }
-
-        $bm = $q->first();
-        if (!$bm && $normalizedSleeve) {
-            $bmQuery = DB::table('barcode_masters')
-                ->where('art_no', $cleanArt)
-                ->where('size', $cleanSize)
-                ->where(function($sq) use ($normalizedSleeve) {
-                    $sq->whereNull('sleeve_type')
-                       ->orWhere('sleeve_type', '')
-                       ->orWhere('sleeve_type', $normalizedSleeve);
-                });
             if ($brandId) {
-                $bmQuery->where('brand_id', $brandId);
+                $q->where('brand_id', $brandId);
             }
-            $bm = $bmQuery->first();
+
+            if ($normalizedSleeve) {
+                $q->where('sleeve_type', $normalizedSleeve);
+            }
+
+            $bm = $q->first();
+            if (!$bm && $normalizedSleeve) {
+                $bmQuery = DB::table('barcode_masters')
+                    ->where('art_no', $cleanArt)
+                    ->where('size', $cleanSize)
+                    ->where(function($sq) use ($normalizedSleeve) {
+                        $sq->whereNull('sleeve_type')
+                           ->orWhere('sleeve_type', '')
+                           ->orWhere('sleeve_type', $normalizedSleeve);
+                    });
+                if ($brandId) {
+                    $bmQuery->where('brand_id', $brandId);
+                }
+                $bm = $bmQuery->first();
+            }
         }
 
         $cleanArtNorm = preg_replace('/^([A-Za-z]+)-(\d)/', '$1$2', $cleanArt);
@@ -908,12 +991,14 @@ class FgStockTakingController extends Controller
         if ($bm && !empty($bm->barcode_no)
             && !str_contains($bm->barcode_no, 'G')
             && !preg_match('/^BC(1089|1091|1159|1161|1162|1163|1165)/', $bm->barcode_no)
+            && !preg_match('/^BC[0-9]{4}0[1-9][0-9][0-9]{4}$/', $bm->barcode_no)
             && (!$hasNumericStyle || !preg_match('/^BC[A-Za-z]/', $bm->barcode_no))) {
             $res = $bm->barcode_no;
         } else {
             if ($hasNumericStyle) {
                 $mainD = $artMatches[1];
-                $designD = str_pad($artMatches[2] ?? '0', 2, '0', STR_PAD_LEFT);
+                $rawDesign = isset($artMatches[2]) ? (int)$artMatches[2] : 0;
+                $designD = str_pad((string)$rawDesign, 2, '0', STR_PAD_LEFT);
                 $res = 'BC' . $mainD . $designD . $sizeCode . $slvCode;
             } else {
                 $res = 'BC' . substr($cleanArtAlpha, 0, 8) . $sizeCode . $slvCode;
@@ -921,6 +1006,7 @@ class FgStockTakingController extends Controller
         }
 
         self::$masterBarcodeCache[$cacheKey] = $res;
+        self::$masterBarcodeCache[$alphaArtKey] = $res;
         return $res;
     }
 
@@ -1378,6 +1464,52 @@ class FgStockTakingController extends Controller
         $stats['coverage_pct'] = $totSys > 0.0001 ? min(100.0, round(($stats['total_matched_qty'] / $totSys) * 100, 1)) : 0.0;
 
         $stats['total_logs'] = ($stats['total_logs'] ?? 0) + 1;
+
+        \Illuminate\Support\Facades\Cache::put($cacheKey, $stats, now()->addHours(6));
+        return $stats;
+    }
+
+    protected function updateIncrementalConvertStats(StockTakingSession $session, float $convertedQty): array
+    {
+        $cacheKey = "st_stats_{$session->id}";
+        $stats = \Illuminate\Support\Facades\Cache::get($cacheKey);
+        if (!$stats) {
+            return $this->buildSummaryStats($session);
+        }
+
+        $totSys = max(0.0, round(floatval($stats['total_system_qty'] ?? 0) - $convertedQty, 2));
+        $stats['total_system_qty'] = $totSys;
+
+        $remQty = max(0.0, round(floatval($stats['remaining_qty'] ?? 0) - $convertedQty, 2));
+        $stats['remaining_qty'] = $remQty;
+        $stats['shortage_qty'] = $remQty;
+
+        $totMatched = floatval($stats['total_matched_qty'] ?? 0);
+        $stats['coverage_pct'] = $totSys > 0.0001 ? min(100.0, round(($totMatched / $totSys) * 100, 1)) : 0.0;
+
+        $stats['total_logs'] = ($stats['total_logs'] ?? 0) + 1;
+
+        \Illuminate\Support\Facades\Cache::put($cacheKey, $stats, now()->addHours(6));
+        return $stats;
+    }
+
+    protected function updateIncrementalUndoConvertStats(StockTakingSession $session, float $restoredQty): array
+    {
+        $cacheKey = "st_stats_{$session->id}";
+        $stats = \Illuminate\Support\Facades\Cache::get($cacheKey);
+        if (!$stats) {
+            return $this->buildSummaryStats($session);
+        }
+
+        $totSys = round(floatval($stats['total_system_qty'] ?? 0) + $restoredQty, 2);
+        $stats['total_system_qty'] = $totSys;
+
+        $remQty = round(floatval($stats['remaining_qty'] ?? 0) + $restoredQty, 2);
+        $stats['remaining_qty'] = $remQty;
+        $stats['shortage_qty'] = $remQty;
+
+        $totMatched = floatval($stats['total_matched_qty'] ?? 0);
+        $stats['coverage_pct'] = $totSys > 0.0001 ? min(100.0, round(($totMatched / $totSys) * 100, 1)) : 0.0;
 
         \Illuminate\Support\Facades\Cache::put($cacheKey, $stats, now()->addHours(6));
         return $stats;
@@ -2155,8 +2287,9 @@ class FgStockTakingController extends Controller
 
             $session = $query->first();
 
+            $storeCounts = null;
             if ($session && floatval($session->total_scanned_qty) == 0) {
-                $storeCounts = self::getBrandStoreCounts($brandId);
+                $storeCounts = self::getBrandStoreCounts($brandId, $warehouseId);
                 $liveStoreQty = round(floatval($storeTypeId ? ($storeCounts[$storeTypeId] ?? 0) : array_sum($storeCounts)), 2);
                 if (abs(floatval($session->total_system_qty) - $liveStoreQty) > 0.001) {
                     DB::transaction(function () use ($session) {
@@ -2188,7 +2321,9 @@ class FgStockTakingController extends Controller
         $meta = $this->formatSessionMeta($session);
         $stats = $this->buildSummaryStats($session);
 
-        $storeCounts = self::getBrandStoreCounts($brandId, $warehouseId);
+        if ($storeCounts === null) {
+            $storeCounts = self::getBrandStoreCounts($brandId, $warehouseId);
+        }
 
         return response()->json([
             'success' => true,
@@ -2668,17 +2803,53 @@ class FgStockTakingController extends Controller
         $storeTypeId = $request->filled('store_type_id') ? (int) $request->input('store_type_id') : null;
         $warehouseId = $request->filled('warehouse_id') ? (int) $request->input('warehouse_id') : null;
 
+        $norm13 = null;
+        if (preg_match('/^BC([0-9]{4,5})0([1-9][0-9])([0-9]{4})$/', $normQ, $nm13)) {
+            $norm13 = 'BC' . $nm13[1] . $nm13[2] . $nm13[3];
+        }
+
         if ($sessionId) {
             $session = StockTakingSession::with('brand')->find($sessionId);
             if ($session) {
+                $aliasSkus = [];
+                if ($norm13) {
+                    $aliasSkus[] = $norm13;
+                }
+                if (Schema::hasTable('barcode_aliases')) {
+                    $aliasSkus = array_merge($aliasSkus, DB::table('barcode_aliases')
+                        ->where('old_barcode', 'like', $like)
+                        ->pluck('new_barcode')
+                        ->toArray());
+                }
+                $seiMatches = DB::table('stock_entry_items')
+                    ->where(function($sq) use ($like) {
+                        $sq->where('sku', 'like', $like)->orWhere('barcode', 'like', $like);
+                    })
+                    ->whereNull('deleted_at')
+                    ->select('art_no', 'size', 'sleeve_type', 'brand_id')
+                    ->distinct()
+                    ->limit(5)
+                    ->get();
+
+                foreach ($seiMatches as $sm) {
+                    $mSku = self::resolveMasterBarcode($sm->art_no, (string)$sm->size, $sm->sleeve_type, (int)($sm->brand_id ?: $session->brand_id));
+                    if ($mSku) {
+                        $aliasSkus[] = $mSku;
+                    }
+                }
+                $aliasSkus = array_values(array_unique(array_filter($aliasSkus)));
+
                 $sessionItems = StockTakingItem::with('storeLocation')
                     ->where('session_id', $session->id)
-                    ->where(function ($sub) use ($like, $normQ) {
+                    ->where(function ($sub) use ($like, $normQ, $aliasSkus) {
                         $sub->where('sku', 'like', $like)
                             ->orWhere('art_no', 'like', $like)
                             ->orWhere('style_name', 'like', $like)
                             ->orWhere('finished_item_code', 'like', $like)
                             ->orWhere('size', 'like', $like);
+                        if (!empty($aliasSkus)) {
+                            $sub->orWhereIn('sku', $aliasSkus);
+                        }
                         if (strlen($normQ) >= 2) {
                             $sub->orWhereRaw("REPLACE(REPLACE(UPPER(art_no), ' ', ''), '-', '') LIKE ?", ["%{$normQ}%"]);
                         }
@@ -2701,8 +2872,9 @@ class FgStockTakingController extends Controller
                         $mv = floatval($movementMap[$it->sku] ?? 0);
                         $openQty = self::lookupOpenStockQty($openStockMap, $it->art_no, $it->sku, $it->size, $it->sleeve_type, (int) $session->brand_id);
                         $calc = self::classifyItemQuantities(floatval($it->system_qty), $mv, floatval($it->scanned_qty), floatval($it->rate), $openQty);
+                        $cleanSku = preg_replace('/^BC([0-9]{4})0([1-9][0-9])([0-9]{4})$/', 'BC$1$2$3', $it->sku);
                         return [
-                            'sku' => $it->sku,
+                            'sku' => $cleanSku,
                             'art_no' => preg_replace('/^([A-Za-z]+)-(\d)/', '$1$2', (string) ($it->art_no ?: '-')),
                             'style_name' => $it->style_name ?: '-',
                             'finished_item_code' => $it->finished_item_code,
@@ -2747,8 +2919,16 @@ class FgStockTakingController extends Controller
                         ->limit(10)
                         ->get();
 
-                    $extraItems = $extraRows->filter(function($r) use ($sessionSkus) {
-                        return !in_array(strtoupper(trim((string)$r->sku)), $sessionSkus, true);
+                    $extraItems = $extraRows->filter(function($r) use ($sessionSkus, $session) {
+                        $skuUpper = strtoupper(trim((string)$r->sku));
+                        if (in_array($skuUpper, $sessionSkus, true)) {
+                            return false;
+                        }
+                        $master = self::resolveMasterBarcode($r->art_no, (string)$r->size, $r->sleeve_type, (int)$session->brand_id);
+                        if ($master && in_array(strtoupper(trim($master)), $sessionSkus, true)) {
+                            return false;
+                        }
+                        return true;
                     })->map(function ($r) use ($brandName) {
                         $stock = round(max(0, floatval($r->net_qty ?? 0)), 2);
                         return [
@@ -2893,6 +3073,7 @@ class FgStockTakingController extends Controller
         }
         $allowDuplicate = $request->boolean('allow_duplicate', false);
         $requestedLocationId = $request->filled('store_location_id') ? (int) $request->input('store_location_id') : null;
+        $targetStoreId = $request->filled('convert_to_store_id') ? (int) $request->input('convert_to_store_id') : null;
         $scannedLocation = $requestedLocationId
             ? StoreLocation::whereNull('deleted_at')->find($requestedLocationId)
             : null;
@@ -2906,7 +3087,12 @@ class FgStockTakingController extends Controller
         $parsed = $this->parseCodePayload($rawBarcode);
         $candidateCode = $parsed['code'];
 
-        $result = DB::transaction(function () use ($id, $parsed, $candidateCode, $rawBarcode, $qty, $allowDuplicate, $scannedLocationId, $scannedLocationName) {
+        // Normalize rogue 13/14-digit barcode with extra 0 in design (e.g. BC60010113801 -> BC6001113801, BC401130123602 -> BC40113123602)
+        if (preg_match('/^BC([0-9]{4,5})0([1-9][0-9])([0-9]{4})$/', $candidateCode, $nm13)) {
+            $candidateCode = 'BC' . $nm13[1] . $nm13[2] . $nm13[3];
+        }
+
+        $result = DB::transaction(function () use ($id, $parsed, $candidateCode, $rawBarcode, $qty, $allowDuplicate, $scannedLocationId, $scannedLocationName, $targetStoreId) {
             $session = StockTakingSession::with(['brand', 'warehouse', 'starter', 'completer'])->lockForUpdate()->find($id);
             if (!$session) {
                 return ['session_expired' => true];
@@ -2920,6 +3106,27 @@ class FgStockTakingController extends Controller
             }
 
             $sessionItem = StockTakingItem::where('session_id', $session->id)->where('sku', $candidateCode)->lockForUpdate()->first();
+
+            // 0. Check barcode_aliases first
+            if (!$sessionItem && Schema::hasTable('barcode_aliases')) {
+                $alias = DB::table('barcode_aliases')->where('old_barcode', $candidateCode)->first();
+                if ($alias) {
+                    $sessionItem = StockTakingItem::where('session_id', $session->id)->where('sku', $alias->new_barcode)->lockForUpdate()->first();
+                    if (!$sessionItem && !empty($alias->art_no) && !empty($alias->size)) {
+                        $aliasQuery = StockTakingItem::where('session_id', $session->id)
+                            ->where('art_no', $alias->art_no)
+                            ->where('size', $alias->size);
+                        if (!empty($alias->sleeve_type)) {
+                            $slv = strtoupper(trim($alias->sleeve_type));
+                            $aliasQuery->where(function($q) use ($slv) {
+                                $q->where('sleeve_type', 'like', "%{$slv}%")
+                                  ->orWhere('sleeve_type', $slv === 'F/S' || $slv === 'FULL' ? 'Full' : 'Half');
+                            });
+                        }
+                        $sessionItem = $aliasQuery->lockForUpdate()->first();
+                    }
+                }
+            }
 
             if (!$sessionItem && Schema::hasTable('barcode_masters')) {
                 $bm = DB::table('barcode_masters')->where('barcode_no', $candidateCode)->first();
@@ -3008,7 +3215,31 @@ class FgStockTakingController extends Controller
                 if ($resolvedInfo['found']) {
                     foreach ($resolvedInfo['matches'] as $match) {
                         if ((int) $match['brand_id'] === (int) $session->brand_id) {
-                            $tryItem = StockTakingItem::where('session_id', $session->id)->where('sku', $match['sku'])->lockForUpdate()->first();
+                            $masterBarcode = self::resolveMasterBarcode($match['art_no'] ?? null, (string)($match['size'] ?? ''), $match['sleeve_type'] ?? null, (int)$session->brand_id);
+                            $tryItem = StockTakingItem::where('session_id', $session->id)
+                                ->where(function($q) use ($match, $masterBarcode) {
+                                    $q->where('sku', $match['sku']);
+                                    if (!empty($masterBarcode)) {
+                                        $q->orWhere('sku', $masterBarcode);
+                                    }
+                                })
+                                ->lockForUpdate()
+                                ->first();
+
+                            if (!$tryItem && !empty($match['art_no']) && !empty($match['size'])) {
+                                $tryQuery = StockTakingItem::where('session_id', $session->id)
+                                    ->where('art_no', $match['art_no'])
+                                    ->where('size', $match['size']);
+                                if (!empty($match['sleeve_type'])) {
+                                    $slv = strtoupper(trim($match['sleeve_type']));
+                                    $tryQuery->where(function($q) use ($slv) {
+                                        $q->where('sleeve_type', 'like', "%{$slv}%")
+                                          ->orWhere('sleeve_type', $slv === 'F/S' || $slv === 'FULL' ? 'Full' : 'Half');
+                                    });
+                                }
+                                $tryItem = $tryQuery->lockForUpdate()->first();
+                            }
+
                             if ($tryItem) {
                                 $sessionItem = $tryItem;
                                 break;
@@ -3035,12 +3266,36 @@ class FgStockTakingController extends Controller
                     }
 
                     if ($sameBrandMatch) {
-                        $sessionItem = StockTakingItem::where('session_id', $session->id)->where('sku', $sameBrandMatch['sku'])->lockForUpdate()->first();
+                        $masterBarcode = self::resolveMasterBarcode($sameBrandMatch['art_no'] ?? null, (string)($sameBrandMatch['size'] ?? ''), $sameBrandMatch['sleeve_type'] ?? null, (int)$session->brand_id);
+                        $sessionItem = StockTakingItem::where('session_id', $session->id)
+                            ->where(function($q) use ($sameBrandMatch, $masterBarcode) {
+                                $q->where('sku', $sameBrandMatch['sku']);
+                                if (!empty($masterBarcode)) {
+                                    $q->orWhere('sku', $masterBarcode);
+                                }
+                            })
+                            ->lockForUpdate()
+                            ->first();
+
+                        if (!$sessionItem && !empty($sameBrandMatch['art_no']) && !empty($sameBrandMatch['size'])) {
+                            $sameBrandQuery = StockTakingItem::where('session_id', $session->id)
+                                ->where('art_no', $sameBrandMatch['art_no'])
+                                ->where('size', $sameBrandMatch['size']);
+                            if (!empty($sameBrandMatch['sleeve_type'])) {
+                                $slv = strtoupper(trim($sameBrandMatch['sleeve_type']));
+                                $sameBrandQuery->where(function($q) use ($slv) {
+                                    $q->where('sleeve_type', 'like', "%{$slv}%")
+                                      ->orWhere('sleeve_type', $slv === 'F/S' || $slv === 'FULL' ? 'Full' : 'Half');
+                                });
+                            }
+                            $sessionItem = $sameBrandQuery->lockForUpdate()->first();
+                        }
 
                         if (!$sessionItem) {
+                            $targetSku = $masterBarcode ?: $sameBrandMatch['sku'];
                             $sessionItem = StockTakingItem::create([
                                 'session_id' => $session->id,
-                                'sku' => $sameBrandMatch['sku'],
+                                'sku' => $targetSku,
                                 'style_id' => !empty($sameBrandMatch['style_id']) ? (int) $sameBrandMatch['style_id'] : null,
                                 'style_name' => $sameBrandMatch['style_name'] ?: null,
                                 'art_no' => $sameBrandMatch['art_no'] ?: null,
@@ -3106,6 +3361,267 @@ class FgStockTakingController extends Controller
             }
 
             if ($sessionItem) {
+                if ($targetStoreId) {
+                    $currentStoreTypeId = $session->store_type_id ? (int)$session->store_type_id : 3;
+                    if ($targetStoreId === $currentStoreTypeId) {
+                        return [
+                            'success' => false,
+                            'scan_status' => 'not_found',
+                            'message' => "Item {$sessionItem->sku} is already in this store.",
+                            'item' => null,
+                            'log' => null,
+                            'session' => $session,
+                        ];
+                    }
+
+                    // Fast direct lookup by brand_id and sku first
+                    $sei = StockEntryItem::where('brand_id', $session->brand_id)
+                        ->where('sku', $sessionItem->sku)
+                        ->where(function($q) use ($currentStoreTypeId) {
+                            $q->where('store_type_id', $currentStoreTypeId);
+                            if ($currentStoreTypeId === 3) {
+                                $q->orWhereNull('store_type_id');
+                            }
+                        })
+                        ->whereRaw('(COALESCE(qty_in, 0) - COALESCE(qty_out, 0)) >= ?', [$qty])
+                        ->orderByDesc('id')
+                        ->lockForUpdate()
+                        ->first();
+
+                    if (!$sei) {
+                        $seiQuery = StockEntryItem::where('brand_id', $session->brand_id)
+                            ->where(function($q) use ($sessionItem) {
+                                $q->where('sku', $sessionItem->sku)
+                                  ->orWhere('barcode', $sessionItem->sku);
+                                if (!empty($sessionItem->art_no) && !empty($sessionItem->size)) {
+                                    $q->orWhere(function($sub) use ($sessionItem) {
+                                        $sub->where('art_no', $sessionItem->art_no)
+                                            ->where('size', $sessionItem->size);
+                                        if (!empty($sessionItem->sleeve_type)) {
+                                            $sub->where('sleeve_type', $sessionItem->sleeve_type);
+                                        }
+                                    });
+                                }
+                            })
+                            ->where(function($q) use ($currentStoreTypeId) {
+                                $q->where('store_type_id', $currentStoreTypeId);
+                                if ($currentStoreTypeId === 3) {
+                                    $q->orWhereNull('store_type_id');
+                                }
+                            })
+                            ->whereRaw('(COALESCE(qty_in, 0) - COALESCE(qty_out, 0)) >= ?', [$qty])
+                            ->orderByDesc('id');
+
+                        $sei = $seiQuery->lockForUpdate()->first();
+                    }
+
+                    if (!$sei) {
+                        $sei = StockEntryItem::where('brand_id', $session->brand_id)
+                            ->where(function($q) use ($sessionItem) {
+                                $q->where('sku', $sessionItem->sku)
+                                  ->orWhere('barcode', $sessionItem->sku);
+                                if (!empty($sessionItem->art_no) && !empty($sessionItem->size)) {
+                                    $q->orWhere(function($sub) use ($sessionItem) {
+                                        $sub->where('art_no', $sessionItem->art_no)
+                                            ->where('size', $sessionItem->size);
+                                    });
+                                }
+                            })
+                            ->where(function($q) use ($currentStoreTypeId) {
+                                $q->where('store_type_id', $currentStoreTypeId);
+                                if ($currentStoreTypeId === 3) {
+                                    $q->orWhereNull('store_type_id');
+                                }
+                            })
+                            ->whereRaw('(COALESCE(qty_in, 0) - COALESCE(qty_out, 0)) > 0')
+                            ->orderByDesc('id')
+                            ->lockForUpdate()
+                            ->first();
+                    }
+
+                    $targetStore = StoreType::find($targetStoreId);
+                    $targetStoreName = $targetStore ? $targetStore->store_type_name : "Store #{$targetStoreId}";
+                    $convertedSeiId = null;
+
+                    if ($sei) {
+                        $availableOnRow = floatval($sei->qty_in) - floatval($sei->qty_out);
+
+                        if ($availableOnRow <= $qty && floatval($sei->qty_out) <= 0.0001) {
+                            $sei->store_type_id = $targetStoreId;
+                            if (!empty($candidateCode) && empty($sei->barcode)) {
+                                $sei->barcode = $candidateCode;
+                            }
+                            $sei->save();
+                            $convertedSeiId = $sei->id;
+                        } else {
+                            $sei->qty_in = max(0, round(floatval($sei->qty_in) - $qty, 2));
+                            $sei->save();
+
+                            $convertedSei = $sei->replicate();
+                            $convertedSei->qty_in = $qty;
+                            $convertedSei->qty_out = 0;
+                            $convertedSei->store_type_id = $targetStoreId;
+                            if (!empty($candidateCode)) {
+                                $convertedSei->barcode = $candidateCode;
+                            }
+                            $convertedSei->save();
+                            $convertedSeiId = $convertedSei->id;
+                        }
+
+                        if (floatval($sessionItem->system_qty) > 0) {
+                            $sessionItem->system_qty = max(0, round(floatval($sessionItem->system_qty) - $qty, 2));
+                            $sessionItem->save();
+                        }
+
+                        $session->total_system_qty = max(0, round(floatval($session->total_system_qty) - $qty, 2));
+                        $session->save();
+
+                        $successMsg = "CONVERTED [SEI:{$convertedSeiId}]: {$qty} pc of {$sessionItem->sku} moved to {$targetStoreName}";
+                    } else {
+                        // System had 0 FG stock in current store, but garment physically scanned to convert:
+                        // Find existing row in target store to increment, or create/replicate into target store!
+                        $targetSei = StockEntryItem::where('brand_id', $session->brand_id)
+                            ->where('store_type_id', $targetStoreId)
+                            ->where(function($q) use ($sessionItem) {
+                                $q->where('sku', $sessionItem->sku)
+                                  ->orWhere('barcode', $sessionItem->sku);
+                                if (!empty($sessionItem->art_no) && !empty($sessionItem->size)) {
+                                    $q->orWhere(function($sub) use ($sessionItem) {
+                                        $sub->where('art_no', $sessionItem->art_no)
+                                            ->where('size', $sessionItem->size);
+                                    });
+                                }
+                            })
+                            ->orderByDesc('id')
+                            ->lockForUpdate()
+                            ->first();
+
+                        if ($targetSei) {
+                            $targetSei->qty_in = round(floatval($targetSei->qty_in) + $qty, 2);
+                            if ($scannedLocationId && empty($targetSei->store_location_id)) {
+                                $targetSei->store_location_id = $scannedLocationId;
+                            }
+                            $targetSei->save();
+                            $convertedSeiId = $targetSei->id;
+                        } else {
+                            $anySei = StockEntryItem::where('brand_id', $session->brand_id)
+                                ->where(function($q) use ($sessionItem) {
+                                    $q->where('sku', $sessionItem->sku)
+                                      ->orWhere('barcode', $sessionItem->sku);
+                                    if (!empty($sessionItem->art_no) && !empty($sessionItem->size)) {
+                                        $q->orWhere(function($sub) use ($sessionItem) {
+                                            $sub->where('art_no', $sessionItem->art_no)
+                                                ->where('size', $sessionItem->size);
+                                        });
+                                    }
+                                })
+                                ->orderByDesc('id')
+                                ->first();
+
+                            if ($anySei) {
+                                $convertedSei = $anySei->replicate();
+                                $convertedSei->qty_in = $qty;
+                                $convertedSei->qty_out = 0;
+                                $convertedSei->store_type_id = $targetStoreId;
+                                $convertedSei->warehouse_id = $session->warehouse_id ?: $anySei->warehouse_id;
+                                $convertedSei->store_location_id = $scannedLocationId ?: $anySei->store_location_id;
+                                $convertedSei->save();
+                                $convertedSeiId = $convertedSei->id;
+                            } else {
+                                $targetStockEntry = StockEntry::firstOrCreate(
+                                    [
+                                        'reference_document' => 'ST-CONV-' . $session->session_no,
+                                        'entry_type' => 'Finished Goods',
+                                        'store_type_id' => $targetStoreId,
+                                    ],
+                                    [
+                                        'stock_entry_no' => 'SE-CONV-' . $session->id,
+                                        'stock_date' => now()->toDateString(),
+                                        'warehouse_id' => $session->warehouse_id,
+                                        'remarks' => "Stock Taking {$session->session_no} Direct Conversion to {$targetStoreName}",
+                                        'status' => 'Posted',
+                                        'created_by' => auth()->id() ?? 1,
+                                    ]
+                                );
+
+                                $convertedSei = StockEntryItem::create([
+                                    'stock_entry_id' => $targetStockEntry->id,
+                                    'stock_type' => 'finished_goods',
+                                    'art_no' => $sessionItem->art_no,
+                                    'finished_item_code' => $sessionItem->finished_item_code,
+                                    'sku' => $sessionItem->sku,
+                                    'barcode' => $sessionItem->barcode ?: $sessionItem->sku,
+                                    'style_id' => $sessionItem->style_id,
+                                    'brand_id' => $session->brand_id,
+                                    'size' => $sessionItem->size,
+                                    'sleeve_type' => $sessionItem->sleeve_type ? ucfirst(strtolower($sessionItem->sleeve_type)) : null,
+                                    'store_location_id' => $scannedLocationId,
+                                    'warehouse_id' => $session->warehouse_id,
+                                    'store_type_id' => $targetStoreId,
+                                    'price' => floatval($sessionItem->rate),
+                                    'qty_in' => $qty,
+                                    'qty_out' => 0,
+                                ]);
+                                $convertedSeiId = $convertedSei->id;
+                            }
+                        }
+
+                        $successMsg = "CONVERTED [SEI:{$convertedSeiId}]: {$qty} pc of {$sessionItem->sku} added to {$targetStoreName} (Created Stock)";
+                    }
+
+                    if (!empty($candidateCode) && $sessionItem->sku !== $candidateCode && Schema::hasTable('barcode_aliases')) {
+                        DB::table('barcode_aliases')->updateOrInsert(
+                            ['old_barcode' => $candidateCode],
+                            [
+                                'brand_id'    => $session->brand_id,
+                                'new_barcode' => $sessionItem->sku,
+                                'art_no'      => $sessionItem->art_no,
+                                'size'        => $sessionItem->size,
+                                'sleeve_type' => $sessionItem->sleeve_type,
+                                'updated_at'  => now(),
+                                'created_at'  => now(),
+                            ]
+                        );
+                    }
+
+                    $log = StockTakingScanLog::create([
+                        'session_id' => $session->id,
+                        'stock_taking_item_id' => $sessionItem->id,
+                        'store_location_id' => $scannedLocationId,
+                        'raw_code' => $parsed['raw'],
+                        'resolved_sku' => $sessionItem->sku,
+                        'detected_brand_id' => $session->brand_id,
+                        'detected_brand_name' => $session->brand?->brand_name,
+                        'art_no' => $sessionItem->art_no,
+                        'size' => $sessionItem->size,
+                        'sleeve_type' => $sessionItem->sleeve_type,
+                        'qty' => $qty,
+                        'scan_status' => 'converted',
+                        'message' => $successMsg,
+                        'scanned_by' => auth()->id(),
+                    ]);
+
+                    return [
+                        'success' => true,
+                        'converted' => true,
+                        'converted_qty' => $qty,
+                        'scan_status' => 'converted',
+                        'message' => "Converted {$qty} pc of {$sessionItem->sku} ({$sessionItem->art_no} {$sessionItem->size}) to {$targetStoreName}",
+                        'item' => [
+                            'id' => $sessionItem->id,
+                            'sku' => $sessionItem->sku,
+                            'style_name' => $sessionItem->style_name,
+                            'art_no' => $sessionItem->art_no,
+                            'size' => $sessionItem->size,
+                            'sleeve_type' => $sessionItem->sleeve_type,
+                            'system_qty' => $sessionItem->system_qty,
+                            'scanned_qty' => $sessionItem->scanned_qty,
+                        ],
+                        'log' => $log,
+                        'session' => $session,
+                    ];
+                }
+
                 $isZeroSystemStockItem = $isZeroSystemStockItem || floatval($sessionItem->system_qty) <= 0.0001;
 
                 $movementMap = self::getSessionMovementMap($session);
@@ -3176,6 +3692,29 @@ class FgStockTakingController extends Controller
                 $sessionItem->last_scanned_at = now();
                 $sessionItem->save();
                 $sessionItem->loadMissing(['systemStoreLocation', 'storeLocation']);
+
+                if (!empty($candidateCode) && $sessionItem->sku !== $candidateCode) {
+                    if (Schema::hasTable('barcode_aliases')) {
+                        DB::table('barcode_aliases')->updateOrInsert(
+                            ['old_barcode' => $candidateCode],
+                            [
+                                'brand_id'    => $session->brand_id,
+                                'new_barcode' => $sessionItem->sku,
+                                'art_no'      => $sessionItem->art_no,
+                                'size'        => $sessionItem->size,
+                                'sleeve_type' => $sessionItem->sleeve_type,
+                                'updated_at'  => now(),
+                                'created_at'  => now(),
+                            ]
+                        );
+                    }
+                    DB::table('stock_entry_items')
+                        ->where('sku', $candidateCode)
+                        ->where(function($q) use ($sessionItem) {
+                            $q->whereNull('barcode')->orWhere('barcode', '')->orWhere('barcode', '!=', $sessionItem->sku);
+                        })
+                        ->update(['barcode' => $sessionItem->sku]);
+                }
 
                 $session->total_scanned_qty = round(floatval($session->total_scanned_qty) + $qty, 2);
                 $session->save();
@@ -3298,9 +3837,11 @@ class FgStockTakingController extends Controller
             ], 409);
         }
 
-        $stats = isset($result['current_scanned'], $result['new_scanned'], $result['effective_sys'])
-            ? $this->updateIncrementalStats($result['session'], (float) $result['current_scanned'], (float) $result['new_scanned'], (float) $result['effective_sys'], (float) ($result['open_qty'] ?? 0))
-            : ($this->buildSummaryStats($result['session']));
+        $stats = !empty($result['converted'])
+            ? $this->updateIncrementalConvertStats($result['session'], (float) ($result['converted_qty'] ?? 1))
+            : (isset($result['current_scanned'], $result['new_scanned'], $result['effective_sys'])
+                ? $this->updateIncrementalStats($result['session'], (float) $result['current_scanned'], (float) $result['new_scanned'], (float) $result['effective_sys'], (float) ($result['open_qty'] ?? 0))
+                : ($this->buildSummaryStats($result['session'])));
 
         return response()->json([
             'success' => $result['success'],
@@ -3308,7 +3849,7 @@ class FgStockTakingController extends Controller
             'zero_stock_found' => !empty($result['zero_stock_found']),
             'message' => $result['message'],
             'item' => $result['item'],
-            'log_id' => $result['log']->id,
+            'log_id' => !empty($result['log']) ? $result['log']->id : null,
             'stats' => $stats,
         ]);
     }
@@ -3414,6 +3955,40 @@ class FgStockTakingController extends Controller
 
             $logIdToDelete = $log->id;
             $itemIdToUpdate = $log->stock_taking_item_id;
+
+            if ($log->scan_status === 'converted') {
+                if (preg_match('/\[SEI:(\d+)\]/', (string)$log->message, $mSei)) {
+                    $cSeiId = (int)$mSei[1];
+                    $cSei = StockEntryItem::find($cSeiId);
+                    if ($cSei) {
+                        $currentStoreTypeId = $session->store_type_id ? (int)$session->store_type_id : 3;
+                        $cSei->store_type_id = $currentStoreTypeId;
+                        $cSei->save();
+                    }
+                }
+
+                if ($itemIdToUpdate) {
+                    $item = StockTakingItem::where('session_id', $session->id)->where('id', $itemIdToUpdate)->lockForUpdate()->first();
+                    if ($item) {
+                        $item->system_qty = round(floatval($item->system_qty) + $revertedQty, 2);
+                        $item->save();
+                    }
+                }
+
+                $session->total_system_qty = round(floatval($session->total_system_qty) + $revertedQty, 2);
+                $session->save();
+
+                $stats = $this->updateIncrementalUndoConvertStats($session, $revertedQty);
+
+                $log->delete();
+
+                return [
+                    'session' => $session,
+                    'stats' => $stats,
+                    'message' => "Undid conversion of {$revertedSku} (+{$revertedQty} pc restored to Finished Goods).",
+                ];
+            }
+
             $wasCountedScan = $log->scan_status !== 'duplicate';
 
             if ($itemIdToUpdate && $wasCountedScan) {
@@ -3447,11 +4022,16 @@ class FgStockTakingController extends Controller
             return response()->json(['success' => false, 'message' => $res['error']], $res['code']);
         }
 
-        \Illuminate\Support\Facades\Cache::forget("st_stats_{$res['session']->id}");
+        if (empty($res['stats'])) {
+            \Illuminate\Support\Facades\Cache::forget("st_stats_{$res['session']->id}");
+            $stats = $this->buildSummaryStats($res['session']);
+        } else {
+            $stats = $res['stats'];
+        }
         return response()->json([
             'success' => true,
             'message' => $res['message'],
-            'stats' => $this->buildSummaryStats($res['session']),
+            'stats' => $stats,
         ]);
     }
 
@@ -3617,10 +4197,8 @@ class FgStockTakingController extends Controller
 
         $movementMap = self::getSessionMovementMap($session);
         $openStockMap = self::getSessionOpenStockMap($session);
-        $hasMovements = count($movementMap) > 0 || !empty($openStockMap['by_sku']);
 
-        $canUseSqlFilter = ($filter === 'all')
-            || (!$hasMovements && in_array($filter, ['pending', 'in_progress', 'completed', 'matched', 'shortage', 'excess', 'scanned'], true));
+        $canUseSqlFilter = in_array($filter, ['all', 'pending', 'in_progress', 'completed', 'matched', 'shortage', 'excess', 'scanned'], true);
 
         if ($canUseSqlFilter) {
             if ($filter === 'pending') {
@@ -3871,13 +4449,13 @@ class FgStockTakingController extends Controller
         if ($request->query('download') == '1') {
             return $pdf->download($filename);
         }
-        return view($viewName, [
-            'session' => $session,
-            'state' => $state,
-            'setting' => $setting,
-            'scannedLocMap' => $scannedLocMap,
-            'isSummaryOnly' => $isSummaryOnly,
-        ]);
+        // return view($viewName, [
+        //     'session' => $session,
+        //     'state' => $state,
+        //     'setting' => $setting,
+        //     'scannedLocMap' => $scannedLocMap,
+        //     'isSummaryOnly' => $isSummaryOnly,
+        // ]);
         return $pdf->stream($filename);
     }
 
@@ -4439,12 +5017,7 @@ class FgStockTakingController extends Controller
                     }
 
                     if (!$itemPrice) {
-                        $itemPrice = DB::table('item_prices')
-                            ->whereRaw("REPLACE(REPLACE(UPPER(art_no), ' ', ''), '-', '') = ?", [$cleanArtAlpha])
-                            ->where('status', 'Active')
-                            ->whereNull('deleted_at')
-                            ->orderBy('effective_from', 'desc')
-                            ->first();
+                        $itemPrice = DB::table('item_prices')->whereRaw("REPLACE(REPLACE(UPPER(art_no), ' ', ''), '-', '') = ?", [$cleanArtAlpha])->where('status', 'Active')->whereNull('deleted_at')->orderBy('effective_from', 'desc')->first();
                     }
 
                     $wsp = $itemPrice ? floatval($itemPrice->unit_price) : ($isDhoti ? 570.00 : 399.00);

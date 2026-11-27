@@ -830,8 +830,12 @@ class SalesInvoiceController extends Controller
                     $calculatedTotalQty += $qty;
                 }
 
-                $salesDiscPercent = (float)($request->sales_discount ?? 0);
-                if ($salesDiscPercent <= 0 && $request->customer_id) {
+                $salesDiscPercent = 0;
+                if ($request->has('sales_discount')) {
+                    $salesDiscPercent = (float)($request->sales_discount ?? 0);
+                } elseif ($request->has('discount_percent')) {
+                    $salesDiscPercent = (float)($request->discount_percent ?? 0);
+                } elseif (!$id && $request->customer_id) {
                     $customer = \App\Models\Customer::find($request->customer_id);
                     if ($customer && $customer->sales_discount) {
                         $salesDiscPercent = (float)$customer->sales_discount;
@@ -927,7 +931,20 @@ class SalesInvoiceController extends Controller
 
                     $stockEntryItemId = !empty($item['stock_entry_item_id']) ? $item['stock_entry_item_id'] : null;
                     if (empty($stockEntryItemId) && !empty($item['sku'])) {
-                        $seItem = \App\Models\StockEntryItem::where('sku', $item['sku'])->whereNull('deleted_at')->whereRaw('(qty_in - COALESCE(qty_out, 0)) > 0')->orderBy('id', 'asc')->first();
+                        $itemSkuCandidates = array_filter([$item['sku']]);
+                        if (\Illuminate\Support\Facades\Schema::hasTable('barcode_aliases')) {
+                            $aliasOld = DB::table('barcode_aliases')->where('new_barcode', $item['sku'])->pluck('old_barcode')->toArray();
+                            $aliasNew = DB::table('barcode_aliases')->where('old_barcode', $item['sku'])->pluck('new_barcode')->toArray();
+                            $itemSkuCandidates = array_unique(array_merge($itemSkuCandidates, $aliasOld, $aliasNew));
+                        }
+                        $seItem = \App\Models\StockEntryItem::where(function($q) use ($itemSkuCandidates, $item) {
+                            $q->whereIn('sku', $itemSkuCandidates)->orWhereIn('barcode', $itemSkuCandidates);
+                            if (!empty($item['art_no']) && !empty($item['size'])) {
+                                $q->orWhere(function($sub) use ($item) {
+                                    $sub->where('art_no', $item['art_no'])->where('size', $item['size']);
+                                });
+                            }
+                        })->whereNull('deleted_at')->whereRaw('(qty_in - COALESCE(qty_out, 0)) > 0')->orderBy('id', 'asc')->first();
                         if ($seItem) {
                             $stockEntryItemId = $seItem->id;
                         }
@@ -1096,12 +1113,14 @@ class SalesInvoiceController extends Controller
             }
             $soIds = array_values(array_filter(array_unique($soIds)));
 
+            $compatibleBrandIds = !empty($invoice->brand_id) ? self::getCompatibleBrandIds($invoice->brand_id) : [];
+
             $saleOrders = SalesOrder::whereIn('id', $soIds)
-                ->orWhere(function($q) use ($invoice) {
+                ->orWhere(function($q) use ($invoice, $compatibleBrandIds) {
                     $q->where('customer_id', $invoice->customer_id)
                       ->whereIn('status', ['Approved', 'Dispatched']);
-                    if (!empty($invoice->brand_id)) {
-                        $q->where('brand_id', $invoice->brand_id);
+                    if (!empty($compatibleBrandIds)) {
+                        $q->whereIn('brand_id', $compatibleBrandIds);
                     }
                 })
                 ->orderBy('id', 'desc')
@@ -1110,13 +1129,14 @@ class SalesInvoiceController extends Controller
             $oldCustomer = old('customer_id');
             $oldBrand = old('brand_id');
             $oldSoIds = old('so_ids', []);
+            $compatibleOldBrandIds = !empty($oldBrand) ? self::getCompatibleBrandIds($oldBrand) : [];
             if ($oldCustomer || !empty($oldSoIds)) {
-                $saleOrders = SalesOrder::where(function($q) use ($oldCustomer, $oldBrand, $oldSoIds) {
+                $saleOrders = SalesOrder::where(function($q) use ($oldCustomer, $compatibleOldBrandIds, $oldSoIds) {
                     if ($oldCustomer) {
                         $q->where('customer_id', $oldCustomer)
                           ->whereIn('status', ['Approved', 'Dispatched']);
-                        if (!empty($oldBrand)) {
-                            $q->where('brand_id', $oldBrand);
+                        if (!empty($compatibleOldBrandIds)) {
+                            $q->whereIn('brand_id', $compatibleOldBrandIds);
                         }
                     }
                     if (!empty($oldSoIds)) {
@@ -1130,8 +1150,12 @@ class SalesInvoiceController extends Controller
 
         $setting = Setting::first();
         $web_settings = $setting;
+        $barcodeAliases = [];
+        if (\Illuminate\Support\Facades\Schema::hasTable('barcode_aliases')) {
+            $barcodeAliases = DB::table('barcode_aliases')->pluck('new_barcode', 'old_barcode')->toArray();
+        }
 
-        return view('sales_invoice.add', compact('invoice', 'customers', 'saleOrders', 'brandCategories', 'uoms', 'stores', 'sales_agent', 'brands', 'transportModes', 'setting', 'web_settings'));
+        return view('sales_invoice.add', compact('invoice', 'customers', 'saleOrders', 'brandCategories', 'uoms', 'stores', 'sales_agent', 'brands', 'transportModes', 'setting', 'web_settings', 'barcodeAliases'));
     }
 
     public function view($id)
@@ -1161,18 +1185,25 @@ class SalesInvoiceController extends Controller
     
     private function getCustomerPendingItems($customerId, $currentInvoiceId = null)
     {
-        $allCustomerSOs = SalesOrder::with(['items'])->where('customer_id', $customerId)->whereIn('status', ['Approved', 'Dispatched'])->orderBy('id', 'asc')->get();
+        $allCustomerSOs = SalesOrder::with(['items.size'])->where('customer_id', $customerId)->whereIn('status', ['Approved', 'Dispatched'])->orderBy('id', 'asc')->get();
         
         $soItemOrdered = [];
         $soItemInvoiced = [];
+        $soItemAttrToId = [];
 
         foreach($allCustomerSOs as $so) {
             foreach($so->items as $item) {
-                $itemId = $item->stock_entry_item_id ?? '';
-                if (!isset($soItemOrdered[$so->id][$itemId])) {
-                    $soItemOrdered[$so->id][$itemId] = 0;
+                $itemId = (string)($item->stock_entry_item_id ?: $item->id);
+                $soItemOrdered[$so->id][$itemId] = ($soItemOrdered[$so->id][$itemId] ?? 0) + (float)$item->qty;
+
+                $sizeVal = (string)($item->size ? $item->size->size : ($item->size_id ?: ''));
+                $sleeveStr = is_array($item->sleeve) ? ($item->sleeve[0] ?? '') : (string)($item->sleeve ?? '');
+                $normSleeve = 'FULL';
+                if (str_contains(strtoupper($sleeveStr), 'HALF') || str_contains(strtoupper($sleeveStr), 'H/S') || strtoupper($sleeveStr) === 'HS') {
+                    $normSleeve = 'HALF';
                 }
-                $soItemOrdered[$so->id][$itemId] += $item->qty;
+                $attrKey = strtoupper(trim((string)$item->art_no)) . '_' . trim($sizeVal) . '_' . $normSleeve;
+                $soItemAttrToId[$so->id][$attrKey] = $itemId;
             }
         }
 
@@ -1197,31 +1228,68 @@ class SalesInvoiceController extends Controller
             $invItems = DB::table('sales_invoice_items')->where('sales_invoice_id', $inv->id)->get();
 
             foreach($invItems as $invItem) {
-                $itemId = $invItem->stock_entry_item_id ?? '';
-                $qtyToAllocate = $invItem->quantity;
+                $directId = (string)($invItem->stock_entry_item_id ?? '');
+                $invSleeve = (string)($invItem->sleeve_type ?? '');
+                $invNormSleeve = 'FULL';
+                if (str_contains(strtoupper($invSleeve), 'HALF') || str_contains(strtoupper($invSleeve), 'H/S') || strtoupper($invSleeve) === 'HS') {
+                    $invNormSleeve = 'HALF';
+                }
+                $invAttrKey = strtoupper(trim((string)($invItem->art_no ?? ''))) . '_' . trim((string)($invItem->size ?? '')) . '_' . $invNormSleeve;
+                $qtyToAllocate = (float)$invItem->quantity;
 
                 foreach($so_ids as $so_id) {
                     if ($qtyToAllocate <= 0) break;
 
-                    $ordered = $soItemOrdered[$so_id][$itemId] ?? 0;
-                    $alreadyInvoiced = $soItemInvoiced[$so_id][$itemId] ?? 0;
-                    $pending = $ordered - $alreadyInvoiced;
-
-                    if ($pending > 0) {
-                        $allocate = min($pending, $qtyToAllocate);
-                        $soItemInvoiced[$so_id][$itemId] = $alreadyInvoiced + $allocate;
-                        $qtyToAllocate -= $allocate;
+                    $matchedKey = null;
+                    if ($directId && isset($soItemOrdered[$so_id][$directId])) {
+                        $matchedKey = $directId;
+                    } elseif (isset($soItemAttrToId[$so_id][$invAttrKey])) {
+                        $matchedKey = $soItemAttrToId[$so_id][$invAttrKey];
                     }
-                }
-                
-                if ($qtyToAllocate > 0 && count($so_ids) > 0) {
-                    $first_so = $so_ids[0];
-                    $soItemInvoiced[$first_so][$itemId] = ($soItemInvoiced[$first_so][$itemId] ?? 0) + $qtyToAllocate;
+
+                    if ($matchedKey) {
+                        $ordered = $soItemOrdered[$so_id][$matchedKey] ?? 0;
+                        $alreadyInvoiced = $soItemInvoiced[$so_id][$matchedKey] ?? 0;
+                        $pending = $ordered - $alreadyInvoiced;
+
+                        if ($pending > 0) {
+                            $allocate = min($pending, $qtyToAllocate);
+                            $soItemInvoiced[$so_id][$matchedKey] = $alreadyInvoiced + $allocate;
+                            $qtyToAllocate -= $allocate;
+                        }
+                    }
                 }
             }
         }
 
         return $soItemInvoiced;
+    }
+
+    public static function getCompatibleBrandIds($brandId): array
+    {
+        if (empty($brandId)) {
+            return [];
+        }
+
+        $brandIds = [(int)$brandId];
+        $selectedBrand = Brand::find($brandId);
+
+        if ($selectedBrand) {
+            $brandNameUpper = strtoupper(trim($selectedBrand->brand_name ?? ''));
+            $brandCodeUpper = strtoupper(trim($selectedBrand->code ?? ''));
+
+            // Condition: When CASINO CORE (CC) is selected, also allow CASINO DHOTI SHIRT (CDC) sales orders
+            if ($brandNameUpper === 'CASINO CORE' || $brandCodeUpper === 'CC') {
+                $dhotiBrandIds = Brand::where(function($b) {
+                    $b->whereRaw("UPPER(TRIM(brand_name)) = 'CASINO DHOTI SHIRT'")
+                      ->orWhereRaw("UPPER(TRIM(code)) = 'CDC'");
+                })->pluck('id')->toArray();
+
+                $brandIds = array_values(array_unique(array_merge($brandIds, array_map('intval', $dhotiBrandIds))));
+            }
+        }
+
+        return $brandIds;
     }
 
     public function getCustomerSalesOrders(Request $request)
@@ -1235,12 +1303,13 @@ class SalesInvoiceController extends Controller
 
         $query = SalesOrder::with(['items'])->where('customer_id', $customerId)->whereIn('status', ['Approved', 'Dispatched']);
         if (!empty($brandId)) {
-            $query->where(function($q) use ($brandId) {
-                $q->where('brand_id', $brandId)
-                  ->orWhere(function($sub) use ($brandId) {
+            $brandIds = self::getCompatibleBrandIds($brandId);
+            $query->where(function($q) use ($brandIds) {
+                $q->whereIn('brand_id', $brandIds)
+                  ->orWhere(function($sub) use ($brandIds) {
                       $sub->whereNull('brand_id')
-                          ->whereHas('items.item', function($iq) use ($brandId) {
-                              $iq->where('brand_id', $brandId);
+                          ->whereHas('items.item', function($iq) use ($brandIds) {
+                              $iq->whereIn('brand_id', $brandIds);
                           });
                   });
             });
@@ -1250,20 +1319,17 @@ class SalesInvoiceController extends Controller
 
         $data = $saleOrders->map(function($so) use ($soItemInvoiced) {
             $totalQty = 0;
-            $invoicedQty = 0;
+            $soPendingQty = 0;
 
             foreach ($so->items as $item) {
-                $totalQty += $item->qty;
-            }
-            
-            if (isset($soItemInvoiced[$so->id])) {
-                foreach ($soItemInvoiced[$so->id] as $qty) {
-                    $invoicedQty += $qty;
-                }
+                $totalQty += (float)$item->qty;
+                $itemId = (string)($item->stock_entry_item_id ?: $item->id);
+                $invoicedQty = $soItemInvoiced[$so->id][$itemId] ?? 0;
+                $itemPending = max(0, (float)$item->qty - $invoicedQty);
+                $soPendingQty += $itemPending;
             }
 
-            $pendingQty = max(0, $totalQty - $invoicedQty);
-            if ($pendingQty <= 0) {
+            if ($soPendingQty <= 0) {
                 return null;
             }
 
@@ -1273,7 +1339,7 @@ class SalesInvoiceController extends Controller
                 'order_no'    => $so->order_no,
                 'so_date'     => $so->so_date ? $so->so_date->format('d-m-Y') : '',
                 'total_qty'   => $totalQty,
-                'pending_qty' => $pendingQty,
+                'pending_qty' => $soPendingQty,
             ];
         })->filter(fn($so) => $so !== null)->values();
 
@@ -1324,6 +1390,14 @@ class SalesInvoiceController extends Controller
         }
         $allSkus = array_unique(array_filter($allSkus));
 
+        $aliasMap = [];
+        if (!empty($allSkus) && \Illuminate\Support\Facades\Schema::hasTable('barcode_aliases')) {
+            $aliasMap = DB::table('barcode_aliases')->whereIn('old_barcode', $allSkus)->pluck('new_barcode', 'old_barcode')->toArray();
+            if (!empty($aliasMap)) {
+                $allSkus = array_unique(array_merge($allSkus, array_values($aliasMap)));
+            }
+        }
+
         $prefetchedStockEntryItems = collect();
         if (!empty($allSkus)) {
             $prefetchedStockEntryItems = \App\Models\StockEntryItem::where(function ($q) use ($allSkus) {
@@ -1354,7 +1428,8 @@ class SalesInvoiceController extends Controller
             }
 
             foreach ($so->items as $item) {
-                $invoicedQty = $soItemInvoiced[$so->id][$item->stock_entry_item_id] ?? 0;
+                $itemId = (string)($item->stock_entry_item_id ?: $item->id);
+                $invoicedQty = $soItemInvoiced[$so->id][$itemId] ?? 0;
                 $pendingQty = max(0, $item->qty - $invoicedQty);
                 
                 if ($pendingQty > 0) {
@@ -1364,8 +1439,9 @@ class SalesInvoiceController extends Controller
 
                     $stockEntryItem = $item->stockEntryItem;
                     if (!$stockEntryItem && $item->sku) {
-                        $stockEntryItem = $prefetchedStockEntryItems->first(function ($se) use ($item) {
-                            return $se->sku === $item->sku || $se->barcode === $item->sku;
+                        $targetSku = $aliasMap[$item->sku] ?? $item->sku;
+                        $stockEntryItem = $prefetchedStockEntryItems->first(function ($se) use ($item, $targetSku) {
+                            return $se->sku === $item->sku || $se->barcode === $item->sku || $se->sku === $targetSku || $se->barcode === $targetSku;
                         });
                     }
 
@@ -1391,6 +1467,11 @@ class SalesInvoiceController extends Controller
                         $brandName = $item->brandCategory->name;
                     } 
 
+                    $artNo = $item->art_no;
+                    if ($stockEntryItem && !empty($stockEntryItem->art_no)) {
+                        $artNo = $stockEntryItem->art_no;
+                    }
+
                     $stockQty = 0;
                     if ($item->sku) {
                         $stockQtyQuery = DB::table('stock_entry_items')
@@ -1403,8 +1484,21 @@ class SalesInvoiceController extends Controller
                                 $sq->whereNull('store_type_id')->orWhereNotIn('store_type_id', [6, 14]);
                             })
                             ->whereNull('deleted_at');
+                        if (!empty($artNo)) {
+                            $stockQtyQuery->where('art_no', $artNo);
+                        }
                         if ($item->size_id) {
                             $stockQtyQuery->where('size', $item->size_id);
+                        }
+                        if (!empty($sleeveType)) {
+                            $sleeveUpper = strtoupper(trim($sleeveType));
+                            if ($sleeveUpper === 'FS' || $sleeveUpper === 'F/S' || $sleeveUpper === 'FULL') {
+                                $stockQtyQuery->whereIn('sleeve_type', ['FULL', 'Full', 'F/S', 'Fs', 'Full Sleeve', 'F/S Sleeve', 'FS']);
+                            } elseif ($sleeveUpper === 'HS' || $sleeveUpper === 'H/S' || $sleeveUpper === 'HALF') {
+                                $stockQtyQuery->whereIn('sleeve_type', ['HALF', 'Half', 'H/S', 'Hs', 'Half Sleeve', 'H/S Sleeve', 'HS']);
+                            } else {
+                                $stockQtyQuery->where('sleeve_type', $sleeveType);
+                            }
                         }
                         if ($item->item && $item->item->code) {
                             $stockQtyQuery->where('finished_item_code', $item->item->code);
@@ -1432,11 +1526,6 @@ class SalesInvoiceController extends Controller
                     $finalMrp = $item->mrp ?? 0;
                     $finalRate = $item->rate ?? 0;
 
-                    $artNo = $item->art_no;
-                    if ($stockEntryItem && !empty($stockEntryItem->art_no)) {
-                        $artNo = $stockEntryItem->art_no;
-                    }
-
                     $priceFromMaster = false;
                     $finalMrp = 0;
                     $finalRate = 0;
@@ -1450,6 +1539,14 @@ class SalesInvoiceController extends Controller
                             $priceFromMaster = true;
                         }
                     }
+
+                    $resolvedMasterSku = \App\Http\Controllers\FgStockTakingController::resolveMasterBarcode(
+                        $artNo,
+                        (string)($item->size ? $item->size->size : ($item->size_id ?: '')),
+                        $sleeveType,
+                        $item->brand_cat_id ?? null
+                    );
+                    $finalItemSku = !empty($resolvedMasterSku) ? $resolvedMasterSku : ($aliasMap[$item->sku] ?? $item->sku);
 
                     $itemData = [
                         'brand_id' => $item->brand_cat_id,
@@ -1468,9 +1565,10 @@ class SalesInvoiceController extends Controller
                         'is_price_from_master' => $priceFromMaster,
                         'price_converted_from_mrp' => !$priceFromMaster,
                         'hsn_sac' => $item->hsn_sac ?? null,
-                        'sku' => $item->sku,
+                        'sku' => $finalItemSku,
+                        'old_sku' => $item->sku,
                         'size_id' => $item->size_id,
-                        'size_name' => $item->size ? $item->size->size : '',
+                        'size_name' => $item->size ? $item->size->size : ($item->size_id ?: ''),
                         'color_id' => $item->color_id,
                         'color_name' => $item->color ? $item->color->color_name : '',
                         'api_color' => $item->api_color,
@@ -1580,6 +1678,14 @@ class SalesInvoiceController extends Controller
         }
         $allSkus = array_unique(array_filter($allSkus));
 
+        $aliasMap = [];
+        if (!empty($allSkus) && \Illuminate\Support\Facades\Schema::hasTable('barcode_aliases')) {
+            $aliasMap = DB::table('barcode_aliases')->whereIn('old_barcode', $allSkus)->pluck('new_barcode', 'old_barcode')->toArray();
+            if (!empty($aliasMap)) {
+                $allSkus = array_unique(array_merge($allSkus, array_values($aliasMap)));
+            }
+        }
+
         $prefetchedStockEntryItems = collect();
         if (!empty($allSkus)) {
             $prefetchedStockEntryItems = \App\Models\StockEntryItem::where(function ($q) use ($allSkus) {
@@ -1591,15 +1697,16 @@ class SalesInvoiceController extends Controller
                 ->get();
         }
 
-        $items = $so->items->map(function($item) use ($prefetchedStockEntryItems) {
+        $items = $so->items->map(function($item) use ($prefetchedStockEntryItems, $aliasMap) {
             $brandName = '';
             $itemName = '';
             $sleeveType = is_array($item->sleeve) ? ($item->sleeve[0] ?? '') : $item->sleeve;
 
             $stockEntryItem = $item->stockEntryItem;
             if (!$stockEntryItem && $item->sku) {
-                $stockEntryItem = $prefetchedStockEntryItems->first(function ($se) use ($item) {
-                    return $se->sku === $item->sku || $se->barcode === $item->sku;
+                $targetSku = $aliasMap[$item->sku] ?? $item->sku;
+                $stockEntryItem = $prefetchedStockEntryItems->first(function ($se) use ($item, $targetSku) {
+                    return $se->sku === $item->sku || $se->barcode === $item->sku || $se->sku === $targetSku || $se->barcode === $targetSku;
                 });
             }
 
@@ -1642,6 +1749,11 @@ class SalesInvoiceController extends Controller
                 $brandName = $item->brandCategory->name;
             }
 
+            $artNo = $item->art_no;
+            if ($stockEntryItem && !empty($stockEntryItem->art_no)) {
+                $artNo = $stockEntryItem->art_no;
+            }
+
             $stockQty = 0;
             if ($item->sku) {
                 $stockQtyQuery = DB::table('stock_entry_items')
@@ -1654,8 +1766,21 @@ class SalesInvoiceController extends Controller
                         $sq->whereNull('store_type_id')->orWhereNotIn('store_type_id', [6, 14]);
                     })
                     ->whereNull('deleted_at');
+                if (!empty($artNo)) {
+                    $stockQtyQuery->where('art_no', $artNo);
+                }
                 if ($item->size_id) {
                     $stockQtyQuery->where('size', $item->size_id);
+                }
+                if (!empty($sleeveType)) {
+                    $sleeveUpper = strtoupper(trim($sleeveType));
+                    if ($sleeveUpper === 'FS' || $sleeveUpper === 'F/S' || $sleeveUpper === 'FULL') {
+                        $stockQtyQuery->whereIn('sleeve_type', ['FULL', 'Full', 'F/S', 'Fs', 'Full Sleeve', 'F/S Sleeve', 'FS']);
+                    } elseif ($sleeveUpper === 'HS' || $sleeveUpper === 'H/S' || $sleeveUpper === 'HALF') {
+                        $stockQtyQuery->whereIn('sleeve_type', ['HALF', 'Half', 'H/S', 'Hs', 'Half Sleeve', 'H/S Sleeve', 'HS']);
+                    } else {
+                        $stockQtyQuery->where('sleeve_type', $sleeveType);
+                    }
                 }
                 if ($item->item && $item->item->code) {
                     $stockQtyQuery->where('finished_item_code', $item->item->code);
@@ -1684,11 +1809,6 @@ class SalesInvoiceController extends Controller
             $finalMrp = $item->mrp ?? 0;
             $finalRate = $item->rate ?? 0;
 
-            $artNo = $item->art_no;
-            if ($stockEntryItem && !empty($stockEntryItem->art_no)) {
-                $artNo = $stockEntryItem->art_no;
-            }
-
             $priceFromMaster = false;
             $finalMrp = 0;
             $finalRate = 0;
@@ -1702,6 +1822,14 @@ class SalesInvoiceController extends Controller
                     $priceFromMaster = true;
                 }
             }
+
+            $resolvedMasterSku = \App\Http\Controllers\FgStockTakingController::resolveMasterBarcode(
+                $artNo,
+                (string)($item->size ? $item->size->size : ($item->size_id ?: '')),
+                $sleeveType,
+                $item->brand_cat_id ?? null
+            );
+            $finalItemSku = !empty($resolvedMasterSku) ? $resolvedMasterSku : ($item->sku);
 
             return [
                 'brand_id' => $item->brand_cat_id,
@@ -1720,9 +1848,10 @@ class SalesInvoiceController extends Controller
                 'is_price_from_master' => $priceFromMaster,
                 'price_converted_from_mrp' => !$priceFromMaster,
                 'hsn_sac' => $item->hsn_sac ?? null,
-                'sku' => $item->sku,
+                'sku' => $finalItemSku,
+                'old_sku' => $item->sku,
                 'size_id' => $item->size_id,
-                'size_name' => $item->size ? $item->size->size : '',
+                'size_name' => $item->size ? $item->size->size : ($item->size_id ?: ''),
                 'color_id' => $item->color_id,
                 'color_name' => $item->color ? $item->color->color_name : '',
                 'api_color' => $item->api_color,
@@ -2714,7 +2843,10 @@ class SalesInvoiceController extends Controller
     {
         $invoice = SalesInvoice::with(['customer', 'items.item', 'items.stockEntryItem'])->findOrFail($id);
         $setting = Setting::first();
-        return view('sales_invoice.scan_items', compact('invoice', 'setting'));
+        $barcodeAliases = \Illuminate\Support\Facades\Schema::hasTable('barcode_aliases') 
+            ? DB::table('barcode_aliases')->pluck('new_barcode', 'old_barcode')->toArray() 
+            : [];
+        return view('sales_invoice.scan_items', compact('invoice', 'setting', 'barcodeAliases'));
     }
 
     public function saveScanProgress(Request $request, $id)
@@ -2846,9 +2978,21 @@ class SalesInvoiceController extends Controller
         return response()->json([
             'success'             => true,
             'message'             => $msg,
+            'pdf_url'             => $isSent ? route('sales_invoices.accounts_copy_pdf', $invoice->id) : null,
             'sent_to_accounts'    => (int)$invoice->sent_to_accounts,
             'sent_to_accounts_at' => $invoice->sent_to_accounts_at ? date('d-m-Y H:i', strtotime((string)$invoice->sent_to_accounts_at)) : null,
             'sent_user'           => optional($invoice->accountsSentByUser)->name ?? auth()->user()->name ?? 'User'
+        ]);
+    }
+
+    public function downloadAccountsCopyPdf($id)
+    {
+        $invoice = SalesInvoice::findOrFail($id);
+        $pdfContent = \App\Services\DocumentPdfMergerService::generateAccountsCopyPdf($invoice);
+        $safeInvoiceNo = str_replace(['/', '\\'], '_', $invoice->inv_no);
+        return response($pdfContent, 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'inline; filename="Accounts_Copy_' . $safeInvoiceNo . '.pdf"',
         ]);
     }
 
@@ -2938,9 +3082,6 @@ class SalesInvoiceController extends Controller
     {
         $search = $request->get('q');
         
-        $storeCategory = \App\Models\StoreCategory::where('name', 'like', '%Finished Goods%')->first();
-        $storeCategoryId = $storeCategory ? $storeCategory->id : 4;
-        
         $query = \App\Models\StockEntryItem::select(
             'stock_entry_items.id', 
             'stock_entry_items.art_no', 
@@ -2948,23 +3089,31 @@ class SalesInvoiceController extends Controller
             'stock_entry_items.color_id',
             'stock_entry_items.sleeve_type',
             'stock_entry_items.price',
-            'stock_entry_items.mrp',
             'stock_entry_items.sku',
             'stock_entry_items.finished_item_code',
-            'colors.name as color_name',
+            'colors.color_name as color_name',
             \DB::raw('(stock_entry_items.qty_in - COALESCE(stock_entry_items.qty_out, 0)) as available_qty')
         )
-        ->join('stock_entries', 'stock_entry_items.stock_entry_id', '=', 'stock_entries.id')
         ->leftJoin('colors', 'stock_entry_items.color_id', '=', 'colors.id')
-        ->where('stock_entries.store_category_id', $storeCategoryId)
+        ->where('stock_entry_items.stock_type', 'finished_goods')
+        ->whereNull('stock_entry_items.deleted_at')
         ->having('available_qty', '>', 0);
         
         if ($search) {
-            $query->where(function($q) use ($search) {
+            $searchTerms = [$search];
+            if (\Illuminate\Support\Facades\Schema::hasTable('barcode_aliases')) {
+                $alias = DB::table('barcode_aliases')->where('old_barcode', $search)->first();
+                if ($alias && !empty($alias->new_barcode)) {
+                    $searchTerms[] = $alias->new_barcode;
+                }
+            }
+            $query->where(function($q) use ($search, $searchTerms) {
                 $q->where('stock_entry_items.art_no', 'like', "%{$search}%")
-                  ->orWhere('stock_entry_items.sku', 'like', "%{$search}%")
                   ->orWhere('stock_entry_items.size', 'like', "%{$search}%")
-                  ->orWhere('colors.name', 'like', "%{$search}%");
+                  ->orWhere('colors.color_name', 'like', "%{$search}%");
+                foreach ($searchTerms as $st) {
+                    $q->orWhere('stock_entry_items.sku', 'like', "%{$st}%");
+                }
             });
         }
         
@@ -3117,9 +3266,23 @@ class SalesInvoiceController extends Controller
                             $sq->whereNull('store_type_id')->orWhereNotIn('store_type_id', [6, 14]);
                         }
                     });
+                $loopSkuCandidates = array_filter([$item['sku'] ?? null]);
+                if (\Illuminate\Support\Facades\Schema::hasTable('barcode_aliases') && !empty($item['sku'])) {
+                    $aliasOld = DB::table('barcode_aliases')->where('new_barcode', $item['sku'])->pluck('old_barcode')->toArray();
+                    $aliasNew = DB::table('barcode_aliases')->where('old_barcode', $item['sku'])->pluck('new_barcode')->toArray();
+                    $loopSkuCandidates = array_unique(array_merge($loopSkuCandidates, $aliasOld, $aliasNew));
+                }
+
                 if (!empty($item['sku'])) {
-                    $stockQuery->where(function ($q) use ($item) {
-                        $q->where('sku', $item['sku'])->orWhere('barcode', $item['sku']);
+                    $stockQuery->where(function ($q) use ($item, $loopSkuCandidates) {
+                        $q->whereIn('sku', $loopSkuCandidates)
+                          ->orWhereIn('barcode', $loopSkuCandidates);
+                        if (!empty($item['art_no']) && !empty($item['size'])) {
+                            $q->orWhere(function($sub) use ($item) {
+                                $sub->where('art_no', $item['art_no'])
+                                    ->where('size', $item['size']);
+                            });
+                        }
                     });
                 } else {
                     $stockQuery->where(function ($q) use ($item) {
@@ -3202,6 +3365,13 @@ class SalesInvoiceController extends Controller
 
             if (!$req['sku']) continue;
 
+            $skuCandidates = array_filter([$req['sku']]);
+            if (\Illuminate\Support\Facades\Schema::hasTable('barcode_aliases')) {
+                $aliasOld = DB::table('barcode_aliases')->where('new_barcode', $req['sku'])->pluck('old_barcode')->toArray();
+                $aliasNew = DB::table('barcode_aliases')->where('old_barcode', $req['sku'])->pluck('new_barcode')->toArray();
+                $skuCandidates = array_unique(array_merge($skuCandidates, $aliasOld, $aliasNew));
+            }
+
             $stockQuery = StockEntryItem::where('stock_type', 'finished_goods')
                 ->whereNull('deleted_at')
                 ->where(function($sq) use ($targetStoreId) {
@@ -3211,18 +3381,15 @@ class SalesInvoiceController extends Controller
                         $sq->whereNull('store_type_id')->orWhereNotIn('store_type_id', [6, 14]);
                     }
                 })
-                ->where(function ($q) use ($req) {
-                    $q->where('sku', $req['sku'])
-                      ->orWhere('barcode', $req['sku'])
-                      ->orWhere(function($sub) use ($req) {
-                          $sub->whereNull('sku');
-                          if (!empty($req['art_no'])) {
-                              $sub->where('art_no', $req['art_no']);
-                          }
-                          if (!empty($req['size'])) {
-                              $sub->where('size', $req['size']);
-                          }
-                      });
+                ->where(function ($q) use ($req, $skuCandidates) {
+                    $q->whereIn('sku', $skuCandidates)
+                      ->orWhereIn('barcode', $skuCandidates);
+                    if (!empty($req['art_no']) && !empty($req['size'])) {
+                        $q->orWhere(function($sub) use ($req) {
+                            $sub->where('art_no', $req['art_no'])
+                                ->where('size', $req['size']);
+                        });
+                    }
                 });
             if ($req['size']) {
                 $stockQuery->where('size', $req['size']);
@@ -3231,10 +3398,11 @@ class SalesInvoiceController extends Controller
                 $stockQuery->where('art_no', $req['art_no']);
             }
             if ($req['finished_item_code']) {
-                $stockQuery->where('finished_item_code', $req['finished_item_code']);
-            }
-            if ($req['art_no']) {
-                $stockQuery->where('art_no', $req['art_no']);
+                $stockQuery->where(function($q) use ($req) {
+                    $q->where('finished_item_code', $req['finished_item_code'])
+                      ->orWhereNull('finished_item_code')
+                      ->orWhere('finished_item_code', '');
+                });
             }
             if ($req['sleeve_type']) {
                 $sleeveUpper = strtoupper(trim($req['sleeve_type']));
@@ -3254,23 +3422,26 @@ class SalesInvoiceController extends Controller
             $alreadyDeducted = 0;
             if ($invoiceId) {
                 foreach ($existingInvoiceItems as $ei) {
-                    if ($ei->sku === $req['sku'] && $ei->size == $req['size']) {
+                    if ((in_array($ei->sku, $skuCandidates) || $ei->sku === $req['sku']) && $ei->size == $req['size']) {
                         $alreadyDeducted += $ei->quantity;
                     }
                 }
             }
             $effectiveAvailable = ($totalIn - $totalOut) + $alreadyDeducted;
 
-            if ($effectiveAvailable < $req['qty']) {
+            $roundedAvailable = round($effectiveAvailable, 2);
+            $roundedReq = round($req['qty'], 2);
+            if ($roundedAvailable < $roundedReq) {
                 \Illuminate\Support\Facades\Log::error("Validation Failed:", [
                     'sku' => $req['sku'],
+                    'skuCandidates' => $skuCandidates,
                     'req_qty' => $req['qty'],
                     'totalIn' => $totalIn,
                     'totalOut' => $totalOut,
                     'alreadyDeducted' => $alreadyDeducted,
                     'existing_skus' => collect($existingInvoiceItems)->pluck('sku')->toArray()
                 ]);
-                throw new \Exception("Insufficient stock for " . $req['display'] . " (Available: " . $effectiveAvailable . ", Required: " . $req['qty'] . ")");
+                throw new \Exception("Insufficient stock for " . $req['display'] . " (Available: " . $roundedAvailable . ", Required: " . $roundedReq . ")");
             }
         }
     }
@@ -3315,6 +3486,13 @@ class SalesInvoiceController extends Controller
             if (!$stockEntryItemId && !$revert) {
                 $matchedStockItem = null;
                 if (!empty($item->sku)) {
+                    $itemSkuCandidates = array_filter([$item->sku]);
+                    if (\Illuminate\Support\Facades\Schema::hasTable('barcode_aliases')) {
+                        $aliasOld = DB::table('barcode_aliases')->where('new_barcode', $item->sku)->pluck('old_barcode')->toArray();
+                        $aliasNew = DB::table('barcode_aliases')->where('old_barcode', $item->sku)->pluck('new_barcode')->toArray();
+                        $itemSkuCandidates = array_unique(array_merge($itemSkuCandidates, $aliasOld, $aliasNew));
+                    }
+
                     $stockQuery = StockEntryItem::where('stock_type', 'finished_goods')
                         ->whereNull('deleted_at')
                         ->where(function($sq) use ($targetStoreId) {
@@ -3324,9 +3502,15 @@ class SalesInvoiceController extends Controller
                                 $sq->whereNull('store_type_id')->orWhereNotIn('store_type_id', [6, 14]);
                             }
                         })
-                        ->where(function ($q) use ($item) {
-                            $q->where('sku', $item->sku)
-                              ->orWhere('barcode', $item->sku);
+                        ->where(function ($q) use ($itemSkuCandidates, $item) {
+                            $q->whereIn('sku', $itemSkuCandidates)
+                              ->orWhereIn('barcode', $itemSkuCandidates);
+                            if (!empty($item->art_no) && !empty($item->size)) {
+                                $q->orWhere(function($sub) use ($item) {
+                                    $sub->where('art_no', $item->art_no)
+                                        ->where('size', $item->size);
+                                });
+                            }
                         });
 
                     if (!empty($item->size)) {
@@ -3515,17 +3699,21 @@ class SalesInvoiceController extends Controller
             })
             ->where(function ($q) use ($item) {
                 if (!empty($item->sku)) {
-                    $q->where('sku', $item->sku)
-                      ->orWhere('barcode', $item->sku)
-                      ->orWhere(function($sub) use ($item) {
-                          $sub->whereNull('sku');
-                          if (!empty($item->art_no)) {
-                              $sub->where('art_no', $item->art_no);
-                          }
-                          if (!empty($item->size)) {
-                              $sub->where('size', $item->size);
-                          }
-                      });
+                    $itemSkuCandidates = array_filter([$item->sku]);
+                    if (\Illuminate\Support\Facades\Schema::hasTable('barcode_aliases')) {
+                        $aliasOld = DB::table('barcode_aliases')->where('new_barcode', $item->sku)->pluck('old_barcode')->toArray();
+                        $aliasNew = DB::table('barcode_aliases')->where('old_barcode', $item->sku)->pluck('new_barcode')->toArray();
+                        $itemSkuCandidates = array_unique(array_merge($itemSkuCandidates, $aliasOld, $aliasNew));
+                    }
+
+                    $q->whereIn('sku', $itemSkuCandidates)
+                      ->orWhereIn('barcode', $itemSkuCandidates);
+                    if (!empty($item->art_no) && !empty($item->size)) {
+                        $q->orWhere(function($sub) use ($item) {
+                            $sub->where('art_no', $item->art_no)
+                                ->where('size', $item->size);
+                        });
+                    }
                 } else {
                     $code = $item->item_name ?? $item->art_no;
                     $q->where('finished_item_code', $code)->orWhere('art_no', $code);
@@ -3535,7 +3723,11 @@ class SalesInvoiceController extends Controller
         if ($item->stock_entry_item_id) {
             $finishedItemCode = \App\Models\StockEntryItem::where('id', $item->stock_entry_item_id)->value('finished_item_code');
             if ($finishedItemCode) {
-                $stockQuery->where('finished_item_code', $finishedItemCode);
+                $stockQuery->where(function($q) use ($finishedItemCode) {
+                    $q->where('finished_item_code', $finishedItemCode)
+                      ->orWhereNull('finished_item_code')
+                      ->orWhere('finished_item_code', '');
+                });
             }
         }
 

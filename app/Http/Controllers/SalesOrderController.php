@@ -1060,7 +1060,25 @@ class SalesOrderController extends Controller
 		$artNo = $request->art_no;
 		$brandId = $request->brand_id;
 		
-        $exactMatchQuery = DB::table('stock_entry_items')->where('sku', $code)->where('stock_type', 'finished_goods')->whereNull('deleted_at');
+        $candidateCodes = array_filter([$code]);
+        if (\Illuminate\Support\Facades\Schema::hasTable('barcode_aliases')) {
+            $alias = DB::table('barcode_aliases')->where('old_barcode', $code)->first();
+            if ($alias && !empty($alias->new_barcode)) {
+                $candidateCodes[] = $alias->new_barcode;
+            }
+            $aliasRev = DB::table('barcode_aliases')->where('new_barcode', $code)->first();
+            if ($aliasRev && !empty($aliasRev->old_barcode)) {
+                $candidateCodes[] = $aliasRev->old_barcode;
+            }
+        }
+
+        $exactMatchQuery = DB::table('stock_entry_items')
+            ->where(function($q) use ($candidateCodes) {
+                $q->whereIn('sku', $candidateCodes)
+                  ->orWhereIn('barcode', $candidateCodes);
+            })
+            ->where('stock_type', 'finished_goods')
+            ->whereNull('deleted_at');
         if ($brandId) {
             $exactMatchQuery->where(function($q) use ($brandId) {
                 $q->where('stock_entry_items.brand_id', $brandId)
@@ -1083,6 +1101,20 @@ class SalesOrderController extends Controller
             $exactMatchQuery->where('art_no', $artNo);
         }
         $exactMatch = $exactMatchQuery->first();
+        if (!$exactMatch && $artNo && $size) {
+            $exactMatch = DB::table('stock_entry_items')
+                ->where('art_no', $artNo)
+                ->where('size', $size)
+                ->when($sleeveType, function($q) use ($sleeveType) {
+                    $q->where('sleeve_type', $sleeveType);
+                })
+                ->when($itemCode, function($q) use ($itemCode) {
+                    $q->where('finished_item_code', $itemCode);
+                })
+                ->where('stock_type', 'finished_goods')
+                ->whereNull('deleted_at')
+                ->first();
+        }
 
         $query = DB::table('stock_entry_items')
             ->select('stock_entry_items.*', 'items.name as item_name', 'brands.brand_name', 'brand_categories.id as brand_cat_id')
@@ -1106,7 +1138,24 @@ class SalesOrderController extends Controller
         }
 
         if ($exactMatch) {
-            $query->where('sku', $code);
+            $targetArt = $artNo ?: ($exactMatch->art_no ?? null);
+            $targetSize = $size ?: ($exactMatch->size ?? null);
+            $targetSleeve = $sleeveType ?: ($exactMatch->sleeve_type ?? null);
+
+            $query->where(function($q) use ($candidateCodes, $exactMatch, $targetArt, $targetSize, $targetSleeve) {
+                $q->whereIn('stock_entry_items.sku', $candidateCodes)
+                  ->orWhereIn('stock_entry_items.barcode', $candidateCodes)
+                  ->orWhere('stock_entry_items.id', $exactMatch->id);
+                if (!empty($targetArt) && !empty($targetSize)) {
+                    $q->orWhere(function($sub) use ($targetArt, $targetSize, $targetSleeve) {
+                        $sub->where('stock_entry_items.art_no', $targetArt)
+                            ->where('stock_entry_items.size', $targetSize);
+                        if (!empty($targetSleeve)) {
+                            $sub->where('stock_entry_items.sleeve_type', $targetSleeve);
+                        }
+                    });
+                }
+            });
             if ($itemCode) {
                 $query->where('finished_item_code', $itemCode);
             }
@@ -1156,11 +1205,13 @@ class SalesOrderController extends Controller
         if ($items->isNotEmpty()) {
             $first = $items->first();
             if ($size) {
-                $target = $exactMatch ? ($items->firstWhere(function($val) use ($code, $size) {
-                    return $val->sku === $code && $val->size === $size;
+                $target = $exactMatch ? ($items->firstWhere(function($val) use ($code, $candidateCodes, $size) {
+                    return (in_array($val->sku, $candidateCodes) || $val->sku === $code) && $val->size === $size;
                 }) ?: $first) : ($items->firstWhere('size', $size) ?: $first);
             } else {
-                $target = $exactMatch ? ($items->firstWhere('sku', $code) ?: $first) : $first;
+                $target = $exactMatch ? ($items->firstWhere(function($val) use ($code, $candidateCodes) {
+                    return in_array($val->sku, $candidateCodes) || $val->sku === $code;
+                }) ?: $first) : $first;
             }
             
             $item = Item::find($target->item_id);
@@ -1206,6 +1257,15 @@ class SalesOrderController extends Controller
                 }
             }
 
+            $brandIdForResolution = $target->brand_id ?? ($item ? $item->brand_id : $brandId);
+            $masterBarcode = \App\Http\Controllers\FgStockTakingController::resolveMasterBarcode(
+                $target->art_no,
+                (string)$target->size,
+                $target->sleeve_type,
+                $brandIdForResolution ? (int)$brandIdForResolution : null
+            );
+            $resolvedSku = !empty($masterBarcode) ? $masterBarcode : $target->sku;
+
             return response()->json([
                 'success' => true,
                 'finished_item_code' => $target->finished_item_code,
@@ -1225,7 +1285,7 @@ class SalesOrderController extends Controller
                 'size_prices' => $sizePrices,
                 'uom_id' => $target->uom_id,
                 'sleeve_type' => $target->sleeve_type,
-                'sku' => $target->sku,
+                'sku' => $resolvedSku,
                 'balance' => max(0, (float)($sizeStock[$target->size] ?? $target->balance)),
                 'size_stock' => collect($sizeStock)->map(function ($stock) { return max(0, $stock); })->toArray()
             ]);
@@ -1276,6 +1336,15 @@ class SalesOrderController extends Controller
     {
         $term = $request->term;
         $brandId = $request->brand_id;
+
+        $searchTerms = [$term];
+        if (\Illuminate\Support\Facades\Schema::hasTable('barcode_aliases')) {
+            $alias = DB::table('barcode_aliases')->where('old_barcode', $term)->first();
+            if ($alias && !empty($alias->new_barcode)) {
+                $searchTerms[] = $alias->new_barcode;
+            }
+        }
+
         $query = DB::table('stock_entry_items')
             ->leftJoin('items', 'stock_entry_items.item_id', '=', 'items.id')
             ->leftJoin('brands', function($j) {
@@ -1295,11 +1364,13 @@ class SalesOrderController extends Controller
             $this->applyBrandPrefixFilter($query, $brandId);
         }
 
-        $results = $query->where(function ($query) use ($term) {
+        $results = $query->where(function ($query) use ($term, $searchTerms) {
                 $query->where('stock_entry_items.finished_item_code', 'LIKE', "%{$term}%")
-                      ->orWhere('stock_entry_items.sku', 'LIKE', "%{$term}%")
                       ->orWhere('stock_entry_items.barcode', 'LIKE', "%{$term}%")
                       ->orWhere('stock_entry_items.art_no', 'LIKE', "%{$term}%");
+                foreach ($searchTerms as $st) {
+                    $query->orWhere('stock_entry_items.sku', 'LIKE', "%{$st}%");
+                }
             })
             ->select(
                 'stock_entry_items.finished_item_code',
@@ -1313,21 +1384,69 @@ class SalesOrderController extends Controller
                 DB::raw('SUM(stock_entry_items.qty_in - stock_entry_items.qty_out) as balance')
             )->groupBy('stock_entry_items.finished_item_code', 'stock_entry_items.sku', 'items.name', 'brands.brand_name', 'stock_entry_items.art_no', 'stock_entry_items.size', 'stock_entry_items.sleeve_type')->limit(20)->get();
 
-        $formattedResults = [];
+        $mergedResults = [];
         foreach ($results as $item) {
-            $codePart = $item->finished_item_code ?: $item->sku;
+            $brandIdForResolution = $item->brand_id ?? $brandId;
+            $masterBarcode = \App\Http\Controllers\FgStockTakingController::resolveMasterBarcode(
+                $item->art_no,
+                (string)$item->size,
+                $item->sleeve_type,
+                $brandIdForResolution ? (int)$brandIdForResolution : null
+            );
+            $finalSku = !empty($masterBarcode) ? $masterBarcode : $item->sku;
+            $groupKey = ($item->finished_item_code ?: $finalSku) . '_' . ($item->art_no ?? '') . '_' . ($item->size ?? '') . '_' . ($item->sleeve_type ?? '');
+
+            if (!isset($mergedResults[$groupKey])) {
+                $mergedResults[$groupKey] = [
+                    'item' => $item,
+                    'finalSku' => $finalSku,
+                    'balance' => (float)$item->balance
+                ];
+            } else {
+                $mergedResults[$groupKey]['balance'] += (float)$item->balance;
+            }
+        }
+
+        // Recalculate true balance across all batches for each merged item
+        foreach ($mergedResults as $k => &$entry) {
+            $it = $entry['item'];
+            if (!empty($it->art_no) && !empty($it->size)) {
+                $trueBal = DB::table('stock_entry_items')
+                    ->where('stock_type', 'finished_goods')
+                    ->whereNull('deleted_at')
+                    ->where('art_no', $it->art_no)
+                    ->where('size', $it->size)
+                    ->when(!empty($it->sleeve_type), function($q) use ($it) {
+                        $q->where('sleeve_type', $it->sleeve_type);
+                    })
+                    ->when(!empty($it->finished_item_code), function($q) use ($it) {
+                        $q->where('finished_item_code', $it->finished_item_code);
+                    })
+                    ->sum(DB::raw('qty_in - qty_out'));
+                $entry['balance'] = (float)$trueBal;
+            }
+        }
+        unset($entry);
+
+        $formattedResults = [];
+        foreach ($mergedResults as $entry) {
+            $item = $entry['item'];
+            $finalSku = $entry['finalSku'];
+            $netBalance = $entry['balance'];
+
+            $codePart = $item->finished_item_code ?: $finalSku;
             $namePart = $item->item_name ?: ($item->brand_name ? $item->brand_name . ' ' . ($item->art_no ?? '') : ($item->art_no ?? ''));
             $label = $namePart ? ($codePart . ' - ' . $namePart) : $codePart;
             if ($item->sleeve_type) {
                 $label .= ' (' . $item->sleeve_type . ')';
             }
-            if ($item->sku) {
-                $label .= ' | SKU: ' . $item->sku;
+            if ($finalSku) {
+                $label .= ' | SKU: ' . $finalSku;
             }
             if ($item->size) {
                 $label .= ' | Size: ' . $item->size;
             }
-            if ($item->balance <= 0) {
+            if ($netBalance <= 0) {
                 $label .= ' [OUT OF STOCK]';
             }
             
@@ -1341,17 +1460,17 @@ class SalesOrderController extends Controller
             $finalMrp = $itemPrice ? $itemPrice->selling_price : 0;
 
             $formattedResults[] = [
-                'id' => $item->finished_item_code ?: $item->sku,
+                'id' => $item->finished_item_code ?: $finalSku,
                 'label' => $label,
-                'value' => $item->sku ?: $item->finished_item_code,
-                'sku' => $item->sku,
+                'value' => $finalSku ?: $item->finished_item_code,
+                'sku' => $finalSku,
                 'item_name' => $namePart,
                 'brand_name' => $item->brand_name,
                 'art_no' => $item->art_no,
                 'size' => $item->size,
                 'price' => $finalPrice,
                 'mrp' => $finalMrp,
-                'balance' => max(0, $item->balance),
+                'balance' => max(0, $netBalance),
                 'sleeve_type' => $item->sleeve_type,
             ];
         }

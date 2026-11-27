@@ -122,7 +122,7 @@ class ItemPricesExport implements FromCollection, WithHeadings, WithMapping, Sho
                             preg_match('/([a-zA-Z]*)(\d+)(?:-(\d+))?/', $artNo, $matches);
                             $numericBase = $matches[2] ?? '';
                             $suffix = $matches[3] ?? '1';
-                            $formattedSuffix = str_pad($suffix, 2, '0', STR_PAD_LEFT);
+                            $formattedSuffix = str_pad((string)(int)$suffix, 2, '0', STR_PAD_LEFT);
                             $formattedSize = str_pad(trim((string)$sz), 2, '0', STR_PAD_LEFT);
                             $barcode = 'BC' . $numericBase . $formattedSuffix . $formattedSize . $sleeveCode;
                         }

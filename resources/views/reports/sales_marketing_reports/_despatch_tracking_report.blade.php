@@ -14,8 +14,8 @@
                     <th>Place</th>
                     <th>Zone</th>
                     <th class="text-center">Dhoti Shirts</th>
+                    <th class="text-center">Dhoti Set</th>
                     <th class="text-center">White</th>
-                    <th class="text-center">Core</th>
                     <th class="text-center">Bravo</th>
                     <th class="text-center">Deal</th>
                     <th class="text-center">Formal</th>
@@ -35,8 +35,8 @@
                 <tr>
                     <th colspan="9" class="text-end text-uppercase">Total:</th>
                     <th class="text-center text-primary fw-bold" id="despatch_report_dhoti_qty">0</th>
+                    <th class="text-center text-primary fw-bold" id="despatch_report_dhoti_set_qty">0</th>
                     <th class="text-center text-primary fw-bold" id="despatch_report_white_qty">0</th>
-                    <th class="text-center text-primary fw-bold" id="despatch_report_core_qty">0</th>
                     <th class="text-center text-primary fw-bold" id="despatch_report_bravo_qty">0</th>
                     <th class="text-center text-primary fw-bold" id="despatch_report_deal_qty">0</th>
                     <th class="text-center text-primary fw-bold" id="despatch_report_formal_qty">0</th>

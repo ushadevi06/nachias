@@ -210,7 +210,34 @@
                     <hr>
 
                     <div class="col-md-12 text-center">
-                        <label class="form-label fw-bold">Scan Barcode</label>
+                        <!-- Scan Mode Switcher -->
+                        <div class="d-flex justify-content-center align-items-center flex-wrap gap-2 mb-3">
+                            <div class="btn-group btn-group-sm" role="group" aria-label="Scan Mode">
+                                <input type="radio" class="btn-check" name="scan_mode" id="scan_mode_fg" value="fg" checked autocomplete="off">
+                                <label class="btn btn-outline-primary px-3 fw-semibold" for="scan_mode_fg" title="Standard Stock Count - Scans are counted as Finished Goods">
+                                    <i class="ri ri-checkbox-circle-line me-1"></i> Count as FG
+                                </label>
+
+                                <input type="radio" class="btn-check" name="scan_mode" id="scan_mode_convert" value="convert" autocomplete="off">
+                                <label class="btn btn-outline-warning text-dark px-3 fw-semibold" for="scan_mode_convert" title="Convert Mode - Scanned items are converted to the selected Store (e.g. Single Store Assorted)">
+                                    <i class="ri ri-arrow-left-right-line me-1 text-danger"></i> Convert to Store
+                                </label>
+                            </div>
+
+                            <div id="convert_store_wrap" class="d-none align-items-center gap-2 bg-light p-1 px-2 rounded border border-warning">
+                                <span class="badge bg-primary px-2 py-1"><i class="ri ri-store-line me-1"></i> From: FINISHED GOODS</span>
+                                <i class="ri ri-arrow-right-line text-warning fw-bold fs-6"></i>
+                                <span class="small fw-bold text-dark"><i class="ri ri-store-2-line text-warning me-1"></i> To Store:</span>
+                                <select id="target_store_type_id" class="form-select form-select-sm" style="width: auto; min-width: 220px; font-weight: 500;">
+                                    @foreach($storeTypes as $st)
+                                        <option value="{{ $st->id }}" {{ $st->id == 12 || stripos($st->store_type_name, 'assorted') !== false ? 'selected' : '' }}>
+                                            {{ $st->store_type_name }}
+                                        </option>
+                                    @endforeach
+                                </select>
+                            </div>
+                        </div>
+
                         <div id="barcode_search_wrap" class="position-relative mx-auto mb-2" style="max-width: 520px;">
                             <div class="input-group">
                                 <input type="text" id="barcode_input" class="form-control border-primary" placeholder="Scan barcode or search SKU / Art No..." autofocus autocomplete="off">
@@ -495,6 +522,9 @@ $(document).ready(function() {
     function playStatusSound(status) {
         if (status === 'matched' || status === 'in_stock') {
             playBeep(960, 0.11, 'sine');
+        } else if (status === 'converted') {
+            playBeep(880, 0.12, 'sine');
+            setTimeout(() => playBeep(1174, 0.16, 'sine'), 130);
         } else if (status === 'excess') {
             playBeep(720, 0.10, 'triangle');
             setTimeout(() => playBeep(720, 0.14, 'triangle'), 140);
@@ -795,6 +825,9 @@ $(document).ready(function() {
             return;
         }
 
+        const isConvertMode = $('input[name="scan_mode"]:checked').val() === 'convert';
+        const targetStoreId = isConvertMode ? $('#target_store_type_id').val() : '';
+
         $.ajax({
             url: baseUrl + '/session/' + currentSessionId + '/scan',
             type: 'POST',
@@ -803,7 +836,8 @@ $(document).ready(function() {
                 barcode: code,
                 qty: 1,
                 allow_duplicate: allowDuplicate ? 1 : 0,
-                store_location_id: $('#filter_store_location_id').val() || ''
+                store_location_id: $('#filter_store_location_id').val() || '',
+                convert_to_store_id: targetStoreId
             },
             success: function(res) {
                 playStatusSound(res.scan_status);
@@ -814,12 +848,14 @@ $(document).ready(function() {
                     : '';
                 if (res.scan_status === 'matched') {
                     showScanAlert('alert-success', `<i class="ri ri-checkbox-circle-line me-1"></i> <strong>${escapeHtml(res.message)}</strong> ${undoBtn}`);
+                } else if (res.scan_status === 'converted') {
+                    showScanAlert('alert-warning', `<i class="ri ri-arrow-left-right-line me-1 text-danger"></i> <strong>${escapeHtml(res.message)}</strong> ${undoBtn}`);
                 } else if (res.scan_status === 'excess') {
                     showScanAlert('alert-warning', `<i class="ri ri-error-warning-line me-1"></i> <strong>${escapeHtml(res.message)}</strong> ${undoBtn}`);
                 } else {
                     showScanAlert('alert-danger', `<i class="ri ri-close-circle-line me-1"></i> <strong>${escapeHtml(res.message)}</strong>`);
                 }
-                loadTable(false);
+                scheduleTableReload(500);
                 refocusScanner();
             },
             error: function(xhr) {
@@ -833,7 +869,7 @@ $(document).ready(function() {
                         `<i class="ri ri-spam-2-line me-1"></i> <strong>${escapeHtml(json.message)}</strong>
                          <button type="button" class="btn btn-sm btn-warning ms-2 fw-bold btn-override-dup" data-code="${encodedCode}">Count +1 Anyway</button>`
                     );
-                    loadTable(false);
+                    scheduleTableReload(500);
                     refocusScanner();
                     return;
                 }
@@ -1167,6 +1203,16 @@ $(document).ready(function() {
         }
     }
 
+    let tableReloadDebounceTimer = null;
+    function scheduleTableReload(delay = 500) {
+        if (tableReloadDebounceTimer) {
+            clearTimeout(tableReloadDebounceTimer);
+        }
+        tableReloadDebounceTimer = setTimeout(() => {
+            loadTable(false);
+        }, delay);
+    }
+
     $('#btn_apply_filter').on('click', function(e) {
         e.preventDefault();
         loadBrandSession(null, false);
@@ -1271,6 +1317,27 @@ $(document).ready(function() {
         if (!$(e.target).closest('#barcode_search_wrap').length) {
             hideBarcodeSuggestions();
         }
+    });
+
+    $('input[name="scan_mode"]').on('change', function() {
+        const isConvert = $(this).val() === 'convert';
+        if (isConvert) {
+            $('#convert_store_wrap').removeClass('d-none').addClass('d-inline-flex');
+            const storeName = $('#target_store_type_id option:selected').text().trim();
+            $('#barcode_input').removeClass('border-primary').addClass('border-warning shadow-sm').attr('placeholder', '⚡ CONVERT MODE: Scan barcode to move from FINISHED GOODS to ' + storeName + '...');
+        } else {
+            $('#convert_store_wrap').addClass('d-none').removeClass('d-inline-flex');
+            $('#barcode_input').removeClass('border-warning shadow-sm').addClass('border-primary').attr('placeholder', 'Scan barcode or search SKU / Art No...');
+        }
+        refocusScanner();
+    });
+
+    $('#target_store_type_id').on('change', function() {
+        if ($('input[name="scan_mode"]:checked').val() === 'convert') {
+            const storeName = $('#target_store_type_id option:selected').text().trim();
+            $('#barcode_input').attr('placeholder', '⚡ CONVERT MODE: Scan barcode to move from FINISHED GOODS to ' + storeName + '...');
+        }
+        refocusScanner();
     });
 
     let html5QrCode = null;

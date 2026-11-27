@@ -1140,8 +1140,8 @@ $(document).ready(function() {
                 { data: 'place', name: 'place' },
                 { data: 'zone', name: 'zone' },
                 { data: 'dhoti_qty', name: 'dhoti_qty', className: 'text-center' },
+                { data: 'dhoti_set_qty', name: 'dhoti_set_qty', className: 'text-center' },
                 { data: 'white_qty', name: 'white_qty', className: 'text-center' },
-                { data: 'core_qty', name: 'core_qty', className: 'text-center' },
                 { data: 'bravo_qty', name: 'bravo_qty', className: 'text-center' },
                 { data: 'deal_qty', name: 'deal_qty', className: 'text-center' },
                 { data: 'formal_qty', name: 'formal_qty', className: 'text-center' },
@@ -1160,8 +1160,8 @@ $(document).ready(function() {
                 var json = api.ajax.json();
                 if (json && json.totals) {
                     $('#despatch_report_dhoti_qty').html(json.totals.dhoti_qty);
+                    $('#despatch_report_dhoti_set_qty').html(json.totals.dhoti_set_qty);
                     $('#despatch_report_white_qty').html(json.totals.white_qty);
-                    $('#despatch_report_core_qty').html(json.totals.core_qty);
                     $('#despatch_report_bravo_qty').html(json.totals.bravo_qty);
                     $('#despatch_report_deal_qty').html(json.totals.deal_qty);
                     $('#despatch_report_formal_qty').html(json.totals.formal_qty);

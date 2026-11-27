@@ -591,6 +591,7 @@ Route::middleware(['auth.admin', 'auth.session', 'role.active', 'employee.active
     Route::match(['GET', 'POST'], 'sales_invoices/add/{id?}', [SalesInvoiceController::class, 'add']);
     Route::get('sales_invoices/view/{id}', [SalesInvoiceController::class, 'view']);
     Route::get('sales_invoices/download-pdf/{id}', [SalesInvoiceController::class, 'downloadPdf']);
+    Route::get('sales_invoices/accounts-copy/{id}', [SalesInvoiceController::class, 'downloadAccountsCopyPdf'])->name('sales_invoices.accounts_copy_pdf');
     Route::get('sales_invoices/print/{id}', [SalesInvoiceController::class, 'print']);
     Route::get('sales_invoices/download/{id}', [SalesInvoiceController::class, 'downloadPdf']);
     Route::post('sales_invoices/status/{id}', [SalesInvoiceController::class, 'updateStatus']);

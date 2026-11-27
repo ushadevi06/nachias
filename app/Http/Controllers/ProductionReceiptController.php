@@ -712,6 +712,7 @@ class ProductionReceiptController extends Controller
             $sleeveTypeShort = 'H/S';
         }
 
+        $resolvedStyleId = null;
         if ($artNo !== '') {
             $bm = \App\Models\BarcodeMaster::where('art_no', $artNo)
                 ->when($size !== '', function ($q) use ($size) { $q->where('size', $size); })
@@ -719,37 +720,43 @@ class ProductionReceiptController extends Controller
                 ->whereNotNull('style_id')
                 ->first();
             if ($bm && !empty($bm->style_id)) {
-                return (int) $bm->style_id;
+                $resolvedStyleId = (int) $bm->style_id;
             }
 
-            $bm2 = \App\Models\BarcodeMaster::where('art_no', $artNo)
-                ->whereNotNull('style_id')
-                ->first();
-            if ($bm2 && !empty($bm2->style_id)) {
-                return (int) $bm2->style_id;
+            if (!$resolvedStyleId) {
+                $bm2 = \App\Models\BarcodeMaster::where('art_no', $artNo)
+                    ->whereNotNull('style_id')
+                    ->first();
+                if ($bm2 && !empty($bm2->style_id)) {
+                    $resolvedStyleId = (int) $bm2->style_id;
+                }
             }
         }
 
-        if ($jobCard) {
+        if (!$resolvedStyleId && $jobCard) {
             $fallbackBm = \App\Models\BarcodeMaster::where('job_card_entry_id', $jobCard->id)
                 ->whereNotNull('style_id')
                 ->first();
             if ($fallbackBm && !empty($fallbackBm->style_id)) {
-                return (int) $fallbackBm->style_id;
-            }
-            if ($jobCard->item && !empty($jobCard->item->style_id)) {
-                return (int) $jobCard->item->style_id;
+                $resolvedStyleId = (int) $fallbackBm->style_id;
+            } elseif ($jobCard->item && !empty($jobCard->item->style_id)) {
+                $resolvedStyleId = (int) $jobCard->item->style_id;
             }
         }
 
-        if (!empty($itemData['item_id'])) {
+        if (!$resolvedStyleId && !empty($itemData['item_id'])) {
             $it = \App\Models\Item::find($itemData['item_id']);
             if ($it && !empty($it->style_id)) {
-                return (int) $it->style_id;
+                $resolvedStyleId = (int) $it->style_id;
             }
         }
 
-        return null;
+        // Convert STRIPED (id 4 / STD) to CHECKED (id 3 / CKD)
+        if ($resolvedStyleId == 4) {
+            $resolvedStyleId = 3;
+        }
+
+        return $resolvedStyleId;
     }
 
     private function validateWarehouseBrandStyleCapacity($request, $receiptId = null): ?string
@@ -978,7 +985,7 @@ class ProductionReceiptController extends Controller
                         preg_match('/([a-zA-Z]*)(\d+)(?:-(\d+))?/', $item->art_no, $matches);
                         $numericBase = $matches[2] ?? '';
                         $suffix = $matches[3] ?? '1';
-                        $formattedSuffix = str_pad($suffix, 2, '0', STR_PAD_LEFT);
+                        $formattedSuffix = str_pad((string)(int)$suffix, 2, '0', STR_PAD_LEFT);
                         $sku = 'BC' . $numericBase . $formattedSuffix . $formattedSize . $sleeveCode;
                     }
                     $barcodeMasterId = null;
@@ -1530,12 +1537,25 @@ class ProductionReceiptController extends Controller
                             'styles.style_name'
                         )
                         ->first();
-                    $barcodeMaster = \App\Models\BarcodeMaster::where('job_card_entry_id', $jobCard->id)->where('size', $size)->where('sleeve_type', $sleeve)->first();
+                    $barcodeMaster = \App\Models\BarcodeMaster::where('job_card_entry_id', $jobCard->id)
+                        ->where('size', $size)
+                        ->where('sleeve_type', $sleeve)
+                        ->first();
                     if (!$barcodeMaster) {
-                        $barcodeMaster = \App\Models\BarcodeMaster::where('job_card_entry_id', $jobCard->id)->where('sleeve_type', $sleeve)->first();
+                        $barcodeMaster = \App\Models\BarcodeMaster::where('job_card_entry_id', $jobCard->id)
+                            ->where('sleeve_type', $sleeve)
+                            ->first();
                     }
-                    if (!$barcodeMaster) {
-                        $barcodeMaster = \App\Models\BarcodeMaster::where('job_card_entry_id', $jobCard->id)->first();
+                    if (!$barcodeMaster && !empty($normalizedArtNo)) {
+                        $barcodeMaster = \App\Models\BarcodeMaster::where('art_no', $normalizedArtNo)
+                            ->where('size', $size)
+                            ->where('sleeve_type', $sleeve)
+                            ->first();
+                    }
+                    if (!$barcodeMaster && !empty($normalizedArtNo)) {
+                        $barcodeMaster = \App\Models\BarcodeMaster::where('art_no', $normalizedArtNo)
+                            ->where('sleeve_type', $sleeve)
+                            ->first();
                     }
 
                     $styleCode = $fallbackStyleCode;
@@ -1546,8 +1566,31 @@ class ProductionReceiptController extends Controller
                         $styleName = $stockStyle->style_name;
                     }
 
-                    if ($barcodeMaster && $barcodeMaster->style_id) {
-                        $style = \App\Models\Style::find($barcodeMaster->style_id);
+                    $styleId = ($barcodeMaster && $barcodeMaster->style_id) ? $barcodeMaster->style_id : null;
+                    if (!$styleId) {
+                        $anyBm = \App\Models\BarcodeMaster::where('job_card_entry_id', $jobCard->id)->whereNotNull('style_id')->first();
+                        if ($anyBm) {
+                            $styleId = $anyBm->style_id;
+                        } elseif (!empty($normalizedArtNo)) {
+                            $anyBm = \App\Models\BarcodeMaster::where('art_no', $normalizedArtNo)->whereNotNull('style_id')->first();
+                            if ($anyBm) {
+                                $styleId = $anyBm->style_id;
+                            }
+                        }
+                    }
+
+                    if ($styleId) {
+                        if ($styleId == 4) {
+                            $styleId = 3;
+                        }
+                        $style = \App\Models\Style::find($styleId);
+                        if ($style && (strtoupper(trim($style->code ?? '')) === 'STD' || stripos($style->style_name ?? '', 'STRIPED') !== false)) {
+                            $checkedStyle = \App\Models\Style::where('code', 'CKD')->orWhere('style_name', 'CHECKED')->first();
+                            if ($checkedStyle) {
+                                $style = $checkedStyle;
+                                $styleId = $checkedStyle->id;
+                            }
+                        }
                         if ($style) {
                             $styleCode = $style->code;
                             $styleName = $style->style_name;
@@ -1556,7 +1599,14 @@ class ProductionReceiptController extends Controller
                     $sleeveCode = str_replace('/', '', $sleeve);
                     $fallbackCode = implode('-', array_filter([trim($brandCode), trim($styleCode), $sleeveCode], function($v) { return $v !== ''; }));
                     $itemCode = str_replace('/', '', $barcodeMaster && $barcodeMaster->item_code ? $barcodeMaster->item_code : $fallbackCode);
-                    $itemName = $barcodeMaster && $barcodeMaster->item_name ? $barcodeMaster->item_name : trim($brandName . ' ' . $styleName . ' ' . $sleeve);
+                    $itemName = $barcodeMaster && $barcodeMaster->item_name ? $barcodeMaster->item_name : null;
+                    if (!$itemName && isset($anyBm) && $anyBm && !empty($anyBm->item_name)) {
+                        $baseName = trim(preg_replace('/\b(F\/S|H\/S|Full|Half)\b/i', '', $anyBm->item_name));
+                        $itemName = trim($baseName . ($sleeve ? ' ' . $sleeve : ''));
+                    }
+                    if (!$itemName) {
+                        $itemName = trim($brandName . ' ' . $styleName . ($sleeve ? ' ' . $sleeve : ''));
+                    }
 
                     if (!empty($fgArtNo) && empty($styleName)) {
                         $styleCode = trim($fgArtNo);

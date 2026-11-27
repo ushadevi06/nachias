@@ -2784,33 +2784,35 @@
                 $('.total-summary-hs').text(totalHS > 0 ? Math.round(totalHS) : '0');
 
                 // Sync top summary table (.qty-direct-input) and hidden matrix items with column sums
-                for (const col in cat1ColSums) {
-                    const parts = col.split('-');
-                    if (parts.length >= 2) {
-                        const type = parts[0];
-                        const size = parts[1];
-                        const sumVal = cat1ColSums[col] || 0;
-                        const $master = $(`.qty-direct-input[data-type="${type}"][data-size="${size}"]`);
-                        if ($master.length) {
-                            $master.val(sumVal > 0 ? (sumVal % 1 === 0 ? sumVal : sumVal.toFixed(2)) : '');
+                if (!isEditMode) {
+                    for (const col in cat1ColSums) {
+                        const parts = col.split('-');
+                        if (parts.length >= 2) {
+                            const type = parts[0];
+                            const size = parts[1];
+                            const sumVal = cat1ColSums[col] || 0;
+                            const $master = $(`.qty-direct-input[data-type="${type}"][data-size="${size}"]`);
+                            if ($master.length) {
+                                $master.val(sumVal > 0 ? (sumVal % 1 === 0 ? sumVal : sumVal.toFixed(2)) : '');
+                            }
                         }
                     }
-                }
 
-                $('#hidden-matrix-items-container').remove();
-                if (currentSizes && currentSizes.length > 0) {
-                    let hiddenInputsHtml = `<div id="hidden-matrix-items-container" style="display:none;">`;
-                    currentSizes.forEach((size, idx) => {
-                        let totalFs = cat1ColSums[`fs-${size}`] || 0;
-                        let totalHs = cat1ColSums[`hs-${size}`] || 0;
-                        let ratioVal = currentRatios[idx] || '';
-                        hiddenInputsHtml += `<input type="hidden" name="matrix_items[${idx}][size]" value="${size}">`;
-                        hiddenInputsHtml += `<input type="hidden" name="matrix_items[${idx}][qty_fs]" value="${totalFs > 0 ? totalFs : ''}">`;
-                        hiddenInputsHtml += `<input type="hidden" name="matrix_items[${idx}][qty_hs]" value="${totalHs > 0 ? totalHs : ''}">`;
-                        hiddenInputsHtml += `<input type="hidden" name="matrix_items[${idx}][ratio]" value="${ratioVal}">`;
-                    });
-                    hiddenInputsHtml += `</div>`;
-                    $('#cutting-size-table').after(hiddenInputsHtml);
+                    $('#hidden-matrix-items-container').remove();
+                    if (currentSizes && currentSizes.length > 0) {
+                        let hiddenInputsHtml = `<div id="hidden-matrix-items-container" style="display:none;">`;
+                        currentSizes.forEach((size, idx) => {
+                            let totalFs = cat1ColSums[`fs-${size}`] || 0;
+                            let totalHs = cat1ColSums[`hs-${size}`] || 0;
+                            let ratioVal = currentRatios[idx] || '';
+                            hiddenInputsHtml += `<input type="hidden" name="matrix_items[${idx}][size]" value="${size}">`;
+                            hiddenInputsHtml += `<input type="hidden" name="matrix_items[${idx}][qty_fs]" value="${totalFs > 0 ? totalFs : ''}">`;
+                            hiddenInputsHtml += `<input type="hidden" name="matrix_items[${idx}][qty_hs]" value="${totalHs > 0 ? totalHs : ''}">`;
+                            hiddenInputsHtml += `<input type="hidden" name="matrix_items[${idx}][ratio]" value="${ratioVal}">`;
+                        });
+                        hiddenInputsHtml += `</div>`;
+                        $('#cutting-size-table').after(hiddenInputsHtml);
+                    }
                 }
 
                 $('.requirement-display').each(function() {
@@ -3557,9 +3559,13 @@
             $table.find('tr:last-child .select2-size-multi').select2({ placeholder: 'Select sizes', allowClear: true });
             updateLayMarkRowNumbers($table);
             if (typeof updateLayMarkSleeveOptions === 'function') updateLayMarkSleeveOptions();
-            window._isMatrixManuallyEdited = false;
-            if (!isCanvasMode()) {
-                calculateMatrixFromLayMarks();
+            if (!isEditMode) {
+                window._isMatrixManuallyEdited = false;
+                if (!isCanvasMode()) {
+                    calculateMatrixFromLayMarks();
+                } else {
+                    calculateMatrixTotals();
+                }
             } else {
                 calculateMatrixTotals();
             }
@@ -3584,9 +3590,13 @@
             if ($table.find('tr.lay-mark-row').length > 1) {
                 $row.remove();
                 updateLayMarkRowNumbers($table);
-                window._isMatrixManuallyEdited = false;
-                if (!isCanvasMode()) {
-                    calculateMatrixFromLayMarks();
+                if (!isEditMode) {
+                    window._isMatrixManuallyEdited = false;
+                    if (!isCanvasMode()) {
+                        calculateMatrixFromLayMarks();
+                    } else {
+                        calculateMatrixTotals();
+                    }
                 } else {
                     calculateMatrixTotals();
                 }
@@ -3630,8 +3640,12 @@
                 isSyncing = false;
             }
 
-            if (!isCanvasMode()) {
-                calculateMatrixFromLayMarks();
+            if (!isEditMode) {
+                if (!isCanvasMode()) {
+                    calculateMatrixFromLayMarks();
+                } else {
+                    calculateMatrixTotals();
+                }
             } else {
                 calculateMatrixTotals();
             }
@@ -3935,7 +3949,7 @@
         }
 
         function calculateMatrixFromLayMarks() {
-            if (isCanvasMode() || window._isMatrixManuallyEdited) return;
+            if (isCanvasMode() || window._isMatrixManuallyEdited || isEditMode) return;
             const matrixData = {};
             let needsSync = false;
             $('.lay-mark-table').each(function() {
@@ -4030,21 +4044,25 @@
         }
 
         $(document).on('input', 'input[name*="[no_of_lay]"], input[name*="[meter]"], .lay-mark-table input', function() {
-            window._isMatrixManuallyEdited = false;
-            if (isCanvasMode()) {
-                calculateMatrixTotals();
-                return;
+            if (!isEditMode) {
+                window._isMatrixManuallyEdited = false;
+                if (!isCanvasMode()) {
+                    calculateMatrixFromLayMarks();
+                    return;
+                }
             }
-            calculateMatrixFromLayMarks();
+            calculateMatrixTotals();
         });
 
         $(document).on('change select2:select select2:unselect', '.select2-size-multi, [name*="[sleeve]"]', function() {
-            window._isMatrixManuallyEdited = false;
-            if (isCanvasMode()) {
-                calculateMatrixTotals();
-                return;
+            if (!isEditMode) {
+                window._isMatrixManuallyEdited = false;
+                if (!isCanvasMode()) {
+                    calculateMatrixFromLayMarks();
+                    return;
+                }
             }
-            calculateMatrixFromLayMarks();
+            calculateMatrixTotals();
         });
 
         function getConsumptionValue(art, type, size) {

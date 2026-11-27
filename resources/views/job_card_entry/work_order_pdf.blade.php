@@ -187,12 +187,38 @@
 
                     $uom = $storeUom;
                     $styleObj = null;
-                    if ($detail->art_no) {
-                        $stockEntryItem = \App\Models\StockEntryItem::with('style')->where('art_no', $detail->art_no)->whereNotNull('style_id')->first();
+
+                    // 1. Check actual issued stock entry item for this Job Card
+                    $artTrimmed = trim($detail->art_no ?? '');
+                    $issuedItem = $jobCard->issueItems?->first(function($ii) use ($detail, $artTrimmed) {
+                        return ($ii->fabric_detail_id && $ii->fabric_detail_id == $detail->id)
+                            || (trim($ii->art_no ?? '') !== '' && trim($ii->art_no ?? '') === $artTrimmed);
+                    });
+                    if (!$issuedItem && $jobCard->issueItems?->isNotEmpty()) {
+                        $issuedItem = $jobCard->issueItems->first();
+                    }
+                    if ($issuedItem && $issuedItem->stock_entry_item_id) {
+                        $sei = \App\Models\StockEntryItem::with('style')->find($issuedItem->stock_entry_item_id);
+                        $styleObj = $sei?->style;
+                    }
+
+                    // 2. Fallback to latest StockEntryItem with this art_no
+                    if (!$styleObj && $detail->art_no) {
+                        $stockEntryItem = \App\Models\StockEntryItem::with('style')->where('art_no', $detail->art_no)->whereNotNull('style_id')->latest('id')->first();
                         $styleObj = $stockEntryItem?->style; 
                     }
+
+                    // 3. Fallback to PO item style
                     if (!$styleObj) {
                         $styleObj = $matchingPOItem?->style ?? $allPOItems?->whereNotNull('style_id')->first()?->style;
+                    }
+
+                    // Convert STRIPED (STD) to CHECKED (CKD) because stripes are priced and categorized under CHECKED
+                    if ($styleObj && (strtoupper(trim($styleObj->code ?? '')) === 'STD' || stripos($styleObj->style_name ?? '', 'STRIPED') !== false || ($styleObj->id ?? 0) == 4)) {
+                        $checkedStyle = \App\Models\Style::where('code', 'CKD')->orWhere('style_name', 'CHECKED')->first();
+                        if ($checkedStyle) {
+                            $styleObj = $checkedStyle;
+                        }
                     }
 
                     $styleCode = $styleObj?->code ?? '';

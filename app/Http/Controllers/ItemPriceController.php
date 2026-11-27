@@ -577,40 +577,56 @@ class ItemPriceController extends Controller
             $brands = DB::table('brands')->whereNull('deleted_at')->where('status', 'Active')->get(['code', 'brand_name']);
             $styles = DB::table('styles')->whereNull('deleted_at')->where('status', 'Active')->get(['code', 'style_name']);
             
+            $cleanTerm = strtoupper(trim($term));
+
             foreach ($brands as $brand) {
                 if (empty($brand->code)) continue;
                 
                 foreach ($styles as $style) {
                     if (empty($style->code)) continue;
                     
-                    $baseCode = $brand->code . '-' . $style->code;
+                    $baseCode = strtoupper(trim($brand->code) . '-' . trim($style->code));
                     $baseName = trim($brand->brand_name . ' ' . $style->style_name);
                     
-                    if (stripos($baseCode, trim($term)) !== false || stripos($baseName, trim($term)) !== false) {
-                        $codeFS = $baseCode . '-FS';
-                        $codeHS = $baseCode . '-HS';
-                        
+                    $codeFS = $baseCode . '-FS';
+                    $codeHS = $baseCode . '-HS';
+                    $nameFS = $baseName . ' F/S';
+                    $nameHS = $baseName . ' H/S';
+                    
+                    if (stripos($codeFS, $cleanTerm) !== false || stripos($nameFS, $cleanTerm) !== false || stripos($baseCode, $cleanTerm) !== false) {
                         if (!in_array($codeFS, $seenCodes)) {
                             $seenCodes[] = $codeFS;
                             $formattedResults[] = [
                                 'id'    => '',
-                                'text'  => $codeFS . ' - ' . $baseName . ' F/S (New)',
+                                'text'  => $codeFS . ' - ' . $nameFS,
                                 'code'  => $codeFS,
-                                'name'  => $baseName . ' F/S'
+                                'name'  => $nameFS
                             ];
                         }
-                        
+                    }
+                    
+                    if (stripos($codeHS, $cleanTerm) !== false || stripos($nameHS, $cleanTerm) !== false || stripos($baseCode, $cleanTerm) !== false) {
                         if (!in_array($codeHS, $seenCodes)) {
                             $seenCodes[] = $codeHS;
                             $formattedResults[] = [
                                 'id'    => '',
-                                'text'  => $codeHS . ' - ' . $baseName . ' H/S (New)',
+                                'text'  => $codeHS . ' - ' . $nameHS,
                                 'code'  => $codeHS,
-                                'name'  => $baseName . ' H/S'
+                                'name'  => $nameHS
                             ];
                         }
                     }
                 }
+            }
+
+            // If cleanTerm not already in seenCodes, allow adding as custom finished item code
+            if (strlen($cleanTerm) >= 3 && !in_array($cleanTerm, $seenCodes)) {
+                $formattedResults[] = [
+                    'id'    => '',
+                    'text'  => $cleanTerm . ' (Custom Item Code)',
+                    'code'  => $cleanTerm,
+                    'name'  => $cleanTerm
+                ];
             }
         }
 

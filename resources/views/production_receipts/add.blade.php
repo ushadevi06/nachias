@@ -227,7 +227,7 @@
                                         <th class="col-art-no" style="{{ $isCanvasReceipt ? 'display: none;' : '' }}">Art No</th>
                                         <th class="col-description" style="{{ $isCanvasReceipt ? 'display: none;' : '' }}">Description</th>
                                         <th>Color</th>
-                                        <th>Size</th>
+                                        <th>Size / Sleeve</th>
                                         <th>Unit Price</th>
                                         <th>Qty Ordered</th>
                                         <th>Qty Received</th>
@@ -331,7 +331,7 @@
                     (!isSplit ? '<button type="button" class="btn btn-sm btn-link p-0 ms-1 btn-show-consumption" data-index="' + index + '" title="View Consumption Details"><i class="icon-base ri ri-information-line fs-5"></i></button>' : '') +
                 '</td>' +
                 '<td>' + (item.color || '-') + '<input type="hidden" name="items[' + index + '][color_id]" value="' + (item.color_id || '') + '"></td>' +
-                '<td>' + (item.size || '') + '<input type="hidden" name="items[' + index + '][size]" value="' + (item.size || '') + '"></td>' +
+                '<td><span class="fw-bold">' + (item.size_variant || item.size || '') + '</span><input type="hidden" name="items[' + index + '][size]" value="' + (item.size || '') + '"></td>' +
                 '<td class="text-end">' + 
                     (!isSplit ? '<button type="button" class="btn btn-sm btn-label-primary p-1 btn-show-consumption" data-index="' + index + '">' + parseFloat(item.unit_price || 0).toFixed(2) + '</button>' : parseFloat(item.unit_price || 0).toFixed(2)) +
                     '<input type="hidden" class="unit-price" name="items[' + index + '][unit_price]" value="' + parseFloat(item.unit_price || 0).toFixed(2) + '">' +

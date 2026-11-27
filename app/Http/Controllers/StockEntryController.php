@@ -83,10 +83,16 @@ class StockEntryController extends Controller
                     $whId = $request->warehouse_id;
                     $query->where(function ($q) use ($whId) {
                         $q->where('warehouse_id', $whId)
-                            ->orWhereHas('stockEntry', function ($q2) use ($whId) {
-                                $q2->where('warehouse_id', $whId)
-                                    ->orWhereHas('productionReceipt', function ($q3) use ($whId) {
-                                        $q3->where('warehouse_id', $whId);
+                            ->orWhere(function ($q2) use ($whId) {
+                                $q2->whereNull('warehouse_id')
+                                    ->whereHas('stockEntry', function ($q3) use ($whId) {
+                                        $q3->where('warehouse_id', $whId)
+                                            ->orWhere(function ($q4) use ($whId) {
+                                                $q4->whereNull('warehouse_id')
+                                                    ->whereHas('productionReceipt', function ($q5) use ($whId) {
+                                                        $q5->where('warehouse_id', $whId);
+                                                    });
+                                            });
                                     });
                             });
                     });
@@ -96,10 +102,16 @@ class StockEntryController extends Controller
                     $stId = $request->store_type_id;
                     $query->where(function ($q) use ($stId) {
                         $q->where('store_type_id', $stId)
-                            ->orWhereHas('stockEntry', function ($q2) use ($stId) {
-                                $q2->where('store_type_id', $stId)
-                                    ->orWhereHas('productionReceipt', function ($q3) use ($stId) {
-                                        $q3->where('store_type_id', $stId);
+                            ->orWhere(function ($q2) use ($stId) {
+                                $q2->whereNull('store_type_id')
+                                    ->whereHas('stockEntry', function ($q3) use ($stId) {
+                                        $q3->where('store_type_id', $stId)
+                                            ->orWhere(function ($q4) use ($stId) {
+                                                $q4->whereNull('store_type_id')
+                                                    ->whereHas('productionReceipt', function ($q5) use ($stId) {
+                                                        $q5->where('store_type_id', $stId);
+                                                    });
+                                            });
                                     });
                             });
                     });
@@ -113,6 +125,7 @@ class StockEntryController extends Controller
                         $q->where('art_no', 'like', "%{$search}%")
                             ->orWhere('finished_item_code', 'like', "%{$search}%")
                             ->orWhere('sku', 'like', "%{$search}%")
+                            ->orWhere('barcode', 'like', "%{$search}%")
                             ->orWhereHas('warehouse', function ($qw) use ($search) {
                                 $qw->where('warehouse_name', 'like', "%{$search}%");
                             })

@@ -423,6 +423,8 @@
         }
 
         updateStats();
+        const barcodeAliases = @json($barcodeAliases ?? []);
+
         function processScannedBarcode(rawSku) {
             if (!rawSku || rawSku.trim() === '') return;
             let sku = rawSku.split('|')[0].trim();
@@ -431,6 +433,21 @@
             $('#scan_alert').hide();
             
             let rows = $('#items_table tbody tr[data-sku="'+sku+'"]');
+            if (rows.length === 0 && barcodeAliases) {
+                let mapped = barcodeAliases[sku];
+                if (mapped) {
+                    rows = $('#items_table tbody tr[data-sku="'+mapped+'"]');
+                }
+                if (rows.length === 0) {
+                    $('#items_table tbody tr').each(function() {
+                        let rSku = $(this).attr('data-sku');
+                        if (rSku && barcodeAliases[rSku] === sku) {
+                            rows = $(this);
+                            return false;
+                        }
+                    });
+                }
+            }
             if(rows.length > 0) {
                 let pendingRow = null;
                 let fullyScanned = true;

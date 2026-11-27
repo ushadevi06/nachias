@@ -1468,7 +1468,7 @@ class JobCardEntryController extends Controller
                             preg_match('/([a-zA-Z]*)(\d+)(?:-(\d+))?/', $effectiveArtNo, $matches);
                             $numericBase = $matches[2] ?? '';
                             $suffix = $matches[3] ?? '1';
-                            $formattedSuffix = str_pad($suffix, 2, '0', STR_PAD_LEFT);
+                            $formattedSuffix = str_pad((string)(int)$suffix, 2, '0', STR_PAD_LEFT);
 
                             if ($numericBase === '') {
                                 throw new \Exception("Art No is required to generate barcodes! Please enter a valid Art No in Fabric / Article details.");
@@ -1558,6 +1558,14 @@ class JobCardEntryController extends Controller
 
                         if (!$style) {
                             $style = $jobCard->item->style ?? null;
+                        }
+
+                        // Convert STRIPED (STD) to CHECKED (CKD) because stripes are priced and categorized under CHECKED
+                        if ($style && (strtoupper(trim($style->code ?? '')) === 'STD' || stripos($style->style_name ?? '', 'STRIPED') !== false || ($style->id ?? 0) == 4)) {
+                            $checkedStyle = \App\Models\Style::where('code', 'CKD')->orWhere('style_name', 'CHECKED')->first();
+                            if ($checkedStyle) {
+                                $style = $checkedStyle;
+                            }
                         }
 
                         $missingPrices = [];
@@ -4371,7 +4379,7 @@ class JobCardEntryController extends Controller
             preg_match('/([a-zA-Z]*)(\d+)(?:-(\d+))?/', $artNo !== '-' ? $artNo : '', $matches);
             $numericBase = $matches[2] ?? '';
             $suffix = $matches[3] ?? '1';
-            $formattedSuffix = str_pad($suffix, 2, '0', STR_PAD_LEFT);
+            $formattedSuffix = str_pad((string)(int)$suffix, 2, '0', STR_PAD_LEFT);
 
             if ($numericBase === '') {
                 throw new \Exception("Cannot print barcode: Art No is missing or invalid for Job Card item (" . ($artNo ?: 'Empty Art No') . ").");
@@ -4398,6 +4406,14 @@ class JobCardEntryController extends Controller
         }
         if (!$style) {
             $style = $jobCard->item->style ?? null;
+        }
+
+        // Convert STRIPED (STD) to CHECKED (CKD) because stripes are priced and categorized under CHECKED
+        if ($style && (strtoupper(trim($style->code ?? '')) === 'STD' || stripos($style->style_name ?? '', 'STRIPED') !== false || ($style->id ?? 0) == 4)) {
+            $checkedStyle = \App\Models\Style::where('code', 'CKD')->orWhere('style_name', 'CHECKED')->first();
+            if ($checkedStyle) {
+                $style = $checkedStyle;
+            }
         }
 
         $brandName = $jobCard->brand->brand_name ?? '';

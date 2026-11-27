@@ -22,6 +22,11 @@
                                         <i class="ri ri-printer-line me-2 text-primary"></i>Print PDF
                                     </a>
                                 </li>
+                                <li>
+                                    <a class="dropdown-item" href="{{ route('sales_invoices.accounts_copy_pdf', $invoice->id) }}" target="_blank">
+                                        <i class="ri ri-file-paper-2-line me-2 text-success"></i>Accounts Copy (Triplicate + LR)
+                                    </a>
+                                </li>
                             </ul>
                         </div>
                         @if(!$invoice->isRawMaterialOrScrap())
@@ -1170,6 +1175,11 @@
                 confirmButtonText: isSending ? 'Yes, Mark as Sent' : 'Yes, Revert'
             }).then((result) => {
                 if (result.isConfirmed) {
+                    let printTab = null;
+                    if (isSending) {
+                        printTab = window.open('about:blank', '_blank');
+                    }
+
                     Swal.fire({
                         title: 'Updating...',
                         allowOutsideClick: false,
@@ -1185,6 +1195,16 @@
                         },
                         success: function(res) {
                             if (res.success) {
+                                if (isSending && res.pdf_url) {
+                                    if (printTab) {
+                                        printTab.location.href = res.pdf_url;
+                                    } else {
+                                        window.open(res.pdf_url, '_blank');
+                                    }
+                                } else if (printTab) {
+                                    printTab.close();
+                                }
+
                                 Swal.fire({
                                     icon: 'success',
                                     title: 'Success!',
@@ -1195,10 +1215,12 @@
                                     location.reload();
                                 });
                             } else {
+                                if (printTab) printTab.close();
                                 Swal.fire('Error!', res.message, 'error');
                             }
                         },
                         error: function(xhr) {
+                            if (printTab) printTab.close();
                             Swal.fire('Error!', xhr.responseJSON?.message || 'Failed to update accounts status', 'error');
                         }
                     });
