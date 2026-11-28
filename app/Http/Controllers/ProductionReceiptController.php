@@ -561,7 +561,8 @@ class ProductionReceiptController extends Controller
                     }
                 }
 
-                $newData = $receipt->fresh(['items'])->toArray();
+                $receipt->load('items');
+                $newData = $receipt->toArray();
                 if ($id) {
                     addLog('update', 'Production Receipt', 'production_receipts', $receipt->id, $oldData, $newData);
                 }
@@ -946,6 +947,7 @@ class ProductionReceiptController extends Controller
             }
         }
 
+        $receipt->load('items');
         foreach ($receipt->items as $item) {
             if ($item->qty_to_receive > 0) {
                 $itemCode = $item->item_code;
@@ -1958,6 +1960,7 @@ class ProductionReceiptController extends Controller
     private function updateActualConsumables($receipt)
     {
         $receipt->load('items');
+        $receipt->load('items');
         foreach ($receipt->items as $item) {
             $qty = $item->qty_to_receive;
             if ($qty <= 0)
@@ -2037,6 +2040,7 @@ class ProductionReceiptController extends Controller
             'additionalBatch'
         ])->findOrFail($id);
 
+        $receipt->load('items');
         foreach ($receipt->items as $item) {
             $item->resolved_art_no = $this->resolveReceiptItemArtNo($receipt->jobCard, $item->toArray());
         }
@@ -2086,6 +2090,7 @@ class ProductionReceiptController extends Controller
             'additionalBatch'
         ])->findOrFail($id);
 
+        $receipt->load('items');
         foreach ($receipt->items as $item) {
             $item->resolved_art_no = $this->resolveReceiptItemArtNo($receipt->jobCard, $item->toArray());
         }
@@ -2116,6 +2121,7 @@ class ProductionReceiptController extends Controller
             'additionalBatch'
         ])->findOrFail($id);
 
+        $receipt->load('items');
         foreach ($receipt->items as $item) {
             $item->resolved_art_no = $this->resolveReceiptItemArtNo($receipt->jobCard, $item->toArray());
         }

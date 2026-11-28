@@ -1391,11 +1391,24 @@ class SalesInvoiceController extends Controller
         $allSkus = array_unique(array_filter($allSkus));
 
         $aliasMap = [];
+        $reverseAliasMap = [];
         if (!empty($allSkus) && \Illuminate\Support\Facades\Schema::hasTable('barcode_aliases')) {
-            $aliasMap = DB::table('barcode_aliases')->whereIn('old_barcode', $allSkus)->pluck('new_barcode', 'old_barcode')->toArray();
-            if (!empty($aliasMap)) {
-                $allSkus = array_unique(array_merge($allSkus, array_values($aliasMap)));
+            $aliases = DB::table('barcode_aliases')
+                ->where(function($q) use ($allSkus) {
+                    $q->whereIn('old_barcode', $allSkus)
+                      ->orWhereIn('new_barcode', $allSkus);
+                })
+                ->get();
+            foreach ($aliases as $al) {
+                $aliasMap[$al->old_barcode] = $al->new_barcode;
+                if (!isset($reverseAliasMap[$al->new_barcode])) {
+                    $reverseAliasMap[$al->new_barcode] = [];
+                }
+                $reverseAliasMap[$al->new_barcode][] = $al->old_barcode;
+                $allSkus[] = $al->old_barcode;
+                $allSkus[] = $al->new_barcode;
             }
+            $allSkus = array_values(array_unique(array_filter($allSkus)));
         }
 
         $prefetchedStockEntryItems = collect();
@@ -1474,10 +1487,19 @@ class SalesInvoiceController extends Controller
 
                     $stockQty = 0;
                     if ($item->sku) {
+                        $itemMatchingSkus = [$item->sku];
+                        if (isset($aliasMap[$item->sku])) {
+                            $itemMatchingSkus[] = $aliasMap[$item->sku];
+                        }
+                        if (isset($reverseAliasMap[$item->sku])) {
+                            $itemMatchingSkus = array_merge($itemMatchingSkus, (array)$reverseAliasMap[$item->sku]);
+                        }
+                        $itemMatchingSkus = array_values(array_unique(array_filter($itemMatchingSkus)));
+
                         $stockQtyQuery = DB::table('stock_entry_items')
-                            ->where(function($q) use($item) {
-                                $q->where('sku', $item->sku)
-                                  ->orWhere('barcode', $item->sku);
+                            ->where(function($q) use($itemMatchingSkus) {
+                                $q->whereIn('sku', $itemMatchingSkus)
+                                  ->orWhereIn('barcode', $itemMatchingSkus);
                             })
                             ->where('stock_type', 'finished_goods')
                             ->where(function($sq) {
@@ -1679,11 +1701,24 @@ class SalesInvoiceController extends Controller
         $allSkus = array_unique(array_filter($allSkus));
 
         $aliasMap = [];
+        $reverseAliasMap = [];
         if (!empty($allSkus) && \Illuminate\Support\Facades\Schema::hasTable('barcode_aliases')) {
-            $aliasMap = DB::table('barcode_aliases')->whereIn('old_barcode', $allSkus)->pluck('new_barcode', 'old_barcode')->toArray();
-            if (!empty($aliasMap)) {
-                $allSkus = array_unique(array_merge($allSkus, array_values($aliasMap)));
+            $aliases = DB::table('barcode_aliases')
+                ->where(function($q) use ($allSkus) {
+                    $q->whereIn('old_barcode', $allSkus)
+                      ->orWhereIn('new_barcode', $allSkus);
+                })
+                ->get();
+            foreach ($aliases as $al) {
+                $aliasMap[$al->old_barcode] = $al->new_barcode;
+                if (!isset($reverseAliasMap[$al->new_barcode])) {
+                    $reverseAliasMap[$al->new_barcode] = [];
+                }
+                $reverseAliasMap[$al->new_barcode][] = $al->old_barcode;
+                $allSkus[] = $al->old_barcode;
+                $allSkus[] = $al->new_barcode;
             }
+            $allSkus = array_values(array_unique(array_filter($allSkus)));
         }
 
         $prefetchedStockEntryItems = collect();
@@ -1756,10 +1791,19 @@ class SalesInvoiceController extends Controller
 
             $stockQty = 0;
             if ($item->sku) {
+                $itemMatchingSkus = [$item->sku];
+                if (isset($aliasMap[$item->sku])) {
+                    $itemMatchingSkus[] = $aliasMap[$item->sku];
+                }
+                if (isset($reverseAliasMap[$item->sku])) {
+                    $itemMatchingSkus = array_merge($itemMatchingSkus, (array)$reverseAliasMap[$item->sku]);
+                }
+                $itemMatchingSkus = array_values(array_unique(array_filter($itemMatchingSkus)));
+
                 $stockQtyQuery = DB::table('stock_entry_items')
-                    ->where(function($q) use($item) {
-                        $q->where('sku', $item->sku)
-                          ->orWhere('barcode', $item->sku);
+                    ->where(function($q) use($itemMatchingSkus) {
+                        $q->whereIn('sku', $itemMatchingSkus)
+                          ->orWhereIn('barcode', $itemMatchingSkus);
                     })
                     ->where('stock_type', 'finished_goods')
                     ->where(function($sq) {

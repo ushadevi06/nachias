@@ -50,31 +50,32 @@ class StockEntryController extends Controller
                 if (auth()->id() != 1 && !auth()->user()->can('view stock-entry-finished-goods')) {
                     return response()->json(['error' => 'Unauthorized'], 403);
                 }
-                $query = StockEntryItem::with([
-                    'stockEntry.productionReceipt.jobCard.fabricType',
-                    'stockEntry.productionReceipt.warehouse',
-                    'stockEntry.productionReceipt.storeType',
-                    'stockEntry.warehouse',
-                    'stockEntry.storeType',
+                $query = StockEntry::with([
+                    'productionReceipt.jobCard.fabricType',
+                    'productionReceipt.warehouse',
+                    'productionReceipt.storeType',
                     'warehouse',
                     'storeType',
-                    'storeCategory',
-                    'fabricType',
-                    'color',
-                    'item.storeCategory'
-                ])->whereHas('stockEntry', function ($q) use ($request) {
-                    $q->where('entry_type', 'Finished Goods');
-                    $this->applyStockDateFilters($q, $request);
-                })->where(function ($q) {
-                    $q->where('qty_in', '>', 0);
-                });
+                    'stockEntryItems' => function ($q) {
+                        $q->where('qty_in', '>', 0);
+                    },
+                    'stockEntryItems.warehouse',
+                    'stockEntryItems.storeType',
+                ])->whereIn('entry_type', ['Finished Goods', 'finished_goods'])
+                  ->whereHas('stockEntryItems', function ($q) {
+                      $q->where('qty_in', '>', 0);
+                  });
+
+                $this->applyStockDateFilters($query, $request);
 
                 if ($request->art_no) {
-                    $query->where('art_no', $request->art_no);
+                    $query->whereHas('stockEntryItems', function ($q) use ($request) {
+                        $q->where('art_no', $request->art_no);
+                    });
                 }
 
                 if ($request->grn_no) {
-                    $query->whereHas('stockEntry.productionReceipt.jobCard', function ($q) use ($request) {
+                    $query->whereHas('productionReceipt.jobCard', function ($q) use ($request) {
                         $q->where('job_card_no', 'like', '%' . $request->grn_no . '%');
                     });
                 }
@@ -83,17 +84,11 @@ class StockEntryController extends Controller
                     $whId = $request->warehouse_id;
                     $query->where(function ($q) use ($whId) {
                         $q->where('warehouse_id', $whId)
-                            ->orWhere(function ($q2) use ($whId) {
-                                $q2->whereNull('warehouse_id')
-                                    ->whereHas('stockEntry', function ($q3) use ($whId) {
-                                        $q3->where('warehouse_id', $whId)
-                                            ->orWhere(function ($q4) use ($whId) {
-                                                $q4->whereNull('warehouse_id')
-                                                    ->whereHas('productionReceipt', function ($q5) use ($whId) {
-                                                        $q5->where('warehouse_id', $whId);
-                                                    });
-                                            });
-                                    });
+                            ->orWhereHas('stockEntryItems', function ($qi) use ($whId) {
+                                $qi->where('warehouse_id', $whId);
+                            })
+                            ->orWhereHas('productionReceipt', function ($qp) use ($whId) {
+                                $qp->where('warehouse_id', $whId);
                             });
                     });
                 }
@@ -102,17 +97,11 @@ class StockEntryController extends Controller
                     $stId = $request->store_type_id;
                     $query->where(function ($q) use ($stId) {
                         $q->where('store_type_id', $stId)
-                            ->orWhere(function ($q2) use ($stId) {
-                                $q2->whereNull('store_type_id')
-                                    ->whereHas('stockEntry', function ($q3) use ($stId) {
-                                        $q3->where('store_type_id', $stId)
-                                            ->orWhere(function ($q4) use ($stId) {
-                                                $q4->whereNull('store_type_id')
-                                                    ->whereHas('productionReceipt', function ($q5) use ($stId) {
-                                                        $q5->where('store_type_id', $stId);
-                                                    });
-                                            });
-                                    });
+                            ->orWhereHas('stockEntryItems', function ($qi) use ($stId) {
+                                $qi->where('store_type_id', $stId);
+                            })
+                            ->orWhereHas('productionReceipt', function ($qp) use ($stId) {
+                                $qp->where('store_type_id', $stId);
                             });
                     });
                 }
@@ -122,36 +111,28 @@ class StockEntryController extends Controller
                 if ($request->has('search') && !empty($request->input('search')['value'])) {
                     $search = $request->input('search')['value'];
                     $query->where(function ($q) use ($search) {
-                        $q->where('art_no', 'like', "%{$search}%")
-                            ->orWhere('finished_item_code', 'like', "%{$search}%")
-                            ->orWhere('sku', 'like', "%{$search}%")
-                            ->orWhere('barcode', 'like', "%{$search}%")
+                        $q->where('stock_entry_no', 'like', "%{$search}%")
+                            ->orWhere('reference_document', 'like', "%{$search}%")
                             ->orWhereHas('warehouse', function ($qw) use ($search) {
                                 $qw->where('warehouse_name', 'like', "%{$search}%");
                             })
                             ->orWhereHas('storeType', function ($qst) use ($search) {
                                 $qst->where('store_type_name', 'like', "%{$search}%");
                             })
-                            ->orWhereHas('storeCategory', function ($qsc) use ($search) {
-                                $qsc->where('category_name', 'like', "%{$search}%");
+                            ->orWhereHas('productionReceipt.warehouse', function ($qw3) use ($search) {
+                                $qw3->where('warehouse_name', 'like', "%{$search}%");
                             })
-                            ->orWhereHas('stockEntry', function ($q2) use ($search) {
-                                $q2->where('stock_entry_no', 'like', "%{$search}%")
-                                    ->orWhereHas('warehouse', function ($qw2) use ($search) {
-                                        $qw2->where('warehouse_name', 'like', "%{$search}%");
-                                    })
-                                    ->orWhereHas('storeType', function ($qst2) use ($search) {
-                                        $qst2->where('store_type_name', 'like', "%{$search}%");
-                                    })
-                                    ->orWhereHas('productionReceipt.warehouse', function ($qw3) use ($search) {
-                                        $qw3->where('warehouse_name', 'like', "%{$search}%");
-                                    })
-                                    ->orWhereHas('productionReceipt.storeType', function ($qst3) use ($search) {
-                                        $qst3->where('store_type_name', 'like', "%{$search}%");
-                                    })
-                                    ->orWhereHas('productionReceipt.jobCard', function ($q3) use ($search) {
-                                        $q3->where('job_card_no', 'like', "%{$search}%");
-                                    });
+                            ->orWhereHas('productionReceipt.storeType', function ($qst3) use ($search) {
+                                $qst3->where('store_type_name', 'like', "%{$search}%");
+                            })
+                            ->orWhereHas('productionReceipt.jobCard', function ($q3) use ($search) {
+                                $q3->where('job_card_no', 'like', "%{$search}%");
+                            })
+                            ->orWhereHas('stockEntryItems', function ($qi) use ($search) {
+                                $qi->where('art_no', 'like', "%{$search}%")
+                                    ->orWhere('finished_item_code', 'like', "%{$search}%")
+                                    ->orWhere('sku', 'like', "%{$search}%")
+                                    ->orWhere('barcode', 'like', "%{$search}%");
                             });
                     });
                 }
@@ -164,42 +145,33 @@ class StockEntryController extends Controller
                     $query->skip($start)->take($length);
                 }
 
-                $items = $query->orderBy('id', 'desc')->get();
+                $entries = $query->orderBy('id', 'desc')->get();
                 $data = [];
                 $count = $start + 1;
 
-                foreach ($items as $item) {
-                    $entry = $item->stockEntry;
-                    if (!$entry)
-                        continue;
-
-                    $warehouseModel = $item->warehouse ?? $entry->warehouse ?? ($entry->productionReceipt ? $entry->productionReceipt->warehouse : null);
+                foreach ($entries as $entry) {
+                    $firstItem = $entry->stockEntryItems->first();
+                    $warehouseModel = $entry->warehouse ?? ($firstItem?->warehouse ?? ($entry->productionReceipt ? $entry->productionReceipt->warehouse : null));
                     $warehouseName = $warehouseModel ? $warehouseModel->warehouse_name : '-';
 
-                    $storeTypeModel = $item->storeType ?? $entry->storeType ?? ($entry->productionReceipt ? $entry->productionReceipt->storeType : null);
+                    $storeTypeModel = $entry->storeType ?? ($firstItem?->storeType ?? ($entry->productionReceipt ? $entry->productionReceipt->storeType : null));
                     $storeTypeName = $storeTypeModel ? $storeTypeModel->store_type_name : '-';
-
-                    $materialDisplay = $item->finished_item_code ?: '-';
-                    if ($item->size) {
-                        $materialDisplay .= ' <span class="badge bg-label-secondary mx-1">' . $item->size . '</span>';
-                    }
 
                     $action = '<div class="button-box">';
                     if (auth()->id() == 1 || auth()->user()->can('view_details stock-entry-finished-goods')) {
-                        $action .= '<a href="' . url('stock_entries/view/' . $entry->id . '/entry_type=finished_goods?item_id=' . $item->id) . '" class="btn btn-view" title="View Details"><i class="icon-base ri ri-eye-line"></i></a>';
+                        $action .= '<a href="' . url('stock_entries/view/' . $entry->id . '/entry_type=finished_goods') . '" class="btn btn-view" title="View Details"><i class="icon-base ri ri-eye-line"></i></a>';
                     }
                     $action .= '</div>';
 
                     $jobCardNo = '-';
                     if ($entry->productionReceipt && $entry->productionReceipt->jobCard) {
                         $jobCardNo = $entry->productionReceipt->jobCard->job_card_no;
+                    } elseif (!empty($entry->reference_document)) {
+                        $jobCardNo = $entry->reference_document;
                     }
 
-                    $fabricType = $item->fabricType->fabric_type ?? null;
-                    if (!$fabricType && $entry->productionReceipt && $entry->productionReceipt->jobCard) {
-                        $fabricType = $entry->productionReceipt->jobCard->fabricType->fabric_type ?? '-';
-                    }
-                    $fabricType = $fabricType ?: '-';
+                    $itemCount = $entry->stockEntryItems->count();
+                    $totalIn = $entry->stockEntryItems->sum('qty_in');
 
                     $data[] = [
                         'DT_RowIndex' => $count++,
@@ -209,18 +181,16 @@ class StockEntryController extends Controller
                         'store_type' => $storeTypeName,
                         'store_category' => $storeTypeName,
                         'material_category' => '<span class="badge bg-label-info">Finished Goods</span>',
-                        'art_no' => $item->art_no ?? '-',
-                        'material' => $materialDisplay,
+                        'art_no' => '-',
+                        'material' => '<span class="badge bg-label-primary">' . $itemCount . ' Items</span>',
                         'grn_no' => '-',
                         'job_card_no' => $jobCardNo,
-                        'item_name' => $item->finished_item_code ?: '-',
-                        'fabric_type' => $fabricType,
-                        'sleeve_type' => $item->sleeve_type ?? '-',
-                        'size' => $item->size ?? '-',
-                        'sku' => $item->sku ?? '-',
-                        'total_qty' => (floatval($item->qty_in ?? 0) > 0.0001)
-                            ? ('+' . number_format(floatval($item->qty_in), 2))
-                            : ((floatval($item->qty_out ?? 0) > 0.0001) ? ('-' . number_format(floatval($item->qty_out), 2)) : '0.00'),
+                        'item_name' => '<span class="badge bg-label-info">' . $itemCount . ' Items</span>',
+                        'fabric_type' => '-',
+                        'sleeve_type' => '-',
+                        'size' => '-',
+                        'sku' => '-',
+                        'total_qty' => '<span class="text-success fw-bold">+' . number_format((float)$totalIn, 2) . '</span>',
                         'action' => $action,
                     ];
                 }
@@ -1067,5 +1037,787 @@ class StockEntryController extends Controller
         if ($request->filled('to_date') && ($toDate = $parseDate($request->to_date))) {
             $query->whereDate('stock_date', '<=', $toDate);
         }
+    }
+
+    /**
+     * View White Stock Physical Inventory Difference Import Page
+     */
+    public function whiteStockDifferenceImportView()
+    {
+        if (auth()->check() && auth()->id() != 1 && !auth()->user()->can('create stock-entry-finished-goods') && !auth()->user()->can('view stock-entry-finished-goods')) {
+            return unauthorizedRedirect();
+        }
+
+        $historyEntries = StockEntry::where(function ($q) {
+                $q->where('remarks', 'like', '%White Stock Physical Inventory Audit Difference%')
+                  ->orWhere('stock_entry_no', 'like', 'SE-DIFF-%');
+            })
+            ->with(['stockEntryItems'])
+            ->orderBy('id', 'desc')
+            ->get();
+
+        $defaultExcelExists = file_exists('C:/Users/saitech/Downloads/WHITE STOCK DIFFERENCE DETAILS.xlsx');
+
+        return view('stock_entry.white_stock_difference_import', compact('historyEntries', 'defaultExcelExists'));
+    }
+
+    /**
+     * Preview White Stock Difference parsed from Excel
+     */
+    public function previewWhiteStockDifference(Request $request)
+    {
+        if (auth()->check() && auth()->id() != 1 && !auth()->user()->can('create stock-entry-finished-goods')) {
+            return response()->json(['success' => false, 'message' => 'Unauthorized'], 403);
+        }
+
+        try {
+            $filePath = null;
+            if ($request->hasFile('import_file')) {
+                $filePath = $request->file('import_file')->getRealPath();
+            } else {
+                $defaultPath = 'C:/Users/saitech/Downloads/WHITE STOCK DIFFERENCE DETAILS.xlsx';
+                if (file_exists($defaultPath)) {
+                    $filePath = $defaultPath;
+                } elseif (file_exists(base_path('WHITE STOCK DIFFERENCE DETAILS.xlsx'))) {
+                    $filePath = base_path('WHITE STOCK DIFFERENCE DETAILS.xlsx');
+                }
+            }
+
+            if (!$filePath || !file_exists($filePath)) {
+                return response()->json(['success' => false, 'message' => 'Excel file not found. Please upload WHITE STOCK DIFFERENCE DETAILS.xlsx'], 400);
+            }
+
+            $parsedData = $this->parseWhiteStockDifferenceFile($filePath);
+            
+            $previewRows = [];
+            $addCount = 0;
+            $addQty = 0;
+            $lessCount = 0;
+            $lessQty = 0;
+
+            foreach ($parsedData as $entry) {
+                $art = $entry['art_no'];
+                $sleeve = $entry['sleeve'];
+                $size = $entry['size'];
+                $qty = $entry['qty'];
+                $action = $entry['action'];
+
+                if ($action === 'ADD') {
+                    $addCount++;
+                    $addQty += $qty;
+                } else {
+                    $lessCount++;
+                    $lessQty += $qty;
+                }
+
+                $records = DB::table('stock_entry_items')
+                    ->where('stock_type', 'finished_goods')
+                    ->where('art_no', $art)
+                    ->where('size', $size)
+                    ->where('sleeve_type', $sleeve)
+                    ->orderByRaw("CASE WHEN barcode IS NOT NULL AND barcode != '' THEN 1 ELSE 2 END ASC")
+                    ->orderBy('id', 'desc')
+                    ->get();
+
+                $currentStock = (float)($records->sum('qty_in') - $records->sum('qty_out'));
+                $diffSigned = ($action === 'ADD' ? +$qty : -$qty);
+                $projectedStock = $currentStock + $diffSigned;
+
+                $barcode = $records->first()?->barcode 
+                    ?: \App\Http\Controllers\FgStockTakingController::resolveMasterBarcode($art, $size, $sleeve, 7);
+
+                $previewRows[] = [
+                    'excel_item'      => $entry['excel_item'],
+                    'art_no'          => $art,
+                    'sleeve'          => $sleeve,
+                    'size'            => $size,
+                    'action'          => $action,
+                    'qty'             => $qty,
+                    'diff_signed'     => $diffSigned,
+                    'current_stock'   => $currentStock,
+                    'projected_stock' => $projectedStock,
+                    'barcode'         => $barcode,
+                    'found'           => !$records->isEmpty(),
+                ];
+            }
+
+            return response()->json([
+                'success'    => true,
+                'items'      => $previewRows,
+                'add_count'  => $addCount,
+                'add_qty'    => $addQty,
+                'less_count' => $lessCount,
+                'less_qty'   => $lessQty,
+                'net_diff'   => $addQty - $lessQty,
+                'total_rows' => count($previewRows),
+            ]);
+
+        } catch (\Exception $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 500);
+        }
+    }
+
+    /**
+     * Process and commit White Stock Difference Import
+     */
+    public function processWhiteStockDifferenceImport(Request $request)
+    {
+        if (auth()->check() && auth()->id() != 1 && !auth()->user()->can('create stock-entry-finished-goods')) {
+            return unauthorizedRedirect();
+        }
+
+        try {
+            $filePath = null;
+            if ($request->hasFile('import_file')) {
+                $filePath = $request->file('import_file')->getRealPath();
+            } else {
+                $defaultPath = 'C:/Users/saitech/Downloads/WHITE STOCK DIFFERENCE DETAILS.xlsx';
+                if (file_exists($defaultPath)) {
+                    $filePath = $defaultPath;
+                } elseif (file_exists(base_path('WHITE STOCK DIFFERENCE DETAILS.xlsx'))) {
+                    $filePath = base_path('WHITE STOCK DIFFERENCE DETAILS.xlsx');
+                }
+            }
+
+            if (!$filePath || !file_exists($filePath)) {
+                return redirect()->back()->with('error', 'Excel file not found. Please upload WHITE STOCK DIFFERENCE DETAILS.xlsx');
+            }
+
+            $parsedData = $this->parseWhiteStockDifferenceFile($filePath);
+            if (empty($parsedData)) {
+                return redirect()->back()->with('error', 'No items found in the Excel file.');
+            }
+
+            DB::beginTransaction();
+
+            $date = $request->stock_date ?: '2026-11-24';
+            $remarks = $request->remarks ?: 'White Stock Physical Inventory Audit Difference (24-11-2026)';
+            
+            // Generate clean entry number
+            $count = StockEntry::whereDate('created_at', Carbon::today())->count();
+            $entryNo = 'SE-DIFF-' . date('Ymd') . '-' . str_pad($count + 1, 4, '0', STR_PAD_LEFT);
+
+            $stockEntry = StockEntry::create([
+                'stock_entry_no'         => $entryNo,
+                'stock_date'             => $date,
+                'entry_type'             => 'finished_goods',
+                'warehouse_id'           => 3, // HEAD OFFICE
+                'store_type_id'          => 3, // REGULAR STORE
+                'from_store_location_id' => 155, // A7
+                'to_store_location_id'   => 155, // A7
+                'remarks'                => $remarks,
+                'status'                 => 'Posted',
+                'created_by'             => auth()->id() ?? 1,
+            ]);
+
+            $totalAdd = 0;
+            $totalLess = 0;
+
+            foreach ($parsedData as $entry) {
+                $art = $entry['art_no'];
+                $sleeve = $entry['sleeve'];
+                $size = $entry['size'];
+                $qty = (float)$entry['qty'];
+                $action = $entry['action'];
+
+                if ($action === 'ADD') {
+                    $totalAdd += $qty;
+                    $qtyIn = $qty;
+                    $qtyOut = 0.00;
+                } else {
+                    $totalLess += $qty;
+                    $qtyIn = 0.00;
+                    $qtyOut = $qty;
+                }
+
+                $template = StockEntryItem::where('stock_type', 'finished_goods')
+                    ->where('art_no', $art)
+                    ->where('size', $size)
+                    ->where('sleeve_type', $sleeve)
+                    ->orderByRaw("CASE WHEN barcode IS NOT NULL AND barcode != '' THEN 1 ELSE 2 END ASC")
+                    ->orderBy('id', 'desc')
+                    ->first();
+
+                $barcode = $template?->barcode 
+                    ?: \App\Http\Controllers\FgStockTakingController::resolveMasterBarcode($art, $size, $sleeve, 7);
+                $sku = $template?->sku ?: $barcode;
+                $finishedItemCode = $template?->finished_item_code 
+                    ?: ($sleeve === 'Full' ? 'CW-WHT-FS' : 'CW-WHT-HS');
+                $price = $template?->price ?: 995.00;
+
+                StockEntryItem::create([
+                    'stock_entry_id'      => $stockEntry->id,
+                    'stock_type'          => 'finished_goods',
+                    'art_no'              => $art,
+                    'finished_item_code'  => $finishedItemCode,
+                    'sku'                 => $sku,
+                    'barcode'             => $barcode,
+                    'style_id'            => 7, // WHITE
+                    'brand_id'            => 7, // CASINO WHITE
+                    'sleeve_type'         => $sleeve,
+                    'size'                => $size,
+                    'store_location_id'   => 155, // A7
+                    'warehouse_id'        => 3, // HEAD OFFICE
+                    'store_type_id'       => 3,
+                    'uom_id'              => 1, // PCS
+                    'qty_in'              => $qtyIn,
+                    'qty_out'             => $qtyOut,
+                    'price'               => $price,
+                ]);
+            }
+
+            DB::commit();
+
+            return redirect()->route('stock_entries.white_difference_view')
+                ->with('success', "Success! Created Stock Entry [{$entryNo}] with " . count($parsedData) . " items (+{$totalAdd} pcs Excess, -{$totalLess} pcs Shortage, Net: " . ($totalAdd - $totalLess) . " pcs).");
+
+        } catch (\Exception $e) {
+            DB::rollBack();
+            return redirect()->back()->with('error', 'Import failed: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Delete / Revert White Stock Difference Entry
+     */
+    public function deleteWhiteStockDifferenceEntry($id)
+    {
+        if (auth()->check() && auth()->id() != 1 && !auth()->user()->can('create stock-entry-finished-goods')) {
+            return unauthorizedRedirect();
+        }
+
+        try {
+            $stockEntry = StockEntry::findOrFail($id);
+            if (!str_starts_with($stockEntry->stock_entry_no, 'SE-DIFF-') && !str_contains($stockEntry->remarks, 'White Stock Physical Inventory Audit Difference')) {
+                return redirect()->back()->with('error', 'Only White Stock Difference entries can be deleted via this action.');
+            }
+
+            DB::beginTransaction();
+            StockEntryItem::where('stock_entry_id', $stockEntry->id)->forceDelete();
+            $entryNo = $stockEntry->stock_entry_no;
+            $stockEntry->forceDelete();
+            DB::commit();
+
+            return redirect()->route('stock_entries.white_difference_view')
+                ->with('success', "Stock Entry [{$entryNo}] and all its items have been deleted. Stock adjustment is cleanly reverted.");
+        } catch (\Exception $e) {
+            DB::rollBack();
+            return redirect()->back()->with('error', 'Delete failed: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Internal Excel parser for White Stock Difference file
+     */
+    protected function parseWhiteStockDifferenceFile(string $filePath): array
+    {
+        $spreadsheet = \PhpOffice\PhpSpreadsheet\IOFactory::load($filePath);
+
+        $artMap = [
+            'REMI LINEN 050' => 'REMI LINEN 050',
+            'SNOWFALL 010'   => 'SNOW FALL 010',
+            'SWISS COTTON'   => 'SWISS COTTON',
+            'SUNLIGHT 010'   => 'SUN LIGHT 010',
+            'LINEN WEAR'     => 'LINEN WEAR',
+            'NAWABI COTTON'  => 'NAWABI COTTON',
+            'ORGANIC LINEN'  => 'ORGANIC LINEN',
+            'RICHMAN WHITE'  => 'RICHMAN WHITE',
+            'W09038A'        => 'NAWABI COTTON',
+            'W09042A'        => 'RICHMAN WHITE',
+            'ZODIAC LINEN'   => 'ZODIAC LINEN',
+            'GERMAN'         => 'GERMAN COTTON',
+        ];
+
+        $getSleeveType = function ($sl) {
+            $sl = trim(strtoupper($sl));
+            if ($sl === 'F/S' || $sl === 'FS' || $sl === 'FULL') return 'Full';
+            if ($sl === 'H/S' || $sl === 'HS' || $sl === 'HALF') return 'Half';
+            return $sl;
+        };
+
+        $parseSheet = function ($sheet, $actionType) use ($artMap, $getSleeveType) {
+            if (!$sheet) return [];
+            $highestRow = $sheet->getHighestRow();
+            $sizeCols = [
+                'C' => '36', 'D' => '38', 'E' => '40', 'F' => '42',
+                'G' => '44', 'H' => '46', 'I' => '48'
+            ];
+            $items = [];
+            $mergeCells = $sheet->getMergeCells();
+
+            for ($row = 6; $row <= $highestRow; $row++) {
+                // Get effective Col A respecting merged cells
+                $coordA = 'A' . $row;
+                $excelItem = trim((string)$sheet->getCell($coordA)->getValue());
+                foreach ($mergeCells as $range) {
+                    if ($sheet->getCell($coordA)->isInRange($range)) {
+                        $parts = explode(':', $range);
+                        $excelItem = trim((string)$sheet->getCell($parts[0])->getValue());
+                        break;
+                    }
+                }
+
+                $slRaw = trim((string)$sheet->getCell('B' . $row)->getValue());
+                if (empty($excelItem) && empty($slRaw)) continue;
+                if (strtoupper($excelItem) === 'TOTAL' || strtoupper($slRaw) === 'TOTAL') continue;
+
+                $dbArt = $artMap[$excelItem] ?? $excelItem;
+                $sleeve = $getSleeveType($slRaw);
+
+                foreach ($sizeCols as $col => $size) {
+                    $qtyVal = $sheet->getCell($col . $row)->getValue();
+                    $qty = is_numeric($qtyVal) ? (int)$qtyVal : 0;
+                    if ($qty > 0) {
+                        $items[] = [
+                            'excel_item' => $excelItem,
+                            'art_no'     => $dbArt,
+                            'sleeve'     => $sleeve,
+                            'size'       => $size,
+                            'qty'        => $qty,
+                            'action'     => $actionType,
+                        ];
+                    }
+                }
+            }
+            return $items;
+        };
+
+        $addItems = $parseSheet($spreadsheet->getSheetByName('ADD PCS'), 'ADD');
+        $lessItems = $parseSheet($spreadsheet->getSheetByName('LESS PCS'), 'LESS');
+
+        return array_merge($addItems, $lessItems);
+    }
+
+    /**
+     * View Dhoti Stock Physical Inventory Difference Import Page
+     */
+    public function dhotiStockDifferenceImportView()
+    {
+        if (auth()->check() && auth()->id() != 1 && !auth()->user()->can('create stock-entry-finished-goods') && !auth()->user()->can('view stock-entry-finished-goods')) {
+            return unauthorizedRedirect();
+        }
+
+        $historyEntries = StockEntry::where(function ($q) {
+                $q->where('remarks', 'like', '%Dhoti Stock Physical Inventory Audit Difference%')
+                  ->orWhere('stock_entry_no', 'like', 'SE-DIFF-DHOTI-%');
+            })
+            ->with(['stockEntryItems'])
+            ->orderBy('id', 'desc')
+            ->get();
+
+        $defaultExcelExists = file_exists('C:/Users/saitech/Downloads/DHOTI STOCK DIFFERENCE.xlsx');
+
+        return view('stock_entry.dhoti_stock_difference_import', compact('historyEntries', 'defaultExcelExists'));
+    }
+
+    /**
+     * Preview Dhoti Stock Difference parsed from Excel
+     */
+    public function previewDhotiStockDifference(Request $request)
+    {
+        if (auth()->check() && auth()->id() != 1 && !auth()->user()->can('create stock-entry-finished-goods')) {
+            return response()->json(['success' => false, 'message' => 'Unauthorized'], 403);
+        }
+
+        try {
+            $filePath = null;
+            if ($request->hasFile('import_file')) {
+                $filePath = $request->file('import_file')->getRealPath();
+            } else {
+                $defaultPath = 'C:/Users/saitech/Downloads/DHOTI STOCK DIFFERENCE.xlsx';
+                if (file_exists($defaultPath)) {
+                    $filePath = $defaultPath;
+                } elseif (file_exists(base_path('DHOTI STOCK DIFFERENCE.xlsx'))) {
+                    $filePath = base_path('DHOTI STOCK DIFFERENCE.xlsx');
+                }
+            }
+
+            if (!$filePath || !file_exists($filePath)) {
+                return response()->json(['success' => false, 'message' => 'Excel file not found. Please upload DHOTI STOCK DIFFERENCE.xlsx'], 400);
+            }
+
+            $parsedData = $this->parseDhotiStockDifferenceFile($filePath);
+            
+            $previewRows = [];
+            $addCount = 0;
+            $addQty = 0;
+            $lessCount = 0;
+            $lessQty = 0;
+
+            foreach ($parsedData as $entry) {
+                $excelItem = $entry['excel_item'];
+                $candidates = $entry['candidates'];
+                $sleeve = $entry['sleeve'];
+                $size = $entry['size'];
+                $qty = $entry['qty'];
+                $action = $entry['action'];
+
+                if ($action === 'ADD') {
+                    $addCount++;
+                    $addQty += $qty;
+                } else {
+                    $lessCount++;
+                    $lessQty += $qty;
+                }
+
+                $records = DB::table('stock_entry_items')
+                    ->where('stock_type', 'finished_goods')
+                    ->whereIn('art_no', $candidates)
+                    ->where('size', $size)
+                    ->where('sleeve_type', $sleeve)
+                    ->orderByRaw("CASE WHEN barcode IS NOT NULL AND barcode != '' THEN 1 ELSE 2 END ASC")
+                    ->orderBy('id', 'desc')
+                    ->get();
+
+                $currentStock = (float)($records->sum('qty_in') - $records->sum('qty_out'));
+                $diffSigned = ($action === 'ADD' ? +$qty : -$qty);
+                $projectedStock = $currentStock + $diffSigned;
+
+                $firstRecord = $records->first();
+                $matchedArtNo = $firstRecord?->art_no ?: ($candidates[0] ?? $excelItem);
+                $brandId = $firstRecord?->brand_id ?: (str_starts_with(strtoupper($excelItem), 'CDC') ? 24 : 10);
+
+                $barcode = $firstRecord?->barcode 
+                    ?: \App\Http\Controllers\FgStockTakingController::resolveMasterBarcode($matchedArtNo, $size, $sleeve, $brandId);
+                $sku = $firstRecord?->sku ?: $barcode;
+
+                $previewRows[] = [
+                    'excel_item'      => $excelItem,
+                    'art_no'          => $matchedArtNo,
+                    'sleeve'          => $sleeve,
+                    'size'            => $size,
+                    'action'          => $action,
+                    'qty'             => $qty,
+                    'diff_signed'     => $diffSigned,
+                    'current_stock'   => $currentStock,
+                    'projected_stock' => $projectedStock,
+                    'barcode'         => $barcode,
+                    'sku'             => $sku,
+                    'found'           => !$records->isEmpty(),
+                ];
+            }
+
+            return response()->json([
+                'success'    => true,
+                'items'      => $previewRows,
+                'add_count'  => $addCount,
+                'add_qty'    => $addQty,
+                'less_count' => $lessCount,
+                'less_qty'   => $lessQty,
+                'net_diff'   => $addQty - $lessQty,
+                'total_rows' => count($previewRows),
+            ]);
+
+        } catch (\Exception $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 500);
+        }
+    }
+
+    /**
+     * Process and commit Dhoti Stock Difference Import
+     */
+    public function processDhotiStockDifferenceImport(Request $request)
+    {
+        if (auth()->check() && auth()->id() != 1 && !auth()->user()->can('create stock-entry-finished-goods')) {
+            return unauthorizedRedirect();
+        }
+
+        try {
+            $filePath = null;
+            if ($request->hasFile('import_file')) {
+                $filePath = $request->file('import_file')->getRealPath();
+            } else {
+                $defaultPath = 'C:/Users/saitech/Downloads/DHOTI STOCK DIFFERENCE.xlsx';
+                if (file_exists($defaultPath)) {
+                    $filePath = $defaultPath;
+                } elseif (file_exists(base_path('DHOTI STOCK DIFFERENCE.xlsx'))) {
+                    $filePath = base_path('DHOTI STOCK DIFFERENCE.xlsx');
+                }
+            }
+
+            if (!$filePath || !file_exists($filePath)) {
+                return redirect()->back()->with('error', 'Excel file not found. Please upload DHOTI STOCK DIFFERENCE.xlsx');
+            }
+
+            $parsedData = $this->parseDhotiStockDifferenceFile($filePath);
+            if (empty($parsedData)) {
+                return redirect()->back()->with('error', 'No items found in the Dhoti Excel file.');
+            }
+
+            DB::beginTransaction();
+
+            $date = $request->stock_date ?: '2026-11-24';
+            $remarks = $request->remarks ?: 'Dhoti Stock Physical Inventory Audit Difference (24-11-2026)';
+            
+            // Generate clean entry number
+            $count = StockEntry::whereDate('created_at', Carbon::today())->count();
+            $entryNo = 'SE-DIFF-DHOTI-' . date('Ymd') . '-' . str_pad($count + 1, 4, '0', STR_PAD_LEFT);
+
+            $stockEntry = StockEntry::create([
+                'stock_entry_no'         => $entryNo,
+                'stock_date'             => $date,
+                'entry_type'             => 'finished_goods',
+                'warehouse_id'           => 3, // HEAD OFFICE
+                'store_type_id'          => 3, // REGULAR STORE
+                'from_store_location_id' => 155, // A7 / FINISHED GOODS
+                'to_store_location_id'   => 155, // A7 / FINISHED GOODS
+                'remarks'                => $remarks,
+                'status'                 => 'Posted',
+                'created_by'             => auth()->id() ?? 1,
+            ]);
+
+            $totalAdd = 0;
+            $totalLess = 0;
+
+            foreach ($parsedData as $entry) {
+                $excelItem = $entry['excel_item'];
+                $candidates = $entry['candidates'];
+                $sleeve = $entry['sleeve'];
+                $size = $entry['size'];
+                $qty = (float)$entry['qty'];
+                $action = $entry['action'];
+
+                if ($action === 'ADD') {
+                    $totalAdd += $qty;
+                    $qtyIn = $qty;
+                    $qtyOut = 0.00;
+                } else {
+                    $totalLess += $qty;
+                    $qtyIn = 0.00;
+                    $qtyOut = $qty;
+                }
+
+                // 1. Try to find exact match template by size & sleeve
+                $template = StockEntryItem::where('stock_type', 'finished_goods')
+                    ->whereIn('art_no', $candidates)
+                    ->where('size', $size)
+                    ->where('sleeve_type', $sleeve)
+                    ->orderByRaw("CASE WHEN barcode IS NOT NULL AND barcode != '' THEN 1 ELSE 2 END ASC")
+                    ->orderBy('id', 'desc')
+                    ->first();
+
+                // 2. Fallback to any record with candidate art_no to borrow properties
+                if (!$template) {
+                    $template = StockEntryItem::where('stock_type', 'finished_goods')
+                        ->whereIn('art_no', $candidates)
+                        ->orderByRaw("CASE WHEN barcode IS NOT NULL AND barcode != '' THEN 1 ELSE 2 END ASC")
+                        ->orderBy('id', 'desc')
+                        ->first();
+                }
+
+                $matchedArtNo = $template?->art_no ?: ($candidates[0] ?? $excelItem);
+                $brandId = $template?->brand_id ?: (str_starts_with(strtoupper($excelItem), 'CDC') ? 24 : 10);
+                $styleId = $template?->style_id ?: 1;
+
+                $barcode = ($template && $template->size === $size && $template->sleeve_type === $sleeve) ? $template->barcode : null;
+                if (empty($barcode)) {
+                    $barcode = \App\Http\Controllers\FgStockTakingController::resolveMasterBarcode($matchedArtNo, $size, $sleeve, $brandId);
+                }
+                $sku = $barcode ?: ($template?->sku ?: $matchedArtNo);
+
+                $finishedItemCode = $template?->finished_item_code 
+                    ?: ($sleeve === 'Full' ? 'CDS-PLN-FS' : 'CDS-PLN-HS');
+                $price = $template?->price ?: 570.00;
+                $storeLocationId = $template?->store_location_id ?: 155;
+
+                StockEntryItem::create([
+                    'stock_entry_id'      => $stockEntry->id,
+                    'stock_type'          => 'finished_goods',
+                    'art_no'              => $matchedArtNo,
+                    'finished_item_code'  => $finishedItemCode,
+                    'sku'                 => $sku,
+                    'barcode'             => $barcode,
+                    'style_id'            => $styleId,
+                    'brand_id'            => $brandId,
+                    'sleeve_type'         => $sleeve,
+                    'size'                => $size,
+                    'store_location_id'   => $storeLocationId,
+                    'warehouse_id'        => 3, // HEAD OFFICE
+                    'store_type_id'       => 3,
+                    'uom_id'              => 1, // PCS
+                    'qty_in'              => $qtyIn,
+                    'qty_out'             => $qtyOut,
+                    'price'               => $price,
+                ]);
+            }
+
+            DB::commit();
+
+            return redirect()->route('stock_entries.dhoti_difference_view')
+                ->with('success', "Success! Created Dhoti Stock Entry [{$entryNo}] with " . count($parsedData) . " items (+{$totalAdd} pcs ADD, -{$totalLess} pcs LESS, Net: " . ($totalAdd - $totalLess) . " pcs).");
+
+        } catch (\Exception $e) {
+            DB::rollBack();
+            return redirect()->back()->with('error', 'Import failed: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Delete / Revert Dhoti Stock Difference Entry
+     */
+    public function deleteDhotiStockDifferenceEntry($id)
+    {
+        if (auth()->check() && auth()->id() != 1 && !auth()->user()->can('create stock-entry-finished-goods')) {
+            return unauthorizedRedirect();
+        }
+
+        try {
+            $stockEntry = StockEntry::findOrFail($id);
+            if (!str_contains($stockEntry->stock_entry_no, 'DHOTI') && !str_contains($stockEntry->remarks, 'Dhoti Stock Physical Inventory Audit Difference')) {
+                return redirect()->back()->with('error', 'Only Dhoti Stock Difference entries can be deleted via this action.');
+            }
+
+            DB::beginTransaction();
+            StockEntryItem::where('stock_entry_id', $stockEntry->id)->forceDelete();
+            $entryNo = $stockEntry->stock_entry_no;
+            $stockEntry->forceDelete();
+            DB::commit();
+
+            return redirect()->route('stock_entries.dhoti_difference_view')
+                ->with('success', "Stock Entry [{$entryNo}] and all its items have been deleted. Dhoti stock adjustment is cleanly reverted.");
+        } catch (\Exception $e) {
+            DB::rollBack();
+            return redirect()->back()->with('error', 'Delete failed: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Internal Excel parser for Dhoti Stock Difference file
+     */
+    protected function parseDhotiStockDifferenceFile(string $filePath): array
+    {
+        $spreadsheet = \PhpOffice\PhpSpreadsheet\IOFactory::load($filePath);
+        $items = [];
+
+        foreach (['ADD PCS' => 'ADD', 'LESS PCS' => 'LESS'] as $sheetName => $actionType) {
+            $sheet = $spreadsheet->getSheetByName($sheetName);
+            if (!$sheet) continue;
+
+            $highestRow = $sheet->getHighestRow();
+            $headerRow = 0;
+            $itemCol = 'A';
+            $sleeveCol = 'B';
+            $sizeCols = [];
+
+            // Detect header row dynamically
+            for ($r = 1; $r <= 10; $r++) {
+                for ($c = 'A'; $c <= 'E'; $c++) {
+                    $val = strtoupper(trim((string)$sheet->getCell($c . $r)->getValue()));
+                    if (in_array($val, ['ITEM NAME', 'ART NO', 'ITEM'])) {
+                        $headerRow = $r;
+                        $itemCol = $c;
+                        $sleeveCol = chr(ord($c) + 1);
+                        break 2;
+                    }
+                }
+            }
+
+            if (!$headerRow) continue;
+
+            $startCol = chr(ord($sleeveCol) + 1);
+            for ($c = $startCol; $c <= 'Z'; $c++) {
+                $val = trim((string)$sheet->getCell($c . $headerRow)->getValue());
+                if (in_array($val, ['36', '38', '40', '42', '44', '46', '48', '50'])) {
+                    $sizeCols[$c] = $val;
+                } elseif (strtoupper($val) === 'TOTAL') {
+                    break;
+                }
+            }
+
+            $mergeCells = $sheet->getMergeCells();
+            $currentItem = '';
+
+            for ($row = $headerRow + 1; $row <= $highestRow; $row++) {
+                $coordItem = $itemCol . $row;
+                $cellVal = trim((string)$sheet->getCell($coordItem)->getValue());
+
+                $mergedVal = '';
+                foreach ($mergeCells as $range) {
+                    if ($sheet->getCell($coordItem)->isInRange($range)) {
+                        $parts = explode(':', $range);
+                        $mergedVal = trim((string)$sheet->getCell($parts[0])->getValue());
+                        break;
+                    }
+                }
+
+                if (!empty($cellVal)) {
+                    $currentItem = $cellVal;
+                } elseif (!empty($mergedVal)) {
+                    $currentItem = $mergedVal;
+                }
+
+                $slRaw = trim((string)$sheet->getCell($sleeveCol . $row)->getValue());
+                if (empty($currentItem) && empty($slRaw)) continue;
+                if (in_array(strtoupper($currentItem), ['TOTAL', 'GRAND TOTAL', 'F/S', 'H/S']) || in_array(strtoupper($slRaw), ['TOTAL', 'GRAND TOTAL'])) continue;
+
+                $sleeve = 'Full';
+                $slUpper = strtoupper($slRaw);
+                if ($slUpper === 'H/S' || $slUpper === 'HS' || $slUpper === 'HALF') {
+                    $sleeve = 'Half';
+                }
+
+                $cands = $this->resolveDhotiCandidateArtNumbers($currentItem);
+
+                foreach ($sizeCols as $col => $size) {
+                    $qtyVal = $sheet->getCell($col . $row)->getCalculatedValue();
+                    $qty = is_numeric($qtyVal) ? (float)$qtyVal : 0;
+                    if ($qty > 0) {
+                        $items[] = [
+                            'excel_item' => $currentItem,
+                            'candidates' => $cands,
+                            'sleeve'     => $sleeve,
+                            'size'       => $size,
+                            'qty'        => $qty,
+                            'action'     => $actionType,
+                        ];
+                    }
+                }
+            }
+        }
+        return $items;
+    }
+
+    /**
+     * Helper to resolve candidate art number variations for Dhoti items
+     */
+    protected function resolveDhotiCandidateArtNumbers(string $excelItem): array
+    {
+        $clean = trim(preg_replace('/\s+/', ' ', $excelItem));
+        $candidates = [$excelItem, $clean];
+
+        $explicit = [
+            'CD10003 - 01' => ['CDS10003-01', 'CDS10003-1', 'CD10003 - 01'],
+            'CD10003 - 1'  => ['CDS10003-01', 'CDS10003-1', 'CD10003 - 1'],
+        ];
+        if (isset($explicit[$clean])) {
+            return array_unique(array_merge($candidates, $explicit[$clean]));
+        }
+
+        if (preg_match('/^([A-Za-z]+)\s*(\d+)$/', $clean, $m)) {
+            $prefix = $m[1];
+            $num = (int)$m[2];
+            $candidates[] = $prefix . ' - ' . sprintf('%02d', $num);
+            $candidates[] = $prefix . ' - ' . $num;
+            $candidates[] = $prefix . '-' . sprintf('%02d', $num);
+            $candidates[] = $prefix . '-' . $num;
+            $candidates[] = $prefix . ' ' . sprintf('%02d', $num);
+            $candidates[] = $prefix . ' ' . $num;
+        } elseif (preg_match('/^([A-Za-z0-9]+)\s*-\s*(\d+)$/', $clean, $m)) {
+            $prefix = $m[1];
+            $num = (int)$m[2];
+            $candidates[] = $prefix . '-' . sprintf('%02d', $num);
+            $candidates[] = $prefix . '-' . $num;
+            $candidates[] = $prefix . ' - ' . sprintf('%02d', $num);
+            $candidates[] = $prefix . ' - ' . $num;
+            $candidates[] = $prefix . ' ' . sprintf('%02d', $num);
+            $candidates[] = $prefix . ' ' . $num;
+        }
+
+        if (preg_match('/^CD(\d+.*)$/i', $clean, $m)) {
+            $candidates[] = 'CDS' . $m[1];
+            $candidates[] = 'CDS-' . $m[1];
+        }
+
+        return array_unique($candidates);
     }
 }

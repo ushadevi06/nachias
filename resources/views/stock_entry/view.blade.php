@@ -519,19 +519,19 @@
                     $('#export-barcode-btn').show();
                     $('#stock-taking-btn').show();
                     $('#export-raw-materials-btn').hide();
-                    table.column(1).visible(false); // Stock Entry No
+                    table.column(1).visible(true);  // Stock Entry No
                     table.column(2).visible(true);  // Stock Date
                     table.column(3).visible(false); // GRN No
                     table.column(4).visible(true);  // Job Card No
                     table.column(5).visible(true);  // Warehouse
                     table.column(6).visible(false); // Store Category
                     table.column(7).visible(true);  // Store Type
-                    table.column(8).visible(true);  // Item Name
-                    table.column(9).visible(true);  // Art No
-                    table.column(10).visible(true); // Fabric Type
-                    table.column(11).visible(true); // Sleeve Type
-                    table.column(12).visible(true); // Size
-                    table.column(13).visible(true); // SKU
+                    table.column(8).visible(true);  // Item Name (Total Items)
+                    table.column(9).visible(false); // Art No
+                    table.column(10).visible(false);// Fabric Type
+                    table.column(11).visible(false);// Sleeve Type
+                    table.column(12).visible(false);// Size
+                    table.column(13).visible(false);// SKU
                     table.column(14).visible(true); // Total Qty
                     table.column(15).visible(true); // Action
                 } else {

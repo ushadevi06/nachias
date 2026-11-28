@@ -145,6 +145,9 @@
                                 <span id="detail_finalized_by_wrap" class="d-none"><strong class="text-muted">Finalized By:</strong> <span id="detail_finalized_by" class="fw-semibold">-</span></span>
                             </div>
                             <div class="d-flex flex-wrap gap-2 align-items-center">
+                                <span id="detail_assorted_badge" class="badge bg-warning text-dark fw-bold d-none" style="cursor: pointer;" title="Click to filter Converted items">
+                                    <i class="ri ri-arrow-left-right-line me-1"></i> Converted: <span id="detail_assorted_qty">0</span> pcs
+                                </span>
                                 <span id="detail_resumed_badge" class="badge bg-info text-dark d-none">Resumed Unfinished Session</span>
                                 <span id="detail_movement_badge" class="badge bg-secondary d-none"></span>
                                 <span id="detail_status_badge" class="badge bg-primary">In Progress</span>
@@ -165,6 +168,11 @@
                                 <h6 class="text-success">Scanned</h6>
                                 <h3 id="stat_scanned" class="text-success">0</h3>
                                 <div class="small text-muted mt-1" id="stat_touched_skus">0 SKUs</div>
+                                <div id="stat_assorted_wrap" class="mt-2 d-none">
+                                    <span class="badge bg-warning text-dark fw-bold" style="cursor: pointer;" id="stat_assorted_pill" title="Click to view Converted items">
+                                        <i class="ri ri-arrow-left-right-line me-1"></i> <span id="stat_assorted_qty">0</span> Converted
+                                    </span>
+                                </div>
                             </div>
                         </div>
                         <div class="col-lg-2 col-md-4 col-6">
@@ -278,6 +286,7 @@
                                     <option value="completed">Completed</option>
                                     <option value="shortage">Shortage</option>
                                     <option value="excess">Excess</option>
+                                    <option value="converted">Assorted / Converted</option>
                                 </select>
                             </div>
                             <div class="col-md-3 d-flex gap-2">
@@ -431,6 +440,7 @@ $(document).ready(function() {
     const csrfToken = '{{ csrf_token() }}';
     const baseUrl = '{{ url('fg_stock_taking') }}';
     let currentSessionId = null;
+    let currentSessionMeta = null;
     let currentSessionFinalized = false;
     let lastScannedLogId = null;
     let currentPage = 1;
@@ -540,6 +550,7 @@ $(document).ready(function() {
     }
 
     function applySessionMeta(meta) {
+        currentSessionMeta = meta;
         if (!meta || !currentSessionId) {
             $('#session_details_bar').addClass('d-none');
             currentSessionFinalized = false;
@@ -639,6 +650,17 @@ $(document).ready(function() {
         $('#stat_excess_skus').text(excessSkus.toLocaleString() + ' SKUs');
         $('#progress_bar').css('width', pct + '%').attr('aria-valuenow', pct);
         $('#progress_text').text(pct + '%');
+
+        const assortedQty = Number(st?.total_assorted_qty || 0);
+        if (assortedQty > 0) {
+            $('#stat_assorted_wrap').removeClass('d-none');
+            $('#stat_assorted_qty').text(assortedQty.toLocaleString());
+            $('#detail_assorted_badge').removeClass('d-none');
+            $('#detail_assorted_qty').text(assortedQty.toLocaleString());
+        } else {
+            $('#stat_assorted_wrap').addClass('d-none');
+            $('#detail_assorted_badge').addClass('d-none');
+        }
 
         if (Math.abs(moveQty) > 0.0001) {
             const sign = moveQty > 0 ? '+' : '';
@@ -1085,12 +1107,12 @@ $(document).ready(function() {
                     name: 'scanned_qty',
                     render: function (data, type, r) {
                         const totalScan = Number(data || 0);
-                        const oq = Number(r.open_qty || 0);
-                        const bScan = Number(r.barcode_scanned_qty !== undefined ? r.barcode_scanned_qty : (totalScan - oq));
-                        if (oq > 0.001) {
-                            return `<span class="fw-bold">${totalScan.toFixed(0)}</span><br><small class="text-muted">(Scan: ${bScan.toFixed(0)}, Open: +${oq.toFixed(0)})</small>`;
+                        let convertedBadge = '';
+                        if (r.converted_qty && Number(r.converted_qty) > 0) {
+                            const storeLabel = r.converted_store_name || 'Converted';
+                            convertedBadge = ` <span class="badge bg-warning text-dark ms-1 fw-bold" title="Converted to ${escapeHtml(storeLabel)} (${Number(r.converted_qty).toFixed(0)} pcs)"><i class="ri ri-arrow-left-right-line me-1"></i>${Number(r.converted_qty).toFixed(0)} Converted</span>`;
                         }
-                        return `<span class="fw-bold">${totalScan.toFixed(0)}</span>`;
+                        return `<span class="fw-bold">${totalScan.toFixed(0)}</span>${convertedBadge}`;
                     }
                 },
                 {
@@ -1120,6 +1142,21 @@ $(document).ready(function() {
                     name: 'status',
                     render: function (data, type, r) {
                         const diff = Number(r.variance || 0);
+                        const conv = Number(r.converted_qty || 0);
+                        if (conv > 0) {
+                            let convLabel = `<span class="badge bg-warning text-dark fw-bold"><i class="ri ri-arrow-left-right-line me-1"></i>${conv.toFixed(0)} Converted</span>`;
+                            if (Number(r.system_qty || 0) <= 0.001) {
+                                return convLabel;
+                            }
+                            if (data === 'completed') {
+                                return `${convLabel}<br><span class="badge bg-success mt-1">Completed</span>`;
+                            } else if (data === 'excess') {
+                                return `${convLabel}<br><span class="badge bg-warning text-dark mt-1">Excess (+${Math.abs(diff).toFixed(0)})</span>`;
+                            } else if (data === 'in_progress') {
+                                return `${convLabel}<br><span class="badge bg-info text-dark mt-1">In Progress</span>`;
+                            }
+                            return convLabel;
+                        }
                         if (data === 'completed') {
                             return '<span class="badge bg-success">Completed</span>';
                         } else if (data === 'excess') {
@@ -1134,22 +1171,29 @@ $(document).ready(function() {
                     data: 'store_location',
                     name: 'store_location',
                     render: function (data, type, r) {
+                        const conv = Number(r.converted_qty || 0);
+                        let locHtml = '';
                         if (data && data !== '-') {
                             const parts = String(data).split(',').map(s => s.trim()).filter(Boolean);
-                            if (parts.length === 0) {
-                                return '<span class="text-muted">-</span>';
+                            if (parts.length > 0) {
+                                if (parts.length <= 3) {
+                                    locHtml = parts.map(p => renderLocationBadge(p)).join('');
+                                } else {
+                                    const firstThree = parts.slice(0, 3).map(p => renderLocationBadge(p)).join('');
+                                    const remainingCount = parts.length - 3;
+                                    const allLocsEscaped = escapeHtml(JSON.stringify(parts));
+                                    const skuLabel = escapeHtml((r.art_no ? r.art_no + ' (' + (r.sku || '') + ')' : (r.sku || '')));
+                                    const moreBtn = `<button type="button" class="btn btn-xs btn-outline-primary btn-show-more-locs px-2 py-0 align-middle mb-1" data-sku="${skuLabel}" data-locations="${allLocsEscaped}" title="Click to view all ${parts.length} locations" style="font-size: 0.72rem; line-height: 1.5; border-radius: 4px; font-weight: 600;">+${remainingCount} more</button>`;
+                                    locHtml = firstThree + moreBtn;
+                                }
                             }
-                            if (parts.length <= 3) {
-                                return parts.map(p => renderLocationBadge(p)).join('');
-                            }
-                            const firstThree = parts.slice(0, 3).map(p => renderLocationBadge(p)).join('');
-                            const remainingCount = parts.length - 3;
-                            const allLocsEscaped = escapeHtml(JSON.stringify(parts));
-                            const skuLabel = escapeHtml((r.art_no ? r.art_no + ' (' + (r.sku || '') + ')' : (r.sku || '')));
-                            const moreBtn = `<button type="button" class="btn btn-xs btn-outline-primary btn-show-more-locs px-2 py-0 align-middle mb-1" data-sku="${skuLabel}" data-locations="${allLocsEscaped}" title="Click to view all ${parts.length} locations" style="font-size: 0.72rem; line-height: 1.5; border-radius: 4px; font-weight: 600;">+${remainingCount} more</button>`;
-                            return firstThree + moreBtn;
                         }
-                        return '<span class="text-muted">-</span>';
+                        if (conv > 0) {
+                            const storeLabel = r.converted_store_name || 'Converted Store';
+                            const convBadge = `<span class="badge bg-label-warning text-dark me-1 mb-1" title="Converted to ${escapeHtml(storeLabel)}"><i class="ri ri-store-2-line me-1"></i>${escapeHtml(storeLabel)}</span>`;
+                            return locHtml ? `${locHtml} ${convBadge}` : convBadge;
+                        }
+                        return locHtml || '<span class="text-muted">-</span>';
                     }
                 },
                 {
@@ -1240,6 +1284,11 @@ $(document).ready(function() {
         $('#table_filter_select').val(targetFilter).trigger('change');
         $('html, body').animate({ scrollTop: $('#items_table').closest('.card').offset().top - 70 }, 200);
     });
+    $(document).on('click', '#stat_assorted_pill, #detail_assorted_badge', function() {
+        if (!currentSessionId) return;
+        $('#table_filter_select').val('converted').trigger('change');
+        $('html, body').animate({ scrollTop: $('#items_table').closest('.card').offset().top - 70 }, 200);
+    });
 
     $('#barcode_input').on('input', function() {
         if (currentSessionFinalized) {
@@ -1319,17 +1368,61 @@ $(document).ready(function() {
         }
     });
 
+    function activateConvertModeUI() {
+        $('#convert_store_wrap').removeClass('d-none').addClass('d-inline-flex');
+        const storeName = $('#target_store_type_id option:selected').text().trim();
+        $('#barcode_input').removeClass('border-primary').addClass('border-warning shadow-sm').attr('placeholder', '⚡ CONVERT MODE: Scan barcode to move from FINISHED GOODS to ' + storeName + '...');
+        refocusScanner();
+    }
+
+    function deactivateConvertModeUI() {
+        $('#convert_store_wrap').addClass('d-none').removeClass('d-inline-flex');
+        $('#barcode_input').removeClass('border-warning shadow-sm').addClass('border-primary').attr('placeholder', 'Scan barcode or search SKU / Art No...');
+        refocusScanner();
+    }
+
     $('input[name="scan_mode"]').on('change', function() {
         const isConvert = $(this).val() === 'convert';
         if (isConvert) {
-            $('#convert_store_wrap').removeClass('d-none').addClass('d-inline-flex');
-            const storeName = $('#target_store_type_id option:selected').text().trim();
-            $('#barcode_input').removeClass('border-primary').addClass('border-warning shadow-sm').attr('placeholder', '⚡ CONVERT MODE: Scan barcode to move from FINISHED GOODS to ' + storeName + '...');
+            if (currentSessionMeta && currentSessionMeta.resumed_from_previous_day) {
+                const sessionNo = currentSessionMeta.session_no || '';
+                const startedAt = currentSessionMeta.started_at_display || '';
+
+                Swal.fire({
+                    title: 'Resumed Session In Progress',
+                    html: `You are currently working in a resumed session (<strong>${escapeHtml(sessionNo)}</strong> started on <em>${escapeHtml(startedAt)}</em>).<br><br>Would you like to <strong>Start a New Session</strong> for Convert to Store, or continue working in this <strong>Resumed Session</strong>?`,
+                    icon: 'question',
+                    showCancelButton: true,
+                    showDenyButton: true,
+                    confirmButtonText: '<i class="ri ri-add-circle-line me-1"></i> Start New Session',
+                    denyButtonText: '<i class="ri ri-history-line me-1"></i> Continue Resumed Session',
+                    cancelButtonText: 'Cancel',
+                    confirmButtonColor: '#696cff',
+                    denyButtonColor: '#ffab00',
+                    cancelButtonColor: '#8592a3',
+                    allowOutsideClick: false
+                }).then((result) => {
+                    if (result.isConfirmed) {
+                        showScanAlert('alert-info', '<i class="ri ri-loader-4-line ri-spin me-1"></i> <strong>Starting New Session for Conversion...</strong>');
+                        loadBrandSession(() => {
+                            showScanAlert('alert-success', '<i class="ri ri-checkbox-circle-line me-1"></i> <strong>New session started!</strong> Ready to convert scanned items.');
+                            $('#scan_mode_convert').prop('checked', true);
+                            activateConvertModeUI();
+                        }, true);
+                    } else if (result.isDenied) {
+                        activateConvertModeUI();
+                    } else {
+                        $('#scan_mode_fg').prop('checked', true);
+                        deactivateConvertModeUI();
+                    }
+                });
+                return;
+            }
+
+            activateConvertModeUI();
         } else {
-            $('#convert_store_wrap').addClass('d-none').removeClass('d-inline-flex');
-            $('#barcode_input').removeClass('border-warning shadow-sm').addClass('border-primary').attr('placeholder', 'Scan barcode or search SKU / Art No...');
+            deactivateConvertModeUI();
         }
-        refocusScanner();
     });
 
     $('#target_store_type_id').on('change', function() {

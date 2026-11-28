@@ -523,6 +523,18 @@ Route::middleware(['auth.admin', 'auth.session', 'role.active', 'employee.active
     Route::get('stock_entries/download-raw-material-sample', [StockEntryController::class, 'downloadRawMaterialSample']);
     Route::get('stock_entries/download-finished-goods-sample', [StockEntryController::class, 'downloadFinishedGoodsSample']);
     Route::get('stock_entries/download-scrap-material-sample', [StockEntryController::class, 'downloadScrapMaterialSample']);
+
+    /* White Stock Physical Audit Difference Import */
+    Route::get('stock_entries/white-stock-difference-import', [StockEntryController::class, 'whiteStockDifferenceImportView'])->name('stock_entries.white_difference_view');
+    Route::post('stock_entries/white-stock-difference-preview', [StockEntryController::class, 'previewWhiteStockDifference'])->name('stock_entries.white_difference_preview');
+    Route::post('stock_entries/white-stock-difference-import', [StockEntryController::class, 'processWhiteStockDifferenceImport'])->name('stock_entries.white_difference_import');
+    Route::post('stock_entries/white-stock-difference-delete/{id}', [StockEntryController::class, 'deleteWhiteStockDifferenceEntry'])->name('stock_entries.white_difference_delete');
+
+    /* Dhoti Stock Physical Audit Difference Import */
+    Route::get('stock_entries/dhoti-stock-difference-import', [StockEntryController::class, 'dhotiStockDifferenceImportView'])->name('stock_entries.dhoti_difference_view');
+    Route::post('stock_entries/dhoti-stock-difference-preview', [StockEntryController::class, 'previewDhotiStockDifference'])->name('stock_entries.dhoti_difference_preview');
+    Route::post('stock_entries/dhoti-stock-difference-import', [StockEntryController::class, 'processDhotiStockDifferenceImport'])->name('stock_entries.dhoti_difference_import');
+    Route::post('stock_entries/dhoti-stock-difference-delete/{id}', [StockEntryController::class, 'deleteDhotiStockDifferenceEntry'])->name('stock_entries.dhoti_difference_delete');
     Route::get('labels/print/{id}', [\App\Http\Controllers\LabelController::class, 'print']);
 
     /* FG Stock Taking */

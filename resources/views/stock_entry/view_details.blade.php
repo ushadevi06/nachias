@@ -63,7 +63,80 @@
                                 <div class="text-muted">{{ $stockEntry->entry_type ?? '-' }}</div>
                             </div>
 
-                            @if($isRawMaterial)
+                            @if($isFinishedGoods && !$itemId)
+                            <div class="col-md-12 mt-4">
+                                <div class="d-flex justify-content-between align-items-center mb-3">
+                                    <h5 class="mb-0">Stock Entry Items ({{ $stockEntry->stockEntryItems->count() }} Items)</h5>
+                                    <input type="text" id="fg_details_search" class="form-control form-control-sm" style="width: 260px;" placeholder="Search Art No / SKU / Size / Item...">
+                                </div>
+                                <div class="table-responsive">
+                                    <table class="table table-bordered table-hover" id="fg_details_table">
+                                        <thead class="bg-light">
+                                            <tr>
+                                                <th>#</th>
+                                                <th>Item Code</th>
+                                                <th>Art No</th>
+                                                <th>Fabric Type</th>
+                                                <th>Sleeve</th>
+                                                <th>Size</th>
+                                                <th>SKU / Barcode</th>
+                                                <th>Location</th>
+                                                <th>UOM</th>
+                                                <th>Qty In</th>
+                                                <th>Unit Price</th>
+                                                <th>Total</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            @php $fgGrandTotal = 0; @endphp
+                                            @foreach($stockEntry->stockEntryItems as $idx => $item)
+                                                @php
+                                                    $fType = $item->fabricType->fabric_type ?? ($stockEntry->productionReceipt?->jobCard?->fabricType?->fabric_type ?? '-');
+                                                    $rowVal = ($item->price > 0 && $item->qty_in > 0) ? ($item->price * $item->qty_in) : 0;
+                                                    $fgGrandTotal += $rowVal;
+                                                @endphp
+                                                <tr>
+                                                    <td>{{ $idx + 1 }}</td>
+                                                    <td>{{ $item->finished_item_code ?: '-' }}</td>
+                                                    <td><span class="badge bg-label-primary">{{ $item->art_no ?: '-' }}</span></td>
+                                                    <td>{{ $fType ?: '-' }}</td>
+                                                    <td>{{ $item->sleeve_type ?: '-' }}</td>
+                                                    <td>{{ $item->size ?: '-' }}</td>
+                                                    <td>{{ $item->sku ?: ($item->barcode ?: '-') }}</td>
+                                                    <td>{{ $item->storeLocation->store_location ?? '-' }}</td>
+                                                    <td>{{ $item->uom->uom_code ?? 'PCS' }}</td>
+                                                    <td class="text-success fw-bold">+{{ number_format((float)$item->qty_in, 2) }}</td>
+                                                    <td>{{ $item->price > 0 ? '₹' . number_format($item->price, 2) : '-' }}</td>
+                                                    <td>{{ $rowVal > 0 ? '₹' . number_format($rowVal, 2) : '-' }}</td>
+                                                </tr>
+                                            @endforeach
+                                        </tbody>
+                                        <tfoot class="bg-light">
+                                            <tr>
+                                                <th colspan="9" class="text-end">Total:</th>
+                                                <th class="text-success fw-bold">+{{ number_format((float)$totalQtyIn, 2) }}</th>
+                                                <th></th>
+                                                <th class="fw-bold">{{ $fgGrandTotal > 0 ? '₹' . number_format($fgGrandTotal, 2) : '-' }}</th>
+                                            </tr>
+                                        </tfoot>
+                                    </table>
+                                </div>
+                            </div>
+                            <script>
+                                document.addEventListener('DOMContentLoaded', function() {
+                                    var searchEl = document.getElementById('fg_details_search');
+                                    if (searchEl) {
+                                        searchEl.addEventListener('input', function() {
+                                            var term = this.value.toLowerCase();
+                                            var rows = document.querySelectorAll('#fg_details_table tbody tr');
+                                            rows.forEach(function(row) {
+                                                row.style.display = row.textContent.toLowerCase().indexOf(term) !== -1 ? '' : 'none';
+                                            });
+                                        });
+                                    }
+                                });
+                            </script>
+                            @elseif($isRawMaterial)
                             @php
                                 $hasStoreLocation = $stockEntry->stockEntryItems->contains(function ($item) {
                                     return !empty($item->store_location_id) || (!empty($item->grnEntryItem) && !empty($item->grnEntryItem->store_location_id));

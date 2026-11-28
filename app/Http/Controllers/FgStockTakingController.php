@@ -1170,7 +1170,7 @@ class FgStockTakingController extends Controller
         }
     }
 
-    public static function classifyItemQuantities(float $snapshotSys, float $movementQty, float $scannedQty, float $rate = 0, float $openQty = 0): array
+    public static function classifyItemQuantities(float $snapshotSys, float $movementQty, float $scannedQty, float $rate = 0, float $openQty = 0, bool $countOpenStockAsScanned = false): array
     {
         $snapshotSys = round($snapshotSys, 2);
         $movementQty = round($movementQty, 2);
@@ -1178,7 +1178,9 @@ class FgStockTakingController extends Controller
         $barcodeScanned = round($scannedQty, 2);
 
         $systemQty = max(0.0, round($snapshotSys + $movementQty, 2));
-        $totalCounted = round($barcodeScanned + $openQty, 2);
+
+        // Option C: Pure physical stock taking - barcode scans only, unless fallback for open-stock-only summary.
+        $totalCounted = $countOpenStockAsScanned ? round($barcodeScanned + $openQty, 2) : $barcodeScanned;
 
         $remaining = max(0.0, round($systemQty - $totalCounted, 2));
         $variance = round($totalCounted - $systemQty, 2);
@@ -1217,7 +1219,7 @@ class FgStockTakingController extends Controller
         ];
     }
 
-    public static function computeSessionItemsState(StockTakingSession $session): array
+    public static function computeSessionItemsState(StockTakingSession $session, bool $countOpenStockAsScanned = false): array
     {
         $items = $session->relationLoaded('items')
             ? $session->items
@@ -1261,7 +1263,7 @@ class FgStockTakingController extends Controller
             $mv = floatval($movementMap[$it->sku] ?? 0);
             $openQty = self::lookupOpenStockQty($openStockMap, $it->art_no, $it->sku, $it->size, $it->sleeve_type, (int) $session->brand_id);
             $rate = floatval($it->rate);
-            $q = self::classifyItemQuantities(floatval($it->system_qty), $mv, floatval($it->scanned_qty), $rate, $openQty);
+            $q = self::classifyItemQuantities(floatval($it->system_qty), $mv, floatval($it->scanned_qty), $rate, $openQty, $countOpenStockAsScanned);
 
             $sumSnapshot += $q['snapshot_qty'];
             $sumSnapshotValue += $q['snapshot_qty'] * $rate;
@@ -1387,6 +1389,8 @@ class FgStockTakingController extends Controller
             ->selectRaw("SUM(CASE WHEN scan_status IN ('wrong_brand', 'zero_stock', 'not_found', 'duplicate') THEN 1 ELSE 0 END) as alert_logs")
             ->selectRaw("SUM(CASE WHEN scan_status = 'wrong_brand' THEN 1 ELSE 0 END) as wrong_brand_logs")
             ->selectRaw("SUM(CASE WHEN scan_status = 'duplicate' THEN 1 ELSE 0 END) as duplicate_logs")
+            ->selectRaw("SUM(CASE WHEN scan_status = 'converted' THEN qty ELSE 0 END) as total_assorted_qty")
+            ->selectRaw("COUNT(DISTINCT CASE WHEN scan_status = 'converted' THEN stock_taking_item_id ELSE NULL END) as assorted_skus")
             ->first();
 
         $stats = array_merge($state['stats'], [
@@ -1394,6 +1398,8 @@ class FgStockTakingController extends Controller
             'alert_logs' => (int) ($logCounts->alert_logs ?? 0),
             'wrong_brand_logs' => (int) ($logCounts->wrong_brand_logs ?? 0),
             'duplicate_logs' => (int) ($logCounts->duplicate_logs ?? 0),
+            'total_assorted_qty' => round(floatval($logCounts->total_assorted_qty ?? 0), 2),
+            'assorted_skus' => (int) ($logCounts->assorted_skus ?? 0),
         ]);
 
         \Illuminate\Support\Facades\Cache::put("st_stats_{$session->id}", $stats, now()->addHours(6));
@@ -1410,7 +1416,8 @@ class FgStockTakingController extends Controller
         }
 
         $qtyDelta = round($newScanned - $oldScanned, 2);
-        $effectiveSys = round($sysQty + $openQty, 2);
+        // Option C: Pure physical stock taking - system stock is not offset by open stock
+        $effectiveSys = round($sysQty, 2);
 
         $wasPending = ($oldScanned <= 0.0001);
         $wasCompleted = ($effectiveSys > 0.0001 && $oldScanned >= $effectiveSys);
@@ -1477,8 +1484,10 @@ class FgStockTakingController extends Controller
             return $this->buildSummaryStats($session);
         }
 
-        $totSys = max(0.0, round(floatval($stats['total_system_qty'] ?? 0) - $convertedQty, 2));
-        $stats['total_system_qty'] = $totSys;
+        $totSys = floatval($stats['total_system_qty'] ?? 0);
+        $stats['total_scanned_qty'] = round(floatval($stats['total_scanned_qty'] ?? 0) + $convertedQty, 2);
+        $stats['total_assorted_qty'] = round(floatval($stats['total_assorted_qty'] ?? 0) + $convertedQty, 2);
+        $stats['touched_skus'] = ($stats['touched_skus'] ?? 0) + 1;
 
         $remQty = max(0.0, round(floatval($stats['remaining_qty'] ?? 0) - $convertedQty, 2));
         $stats['remaining_qty'] = $remQty;
@@ -1501,8 +1510,9 @@ class FgStockTakingController extends Controller
             return $this->buildSummaryStats($session);
         }
 
-        $totSys = round(floatval($stats['total_system_qty'] ?? 0) + $restoredQty, 2);
-        $stats['total_system_qty'] = $totSys;
+        $totSys = floatval($stats['total_system_qty'] ?? 0);
+        $stats['total_scanned_qty'] = max(0.0, round(floatval($stats['total_scanned_qty'] ?? 0) - $restoredQty, 2));
+        $stats['total_assorted_qty'] = max(0.0, round(floatval($stats['total_assorted_qty'] ?? 0) - $restoredQty, 2));
 
         $remQty = round(floatval($stats['remaining_qty'] ?? 0) + $restoredQty, 2);
         $stats['remaining_qty'] = $remQty;
@@ -2276,6 +2286,7 @@ class FgStockTakingController extends Controller
         }
 
         $session = null;
+        $storeCounts = null;
         if (!$forceNew) {
             $query = StockTakingSession::with(['brand', 'storeType', 'warehouse', 'starter', 'completer'])->where('brand_id', $brandId)->where('status', 'In Progress')->orderByDesc('id');
 
@@ -2287,7 +2298,6 @@ class FgStockTakingController extends Controller
 
             $session = $query->first();
 
-            $storeCounts = null;
             if ($session && floatval($session->total_scanned_qty) == 0) {
                 $storeCounts = self::getBrandStoreCounts($brandId, $warehouseId);
                 $liveStoreQty = round(floatval($storeTypeId ? ($storeCounts[$storeTypeId] ?? 0) : array_sum($storeCounts)), 2);
@@ -3468,14 +3478,6 @@ class FgStockTakingController extends Controller
                             $convertedSeiId = $convertedSei->id;
                         }
 
-                        if (floatval($sessionItem->system_qty) > 0) {
-                            $sessionItem->system_qty = max(0, round(floatval($sessionItem->system_qty) - $qty, 2));
-                            $sessionItem->save();
-                        }
-
-                        $session->total_system_qty = max(0, round(floatval($session->total_system_qty) - $qty, 2));
-                        $session->save();
-
                         $successMsg = "CONVERTED [SEI:{$convertedSeiId}]: {$qty} pc of {$sessionItem->sku} moved to {$targetStoreName}";
                     } else {
                         // System had 0 FG stock in current store, but garment physically scanned to convert:
@@ -3568,6 +3570,17 @@ class FgStockTakingController extends Controller
 
                         $successMsg = "CONVERTED [SEI:{$convertedSeiId}]: {$qty} pc of {$sessionItem->sku} added to {$targetStoreName} (Created Stock)";
                     }
+
+                    // Record scanned conversion on session item so it immediately sorts to top of table & updates scanned count
+                    $sessionItem->scanned_qty = round(floatval($sessionItem->scanned_qty) + $qty, 2);
+                    $sessionItem->last_scanned_at = now();
+                    if ($scannedLocationId) {
+                        $sessionItem->store_location_id = $scannedLocationId;
+                    }
+                    $sessionItem->save();
+
+                    $session->total_scanned_qty = round(floatval($session->total_scanned_qty) + $qty, 2);
+                    $session->save();
 
                     if (!empty($candidateCode) && $sessionItem->sku !== $candidateCode && Schema::hasTable('barcode_aliases')) {
                         DB::table('barcode_aliases')->updateOrInsert(
@@ -3970,12 +3983,12 @@ class FgStockTakingController extends Controller
                 if ($itemIdToUpdate) {
                     $item = StockTakingItem::where('session_id', $session->id)->where('id', $itemIdToUpdate)->lockForUpdate()->first();
                     if ($item) {
-                        $item->system_qty = round(floatval($item->system_qty) + $revertedQty, 2);
+                        $item->scanned_qty = max(0, round(floatval($item->scanned_qty) - $revertedQty, 2));
                         $item->save();
                     }
                 }
 
-                $session->total_system_qty = round(floatval($session->total_system_qty) + $revertedQty, 2);
+                $session->total_scanned_qty = max(0, round(floatval($session->total_scanned_qty) - $revertedQty, 2));
                 $session->save();
 
                 $stats = $this->updateIncrementalUndoConvertStats($session, $revertedQty);
@@ -4198,7 +4211,7 @@ class FgStockTakingController extends Controller
         $movementMap = self::getSessionMovementMap($session);
         $openStockMap = self::getSessionOpenStockMap($session);
 
-        $canUseSqlFilter = in_array($filter, ['all', 'pending', 'in_progress', 'completed', 'matched', 'shortage', 'excess', 'scanned'], true);
+        $canUseSqlFilter = in_array($filter, ['all', 'pending', 'in_progress', 'completed', 'matched', 'shortage', 'excess', 'scanned', 'converted'], true);
 
         if ($canUseSqlFilter) {
             if ($filter === 'pending') {
@@ -4213,6 +4226,14 @@ class FgStockTakingController extends Controller
                 $query->whereRaw('scanned_qty > system_qty');
             } elseif ($filter === 'scanned') {
                 $query->where('scanned_qty', '>', 0.0001);
+            } elseif ($filter === 'converted') {
+                $query->whereExists(function ($sub) use ($session) {
+                    $sub->select(DB::raw(1))
+                        ->from('stock_taking_scan_logs')
+                        ->where('session_id', $session->id)
+                        ->where('scan_status', 'converted')
+                        ->whereColumn('stock_taking_scan_logs.stock_taking_item_id', 'stock_taking_items.id');
+                });
             }
 
             $total = (clone $query)->count();
@@ -4224,6 +4245,32 @@ class FgStockTakingController extends Controller
 
             $pageItemIds = $pageItems->pluck('id')->all();
             $scannedLocMap = self::getItemScannedLocationsMap($session->id, $pageItemIds, $openStockMap);
+            $convertedLogs = StockTakingScanLog::where('session_id', $session->id)
+                ->whereIn('stock_taking_item_id', $pageItemIds)
+                ->where('scan_status', 'converted')
+                ->orderBy('id', 'desc')
+                ->get(['stock_taking_item_id', 'qty', 'message']);
+
+            $convertedCounts = [];
+            $convertedStores = [];
+            $allStoreTypes = \App\Models\StoreType::pluck('store_type_name', 'id')->all();
+
+            foreach ($convertedLogs as $clog) {
+                $cItemId = $clog->stock_taking_item_id;
+                $convertedCounts[$cItemId] = ($convertedCounts[$cItemId] ?? 0) + floatval($clog->qty);
+                if (!isset($convertedStores[$cItemId])) {
+                    $foundStore = null;
+                    if (!empty($clog->message)) {
+                        foreach ($allStoreTypes as $stName) {
+                            if (stripos($clog->message, $stName) !== false) {
+                                $foundStore = $stName;
+                                break;
+                            }
+                        }
+                    }
+                    $convertedStores[$cItemId] = $foundStore ?: 'Converted Store';
+                }
+            }
 
             $pageRows = [];
             foreach ($pageItems as $it) {
@@ -4264,6 +4311,8 @@ class FgStockTakingController extends Controller
                     'effective_system_qty' => $calc['effective_system_qty'],
                     'system_qty' => $calc['system_qty'],
                     'scanned_qty' => $calc['scanned_qty'],
+                    'converted_qty' => floatval($convertedCounts[$it->id] ?? 0),
+                    'converted_store_name' => $convertedStores[$it->id] ?? '',
                     'remaining_qty' => $calc['remaining_qty'],
                     'shortage_qty' => $calc['shortage_qty'],
                     'excess_qty' => $calc['excess_qty'],
@@ -4312,6 +4361,7 @@ class FgStockTakingController extends Controller
                 'shortage' => in_array($status, ['pending', 'in_progress'], true),
                 'excess' => $status === 'excess',
                 'scanned' => $calc['scanned_qty'] > 0.0001,
+                'converted' => StockTakingScanLog::where('session_id', $session->id)->where('stock_taking_item_id', $it->id)->where('scan_status', 'converted')->exists(),
                 default => true,
             };
 
@@ -4360,8 +4410,37 @@ class FgStockTakingController extends Controller
 
         $pageItemIds = array_column($pageRows, 'id');
         $scannedLocMap = self::getItemScannedLocationsMap($session->id, $pageItemIds, $openStockMap);
+        $convertedLogs = StockTakingScanLog::where('session_id', $session->id)
+            ->whereIn('stock_taking_item_id', $pageItemIds)
+            ->where('scan_status', 'converted')
+            ->orderBy('id', 'desc')
+            ->get(['stock_taking_item_id', 'qty', 'message']);
+
+        $convertedCounts = [];
+        $convertedStores = [];
+        $allStoreTypes = \App\Models\StoreType::pluck('store_type_name', 'id')->all();
+
+        foreach ($convertedLogs as $clog) {
+            $cItemId = $clog->stock_taking_item_id;
+            $convertedCounts[$cItemId] = ($convertedCounts[$cItemId] ?? 0) + floatval($clog->qty);
+            if (!isset($convertedStores[$cItemId])) {
+                $foundStore = null;
+                if (!empty($clog->message)) {
+                    foreach ($allStoreTypes as $stName) {
+                        if (stripos($clog->message, $stName) !== false) {
+                            $foundStore = $stName;
+                            break;
+                        }
+                    }
+                }
+                $convertedStores[$cItemId] = $foundStore ?: 'Converted Store';
+            }
+        }
+
         foreach ($pageRows as &$row) {
             $row['store_location'] = self::resolveItemLocationDisplay($row, $scannedLocMap, ['scanned_qty' => $row['scanned_qty']]);
+            $row['converted_qty'] = floatval($convertedCounts[$row['id']] ?? 0);
+            $row['converted_store_name'] = $convertedStores[$row['id']] ?? '';
         }
         unset($row);
 
@@ -4430,6 +4509,14 @@ class FgStockTakingController extends Controller
         $scannedLocMap = self::getItemScannedLocationsMap($session->id, $allItemIds);
 
         $isSummaryOnly = $request->query('summary_only') == '1' || $request->query('mode') === 'summary';
+        $isOpenStockAsScanned = false;
+        if ($isSummaryOnly && ($state['stats']['total_barcode_scanned_qty'] ?? 0) <= 0.0001 && ($state['stats']['total_open_qty'] ?? 0) > 0.0001) {
+            $state = self::computeSessionItemsState($session, true);
+            $isOpenStockAsScanned = true;
+        }
+        if ($isSummaryOnly) {
+            $state = self::applyManualDiffEntryToState($session, $state);
+        }
 
         $brandSlug = preg_replace('/[^A-Za-z0-9_-]+/', '_', (string) ($session->brand?->brand_name ?? 'BRAND'));
         $filename = $session->session_no . '_' . $brandSlug . ($isSummaryOnly ? '_Audit_Summary.pdf' : '_StockTaking_Report.pdf');
@@ -4441,6 +4528,7 @@ class FgStockTakingController extends Controller
             'setting' => $setting,
             'scannedLocMap' => $scannedLocMap,
             'isSummaryOnly' => $isSummaryOnly,
+            'isOpenStockAsScanned' => $isOpenStockAsScanned,
         ]); 
 
         $pdf->getDomPDF()->getOptions()->set('isRemoteEnabled', true);
@@ -4457,6 +4545,166 @@ class FgStockTakingController extends Controller
         //     'isSummaryOnly' => $isSummaryOnly,
         // ]);
         return $pdf->stream($filename);
+    }
+
+    private static function applyManualDiffEntryToState(StockTakingSession $session, array $state): array
+    {
+        $brandNameUpper = strtoupper(trim((string) ($session->brand?->brand_name ?? '')));
+        if (!in_array($brandNameUpper, ['CASINO DHOTI SET', 'CASINO WHITE'])) {
+            return $state;
+        }
+
+        $diffEntryQuery = \App\Models\StockEntry::where('status', 'Posted')->whereNull('deleted_at');
+        if ($brandNameUpper === 'CASINO DHOTI SET') {
+            $diffEntryQuery->where('stock_entry_no', 'like', 'SE-DIFF-DHOTI-%');
+        } else {
+            $diffEntryQuery->where('stock_entry_no', 'like', 'SE-DIFF-%')
+                ->where('stock_entry_no', 'not like', 'SE-DIFF-DHOTI-%');
+        }
+        $diffEntry = $diffEntryQuery->orderBy('id', 'desc')->first();
+        if (!$diffEntry) {
+            return $state;
+        }
+
+        $diffItems = \App\Models\StockEntryItem::where('stock_entry_id', $diffEntry->id)
+            ->whereNull('deleted_at')
+            ->get();
+        if ($diffItems->isEmpty()) {
+            return $state;
+        }
+
+        $normStr = function ($val) {
+            return strtoupper(preg_replace('/[^A-Za-z0-9]/', '', (string) $val));
+        };
+        $normSleeve = function ($val) {
+            $u = strtoupper(trim((string) $val));
+            return (str_starts_with($u, 'H') || $u === 'H/S' || $u === 'HALF') ? 'HALF' : 'FULL';
+        };
+
+        $skuIndex = [];
+        $artIndex = [];
+        foreach ($state['rows'] as $idx => $r) {
+            $m = $r['model'];
+            $sKey = $normStr($m->sku ?? '');
+            if ($sKey !== '') {
+                $skuIndex[$sKey] = $idx;
+            }
+            $aKey = $normStr($m->art_no ?? '') . '|' . strtoupper(trim((string) ($m->size ?? ''))) . '|' . $normSleeve($m->sleeve_type ?? '');
+            if ($aKey !== '||') {
+                $artIndex[$aKey] = $idx;
+            }
+        }
+
+        $extraAddQty = 0.0;
+        $extraAddVal = 0.0;
+        $extraAddSkus = 0;
+        $extraLessQty = 0.0;
+        $extraLessVal = 0.0;
+        $extraLessSkus = 0;
+
+        foreach ($diffItems as $di) {
+            $add = (float) ($di->qty_in ?? 0);
+            $less = (float) ($di->qty_out ?? 0);
+            $netDelta = $add - $less;
+            if (abs($netDelta) < 0.0001) {
+                continue;
+            }
+
+            $sKey = $normStr($di->sku ?: $di->barcode);
+            $aKey = $normStr($di->art_no ?? '') . '|' . strtoupper(trim((string) ($di->size ?? ''))) . '|' . $normSleeve($di->sleeve_type ?? '');
+
+            $matchIdx = $skuIndex[$sKey] ?? ($artIndex[$aKey] ?? null);
+            if ($matchIdx !== null) {
+                $row =& $state['rows'][$matchIdx];
+                $m = $row['model'];
+                $calc =& $row['calc'];
+                $rate = (float) ($m->rate ?: $di->price ?: 0);
+                $sysQty = (float) $calc['system_qty'];
+                $newScanned = max(0.0, round((float) $calc['scanned_qty'] + $netDelta, 2));
+                $newOpen = max(0.0, round((float) $calc['open_qty'] + $netDelta, 2));
+
+                $variance = round($newScanned - $sysQty, 2);
+                $calc['scanned_qty'] = $newScanned;
+                $calc['open_qty'] = $newOpen;
+                $calc['remaining_qty'] = max(0.0, round($sysQty - $newScanned, 2));
+                $calc['shortage_qty'] = $variance < -0.001 ? round(abs($variance), 2) : 0.0;
+                $calc['excess_qty'] = $variance > 0.001 ? round($variance, 2) : 0.0;
+                $calc['matched_qty'] = round(min($newScanned, $sysQty), 2);
+                $calc['variance'] = $variance;
+                $calc['variance_value'] = round($variance * $rate, 2);
+
+                if ($sysQty > 0.0001 && abs($variance) < 0.001) {
+                    $calc['status'] = 'completed';
+                } elseif ($variance > 0.001) {
+                    $calc['status'] = 'excess';
+                } elseif ($sysQty > 0.0001 && $newScanned <= 0.0001) {
+                    $calc['status'] = 'pending';
+                } elseif ($sysQty > 0.0001 && $newScanned < $sysQty - 0.001) {
+                    $calc['status'] = 'in_progress';
+                } else {
+                    $calc['status'] = 'completed';
+                }
+                unset($row, $calc);
+            } else {
+                $price = (float) ($di->price ?: 0);
+                if ($netDelta > 0) {
+                    $extraAddQty += $netDelta;
+                    $extraAddVal += $netDelta * $price;
+                    $extraAddSkus++;
+                } else {
+                    $absL = abs($netDelta);
+                    $extraLessQty += $absL;
+                    $extraLessVal += $absL * $price;
+                    $extraLessSkus++;
+                }
+            }
+        }
+
+        // Recompute stats from updated rows + unmatched diff items
+        $sumScan = 0.0; $sumScanVal = 0.0; $touched = 0;
+        $sumOpen = 0.0; $sumOpenVal = 0.0; $openSkus = 0;
+        $matched = 0;
+        $shortSkus = 0; $shortQty = 0.0; $shortVal = 0.0;
+        $excSkus = 0; $excQty = 0.0; $excVal = 0.0;
+
+        foreach ($state['rows'] as $r) {
+            $c = $r['calc'];
+            $rate = (float) $r['model']->rate;
+            $sumScan += $c['scanned_qty'];
+            $sumScanVal += $c['scanned_qty'] * $rate;
+            if ($c['scanned_qty'] > 0.0001) $touched++;
+            $sumOpen += $c['open_qty'];
+            $sumOpenVal += $c['open_qty'] * $rate;
+            if ($c['open_qty'] > 0.0001) $openSkus++;
+
+            if ($c['status'] === 'completed') {
+                $matched++;
+            } elseif ($c['status'] === 'pending' || $c['status'] === 'in_progress') {
+                $shortSkus++;
+                $shortQty += $c['shortage_qty'];
+                $shortVal += $c['shortage_qty'] * $rate;
+            } elseif ($c['status'] === 'excess') {
+                $excSkus++;
+                $excQty += $c['excess_qty'];
+                $excVal += $c['excess_qty'] * $rate;
+            }
+        }
+
+        $state['stats']['total_scanned_qty'] = round($sumScan + $extraAddQty, 2);
+        $state['stats']['total_scanned_value'] = round($sumScanVal + $extraAddVal, 2);
+        $state['stats']['touched_skus'] = $touched + $extraAddSkus;
+        $state['stats']['total_open_qty'] = round($sumOpen + $extraAddQty, 2);
+        $state['stats']['total_open_value'] = round($sumOpenVal + $extraAddVal, 2);
+        $state['stats']['open_skus'] = $openSkus + $extraAddSkus;
+        $state['stats']['matched_skus'] = $matched;
+        $state['stats']['shortage_skus'] = $shortSkus + $extraLessSkus;
+        $state['stats']['shortage_qty'] = round($shortQty + $extraLessQty, 2);
+        $state['stats']['shortage_value'] = round($shortVal + $extraLessVal, 2);
+        $state['stats']['excess_skus'] = $excSkus + $extraAddSkus;
+        $state['stats']['excess_qty'] = round($excQty + $extraAddQty, 2);
+        $state['stats']['excess_value'] = round($excVal + $extraAddVal, 2);
+
+        return $state;
     }
 
     public function storeOpenStockEntry(Request $request)

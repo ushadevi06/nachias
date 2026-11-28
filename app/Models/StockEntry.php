@@ -99,6 +99,11 @@ class StockEntry extends Model
         return $this->hasMany(StockEntryItem::class);
     }
 
+    public function items()
+    {
+        return $this->hasMany(StockEntryItem::class);
+    }
+
     /**
      * Check if this entry type allows qty_in
      */

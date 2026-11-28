@@ -5,201 +5,22 @@
     <title>Stock Audit Summary - {{ $session->session_no }}</title>
     <style>
         @page {
-            margin: 25px 30px 25px 30px;
+            size: A4 portrait;
+            margin: 2mm 8mm 4mm 8mm;
+        }
+        * {
+            box-sizing: border-box;
         }
         body {
             font-family: 'Helvetica', 'Arial', sans-serif;
-            font-size: 9.5px;
+            font-size: 10px;
             color: #1e293b;
             margin: 0;
             padding: 0;
-            line-height: 1.35;
+            line-height: 1.2;
         }
-        .header-table {
-            width: 100%;
-            border-bottom: 2px solid #4f46e5;
-            padding-bottom: 8px;
-            margin-bottom: 10px;
-        }
-        .company-name {
-            font-size: 18px;
-            font-weight: bold;
-            color: #312e81;
-            text-transform: uppercase;
-            letter-spacing: 0.5px;
-        }
-        .report-title {
-            font-size: 15px;
-            font-weight: bold;
-            color: #0f172a;
-            text-transform: uppercase;
-            text-align: right;
-        }
-        .sub-text {
-            font-size: 9px;
-            color: #64748b;
-        }
-        .meta-table {
-            width: 100%;
-            margin-bottom: 12px;
-            background-color: #f8fafc;
-            border: 1px solid #cbd5e1;
+        table {
             border-collapse: collapse;
-        }
-        .meta-table td {
-            padding: 6px 10px;
-            font-size: 10px;
-            border: 1px solid #e2e8f0;
-        }
-        .meta-label {
-            font-weight: bold;
-            color: #475569;
-            width: 110px;
-            background-color: #f1f5f9;
-        }
-        .meta-val {
-            color: #0f172a;
-            font-weight: 600;
-        }
-        .section-header {
-            font-size: 13px;
-            font-weight: bold;
-            color: #0f172a;
-            text-transform: uppercase;
-            letter-spacing: 0.3px;
-            margin: 12px 0 8px 0;
-            padding-bottom: 4px;
-            border-bottom: 2px solid #4f46e5;
-        }
-        /* Audit Reconciliation Matrix Table */
-        .audit-table {
-            width: 100%;
-            border-collapse: collapse;
-            margin-bottom: 14px;
-        }
-        .audit-table th {
-            background-color: #1e293b;
-            color: #ffffff;
-            font-size: 11px;
-            padding: 8px 10px;
-            text-align: left;
-            border: 1px solid #0f172a;
-            text-transform: uppercase;
-            letter-spacing: 0.3px;
-        }
-        .audit-table td {
-            border: 1px solid #cbd5e1;
-            padding: 7px 10px;
-            font-size: 11.5px;
-            color: #0f172a;
-            line-height: 1.35;
-        }
-        .audit-table .sub-text {
-            font-size: 9.5px;
-            color: #64748b;
-        }
-        .audit-table td strong {
-            font-size: 12px;
-        }
-        .audit-row-highlight {
-            background-color: #f8fafc;
-            font-weight: bold;
-        }
-        .audit-row-target {
-            background-color: #eff6ff;
-            font-weight: bold;
-            color: #1e40af;
-        }
-        .audit-row-scanned {
-            background-color: #f0fdf4;
-            font-weight: bold;
-            color: #166534;
-        }
-        .audit-row-deduct {
-            background-color: #fef2f2;
-            color: #991b1b;
-            font-weight: bold;
-        }
-        .audit-row-add {
-            background-color: #fffbeb;
-            color: #854d0e;
-            font-weight: bold;
-        }
-        .audit-row-final {
-            background-color: #ecfdf5;
-            color: #065f46;
-            font-weight: bold;
-            border-top: 2px solid #059669 !important;
-            border-bottom: 2px solid #059669 !important;
-        }
-        .audit-row-final td {
-            font-size: 12.5px !important;
-            padding: 8px 10px;
-        }
-        .kpi-table {
-            width: 100%;
-            margin-bottom: 14px;
-            border-collapse: collapse;
-        }
-        .kpi-card {
-            border: 1px solid #cbd5e1;
-            padding: 8px 6px;
-            text-align: center;
-            background-color: #ffffff;
-            width: 16.66%;
-        }
-        .kpi-title {
-            font-size: 9px;
-            text-transform: uppercase;
-            font-weight: bold;
-            color: #64748b;
-            margin-bottom: 2px;
-        }
-        .kpi-num {
-            font-size: 15px;
-            font-weight: bold;
-            color: #0f172a;
-        }
-        .text-danger { color: #dc2626 !important; }
-        .text-warning { color: #d97706 !important; }
-        .text-success { color: #16a34a !important; }
-        .text-primary { color: #4f46e5 !important; }
-        .text-center { text-align: center; }
-        .text-end { text-align: right; }
-        .badge {
-            display: inline-block;
-            padding: 3px 7px;
-            font-size: 9px;
-            font-weight: bold;
-            border-radius: 3px;
-            text-transform: uppercase;
-        }
-        .badge-completed { background-color: #dcfce7; color: #15803d; }
-        .badge-excess { background-color: #fef3c7; color: #b45309; }
-        .badge-shortage { background-color: #fee2e2; color: #b91c1c; }
-        .cert-box {
-            background-color: #f8fafc;
-            border: 1px dashed #94a3b8;
-            padding: 10px 14px;
-            margin: 12px 0;
-            font-size: 10px;
-            color: #334155;
-            line-height: 1.5;
-        }
-        .signatures-table {
-            width: 100%;
-            margin-top: 45px;
-            page-break-inside: avoid;
-        }
-        .signature-box {
-            text-align: center;
-            width: 30%;
-            padding-top: 8px;
-            border-top: 1.5px dashed #64748b;
-            font-size: 10px;
-            font-weight: bold;
-            color: #1e293b;
-            line-height: 1.4;
         }
     </style>
 </head>
@@ -226,190 +47,657 @@
         $matchedSkus = (int) ($stats['matched_skus'] ?? 0);
         $totalSkus = (int) ($stats['total_skus'] ?? count($rows));
         $touchedSkus = (int) ($stats['touched_skus'] ?? 0);
+
+        if ($targetSysQty <= 0 && ($initialSysQty + $openQty) > 0) {
+            $targetSysQty = $initialSysQty + $openQty;
+            $targetSysVal = $initialSysVal + $openVal;
+        }
+
+        $finalStockQty = $scannedQty;
+        $finalStockVal = $scannedVal;
+        $finalStockSkus = $touchedSkus;
+
+        $countAccuracy = $targetSysQty > 0 ? round(($scannedQty / $targetSysQty) * 100, 1) : 100.0;
+        if ($countAccuracy > 100.0) {
+            $countAccuracy = 100.0;
+        }
+
+        $rackLocations = '';
+        if (!empty($session->id)) {
+            $rackLocations = \Illuminate\Support\Facades\DB::table('stock_taking_scan_logs as l')->join('store_locations as sl', 'sl.id', '=', 'l.store_location_id')->where('l.session_id', $session->id)->whereNotNull('sl.store_location')->distinct()->pluck('sl.store_location')->filter()->take(4)->implode(' / ');
+        }
+        if (empty($rackLocations)) {
+            $rackLocations = $session->storeLocation?->store_location ?: 'All Racks';
+        }
+
+        $warehouseId = $session->warehouse_id;
+        $brandId = $session->brand_id;
+        if (empty($session->store_location_id)) {
+            $totalWarehouseStock = $targetSysQty;
+        } else {
+            $whQ = \Illuminate\Support\Facades\DB::table('stock_entry_items as sei')
+                ->join('stock_entries as se', 'se.id', '=', 'sei.stock_entry_id')
+                ->where('sei.stock_type', 'finished_goods')
+                ->whereNull('sei.deleted_at')
+                ->whereNull('se.deleted_at')
+                ->where('se.status', 'Posted')
+                ->where(function ($sq) {
+                    $sq->whereNull('sei.store_type_id')->orWhereNotIn('sei.store_type_id', [6, 14]);
+                });
+            if ($warehouseId) $whQ->where('sei.warehouse_id', $warehouseId);
+            if ($brandId) $whQ->where('sei.brand_id', $brandId);
+            if (!empty($session->started_at)) {
+                $whQ->where('se.created_at', '<=', $session->started_at);
+            }
+            $totalWarehouseStock = (float) $whQ->sum(\Illuminate\Support\Facades\DB::raw('COALESCE(sei.qty_in, 0) - COALESCE(sei.qty_out, 0)'));
+        }
+        $totalWarehouseStock = max($totalWarehouseStock, $targetSysQty);
+
+        $pctTotalTallied = $totalWarehouseStock > 0 ? min(100.0, round(($scannedQty / $totalWarehouseStock) * 100, 1)) : 100.0;
+        $stockDifference = round($targetSysQty - $scannedQty, 2);
+        $whStockDifference = round($totalWarehouseStock - $scannedQty, 2);
+        $brandNameUpper = strtoupper(trim((string) ($session->brand?->brand_name ?? '')));
+        $isSidcoBrand = in_array($brandNameUpper, ['CASINO DHOTI SET', 'CASINO WHITE']);
+        $displayWarehouse = $isSidcoBrand ? 'SIDCO KAPPALUR' : ($session->warehouse?->warehouse_name ?? 'KVL UNIT');
+        $displayAllWarehouses = $isSidcoBrand ? 'SIDCO KAPPALUR' : ($session->warehouse?->warehouse_name ?? 'KVL');
+        $netRevenueImpact = $excessVal - $shortageVal;
+        $auditorName = $session->completer?->name ?? ($session->starter?->name ?? 'Admin');
+
+        if (!function_exists('stIconPath')) {
+            function stIconPath($name) {
+                $base = preg_replace('/\.(svg|png)$/i', '', $name);
+                $png = public_path('assets/images/stock_taking/' . $base . '.png');
+                if (file_exists($png)) {
+                    return 'data:image/png;base64,' . base64_encode(file_get_contents($png));
+                }
+                $svg = public_path('assets/images/stock_taking/' . $base . '.svg');
+                if (file_exists($svg)) {
+                    return 'data:image/svg+xml;base64,' . base64_encode(file_get_contents($svg));
+                }
+                $raw = public_path('assets/images/stock_taking/' . $name);
+                if (file_exists($raw)) {
+                    $ext = strtolower(pathinfo($name, PATHINFO_EXTENSION));
+                    $mime = ($ext === 'png') ? 'image/png' : (($ext === 'svg') ? 'image/svg+xml' : 'image/jpeg');
+                    return 'data:' . $mime . ';base64,' . base64_encode(file_get_contents($raw));
+                }
+                return '';
+            }
+        }
     @endphp
 
-    <table class="header-table">
+    <!-- Header Section -->
+    <table style="width: 100%; border-bottom: 2px solid #002d72; margin-top: 0; margin-bottom: 12px; padding-top: 0; padding-bottom: 6px;">
         <tr>
-            <td style="width: 55%; vertical-align: top;">
-                <div class="company-name">{{ $setting->name ?? 'NACHIAS' }}</div>
-                <div class="sub-text">{{ $setting->address ?? '' }} {{ $setting->city?->city_name ?? '' }}</div>
-                <div class="sub-text">Phone: {{ $setting->phone ?? '-' }} | Email: {{ $setting->email ?? '-' }}</div>
+            <td style="width: 28%; vertical-align: middle;">
+                <div style="font-size: 19px; font-weight: 800; color: #002d72; letter-spacing: -0.3px; line-height: 1.1;">{{ $setting->name ?? 'NACHIAS' }}</div>
+                <div style="font-size: 12.5px; font-weight: 700; color: #002d72; letter-spacing: 0.3px; margin-top: 1px;">FASHION PVT. LTD.</div>
+                <div style="font-size: 8.5px; font-weight: 700; color: #457bac; letter-spacing: 0.8px; margin-top: 2px;">QUALITY | INTEGRITY | GROWTH</div>
             </td>
-            <td style="width: 45%; vertical-align: top; text-align: right;">
-                <div class="report-title">Stock Audit &amp; Reconciliation Summary</div>
-                <div class="sub-text">Session Ref: <strong>{{ $session->session_no }}</strong></div>
-                <div class="sub-text">Generated On: <strong>{{ date('d-m-Y h:i A') }}</strong></div>
+            <td style="width: 48%; vertical-align: middle; text-align: center;">
+                <div style="font-size: 16px; font-weight: 800; color: #002d72; text-transform: uppercase; letter-spacing: 0.3px; line-height: 1.15;">STOCK AUDIT & RECONCILIATION<br>SUMMARY REPORT</div>
+                <div style="font-size: 9.5px; font-weight: 600; color: #002d72; letter-spacing: 0.4px; margin-top: 3px;">Accurate Stock | Transparent Process | Stronger Business</div>
+            </td>
+            <td style="width: 24%; vertical-align: middle; text-align: right;">
+                <div style="font-size: 20px; font-weight: 800; color: #002d72; letter-spacing: -0.3px; line-height: 1.1;">CASINO<sup style="font-size: 9px;">&reg;</sup></div>
+                <div style="font-size: 11.5px; font-weight: 700; color: #002d72; letter-spacing: 0.5px; margin-top: 1px;">no compromise</div>
             </td>
         </tr>
     </table>
 
-    <table class="meta-table">
+    <!-- Metadata Grid (4 Columns) -->
+    <table style="width: 100%; background-color: #f1f8fe; border: 1.5px solid #c8dced; border-radius: 4px; margin-bottom: 11px; border-collapse: collapse;">
         <tr>
-            <td class="meta-label">Brand Name:</td>
-            <td class="meta-val" style="width: 25%;">{{ $session->brand?->brand_name ?? '-' }}</td>
-            <td class="meta-label">Warehouse:</td>
-            <td class="meta-val" style="width: 25%;">{{ $session->warehouse?->warehouse_name ?? 'All Warehouses' }}</td>
-            <td class="meta-label">Status:</td>
-            <td class="meta-val" style="width: 25%;">
-                @if($session->status === 'Completed')
-                    <span style="color: #16a34a; font-weight: bold;">Finalized (Stock Updated)</span>
-                @else
-                    <span style="color: #4f46e5; font-weight: bold;">In Progress</span>
-                @endif
+            <td style="padding: 5.5px 6px; border: 1px solid #dbeafe; width: 25%; vertical-align: middle;">
+                <table style="width: 100%; border-collapse: collapse;">
+                    <tr>
+                        <td style="width: 22px; vertical-align: middle; text-align: center; padding-right: 5px;">
+                            <img src="{{ stIconPath('brand.png') }}" width="18" height="18" style="display: block; margin: auto;" />
+                        </td>
+                        <td style="vertical-align: middle;">
+                            <span style="font-size: 8.5px; color: #64748b; font-weight: 600;">Brand Name:</span><br>
+                            <strong style="font-size: 10.5px; color: #0f172a;">{{ $session->brand?->brand_name ?? 'CASINO BRAVO CORE' }}</strong>
+                        </td>
+                    </tr>
+                </table>
+            </td>
+            <td style="padding: 5.5px 6px; border: 1px solid #dbeafe; width: 25%; vertical-align: middle;">
+                <table style="width: 100%; border-collapse: collapse;">
+                    <tr>
+                        <td style="width: 22px; vertical-align: middle; text-align: center; padding-right: 5px;">
+                            <img src="{{ stIconPath('warehouse.png') }}" width="18" height="18" style="display: block; margin: auto;" />
+                        </td>
+                        <td style="vertical-align: middle;">
+                            <span style="font-size: 8.5px; color: #64748b; font-weight: 600;">Warehouse:</span><br>
+                            <strong style="font-size: 10.5px; color: #0f172a;">{{ $displayWarehouse }}</strong>
+                        </td>
+                    </tr>
+                </table>
+            </td>
+            <td style="padding: 5.5px 6px; border: 1px solid #dbeafe; width: 25%; vertical-align: middle;">
+                <table style="width: 100%; border-collapse: collapse;">
+                    <tr>
+                        <td style="width: 22px; vertical-align: middle; text-align: center; padding-right: 5px;">
+                            <img src="{{ stIconPath('all_warehouses.png') }}" width="18" height="18" style="display: block; margin: auto;" />
+                        </td>
+                        <td style="vertical-align: middle;">
+                            <span style="font-size: 8.5px; color: #64748b; font-weight: 600;">All Warehouses:</span><br>
+                            <strong style="font-size: 10.5px; color: #0f172a;">{{ $displayAllWarehouses }}</strong>
+                        </td>
+                    </tr>
+                </table>
+            </td>
+            <td style="padding: 5.5px 6px; border: 1px solid #dbeafe; width: 25%; vertical-align: middle;">
+                <table style="width: 100%; border-collapse: collapse;">
+                    <tr>
+                        <td style="width: 22px; vertical-align: middle; text-align: center; padding-right: 5px;">
+                            <img src="{{ stIconPath('location.png') }}" width="18" height="18" style="display: block; margin: auto;" />
+                        </td>
+                        <td style="vertical-align: middle;">
+                            <span style="font-size: 8.5px; color: #64748b; font-weight: 600;">Rack / Location:</span><br>
+                            <strong style="font-size: 10.5px; color: #0f172a;">{{ $rackLocations }}</strong><br>
+                            <a href="{{ url('fg_stock_taking?session_id=' . $session->id) }}" target="_blank" style="font-size: 7.5px; color: #0284c7; text-decoration: underline;">(See rack details)</a>
+                        </td>
+                    </tr>
+                </table>
             </td>
         </tr>
         <tr>
-            <td class="meta-label">Store / Section:</td>
-            <td class="meta-val">{{ $session->storeType?->store_type_name ?? 'All Stores' }}</td>
-            <td class="meta-label">Count Date:</td>
-            <td class="meta-val">{{ $session->started_at ? $session->started_at->format('d-m-Y h:i A') : '-' }}</td>
-            <td class="meta-label">Counted By:</td>
-            <td class="meta-val">{{ $session->starter?->name ?? '-' }}</td>
+            <td style="padding: 5.5px 6px; border: 1px solid #dbeafe; vertical-align: middle;">
+                <table style="width: 100%; border-collapse: collapse;">
+                    <tr>
+                        <td style="width: 22px; vertical-align: middle; text-align: center; padding-right: 5px;">
+                            <img src="{{ stIconPath('store_section.png') }}" width="18" height="18" style="display: block; margin: auto;" />
+                        </td>
+                        <td style="vertical-align: middle;">
+                            <span style="font-size: 8.5px; color: #64748b; font-weight: 600;">Store / Section:</span><br>
+                            <strong style="font-size: 10.5px; color: #0f172a;">{{ $session->storeType?->store_type_name ?? 'FINISHED GOODS' }}</strong>
+                        </td>
+                    </tr>
+                </table>
+            </td>
+            <td style="padding: 5.5px 6px; border: 1px solid #dbeafe; vertical-align: middle;">
+                <table style="width: 100%; border-collapse: collapse;">
+                    <tr>
+                        <td style="width: 22px; vertical-align: middle; text-align: center; padding-right: 5px;">
+                            <img src="{{ stIconPath('count_date.png') }}" width="18" height="18" style="display: block; margin: auto;" />
+                        </td>
+                        <td style="vertical-align: middle;">
+                            <span style="font-size: 8.5px; color: #64748b; font-weight: 600;">Count Date:</span><br>
+                            <strong style="font-size: 10.5px; color: #0f172a;">{{ $session->started_at ? $session->started_at->format('d-m-Y h:i A') : '-' }}</strong>
+                        </td>
+                    </tr>
+                </table>
+            </td>
+            <td style="padding: 5.5px 6px; border: 1px solid #dbeafe; vertical-align: middle;">
+                <table style="width: 100%; border-collapse: collapse;">
+                    <tr>
+                        <td style="width: 22px; vertical-align: middle; text-align: center; padding-right: 5px;">
+                            <img src="{{ stIconPath('counted_by.png') }}" width="18" height="18" style="display: block; margin: auto;" />
+                        </td>
+                        <td style="vertical-align: middle;">
+                            <span style="font-size: 8.5px; color: #64748b; font-weight: 600;">Counted By:</span><br>
+                            <strong style="font-size: 10.5px; color: #0f172a;">{{ $auditorName }}</strong>
+                        </td>
+                    </tr>
+                </table>
+            </td>
+            <td style="padding: 5.5px 6px; border: 1px solid #bbf7d0; vertical-align: middle; background-color: #f0fdf4;">
+                <table style="width: 100%; border-collapse: collapse;">
+                    <tr>
+                        <td style="width: 32px; vertical-align: middle; text-align: center; padding-right: 6px;">
+                            <img src="{{ stIconPath('status_checked.png') }}" width="26" height="26" style="display: block; margin: auto;" />
+                        </td>
+                        <td style="vertical-align: middle;">
+                            <div style="font-size: 8.5px; color: #15803d; font-weight: 700; line-height: 1.1;">Status:</div>
+                            <div style="font-size: 14px; font-weight: 800; color: #15803d; line-height: 1.15; margin: 1px 0;">{{ $session->status === 'Completed' ? 'Finalized' : 'In Progress' }}</div>
+                            <div style="font-size: 8.5px; color: #166534; font-weight: 500; line-height: 1.1;">(Stock Updated)</div>
+                        </td>
+                    </tr>
+                </table>
+            </td>
         </tr>
-        @if($session->completed_at)
         <tr>
-            <td class="meta-label">Finalized Date:</td>
-            <td class="meta-val">{{ $session->completed_at->format('d-m-Y h:i A') }}</td>
-            <td class="meta-label">Finalized By:</td>
-            <td class="meta-val" colspan="3">{{ $session->completer?->name ?? '-' }}</td>
+            <td style="padding: 5.5px 6px; border: 1px solid #dbeafe; vertical-align: middle; width: 25%;">
+                <table style="width: 100%; border-collapse: collapse;">
+                    <tr>
+                        <td style="width: 22px; vertical-align: middle; text-align: center; padding-right: 5px;">
+                            <img src="{{ stIconPath('finalized_date.png') }}" width="18" height="18" style="display: block; margin: auto;" />
+                        </td>
+                        <td style="vertical-align: middle;">
+                            <span style="font-size: 8.5px; color: #64748b; font-weight: 600;">Finalized Date:</span><br>
+                            <strong style="font-size: 10.5px; color: #0f172a;">{{ $session->completed_at ? $session->completed_at->format('d-m-Y h:i A') : ($session->updated_at ? $session->updated_at->format('d-m-Y h:i A') : '-') }}</strong>
+                        </td>
+                    </tr>
+                </table>
+            </td>
+            <td style="padding: 5.5px 6px; border: 1px solid #dbeafe; vertical-align: middle; width: 25%;">
+                <table style="width: 100%; border-collapse: collapse;">
+                    <tr>
+                        <td style="width: 22px; vertical-align: middle; text-align: center; padding-right: 5px;">
+                            <img src="{{ stIconPath('finalized_by.png') }}" width="18" height="18" style="display: block; margin: auto;" />
+                        </td>
+                        <td style="vertical-align: middle;">
+                            <span style="font-size: 8.5px; color: #64748b; font-weight: 600;">Finalized By:</span><br>
+                            <strong style="font-size: 10.5px; color: #0f172a;">{{ $session->completer?->name ?? $auditorName }}</strong>
+                        </td>
+                    </tr>
+                </table>
+            </td>
+            <td style="padding: 5.5px 6px; border: 1px solid #dbeafe; vertical-align: middle; width: 25%;">&nbsp;</td>
+            <td style="padding: 5.5px 6px; border: 1px solid #dbeafe; vertical-align: middle; width: 25%;">&nbsp;</td>
         </tr>
-        @endif
     </table>
 
-    <!-- Simple, Easy-to-Understand Stock Reconciliation & Adjustment Summary -->
-    <div class="section-header">Stock Verification Summary &amp; Final Adjustments</div>
-    <table class="audit-table">
+    <!-- Main Summary Table Header Bar -->
+    <table style="width: 100%; border-collapse: collapse; margin-bottom: 0px;">
+        <tr>
+            <td style="background-color: #002d72; color: #ffffff; padding: 6.5px 10px; font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.3px;">
+                <img src="{{ stIconPath('table_header.png') }}" width="15" height="15" style="vertical-align: middle; margin-right: 6px;" />
+                STOCK VERIFICATION SUMMARY & FINAL ADJUSTMENTS
+            </td>
+        </tr>
+    </table>
+
+    <!-- Main Summary Table -->
+    <table style="width: 100%; border-collapse: collapse; margin-bottom: 12px; border: 1px solid #b8d0e5;">
         <thead>
-            <tr>
-                <th style="width: 34%;">Particulars / Details</th>
-                <th style="width: 13%; text-align: center;">Total Items</th>
-                <th style="width: 16%; text-align: right;">Quantity (Pcs)</th>
-                <th style="width: 17%; text-align: right;">Value (Rs.)</th>
-                <th style="width: 20%;">Action / Remarks</th>
+            <tr style="background-color: #03234d; color: #ffffff;">
+                <th style="width: 4%; font-size: 9.5px; padding: 6px 2px; text-align: center; border-right: 1px solid rgba(255,255,255,0.2);">S.No</th>
+                <th style="width: 31%; font-size: 9.5px; padding: 6px 6px; text-align: left; border-right: 1px solid rgba(255,255,255,0.2);">PARTICULARS / DETAILS</th>
+                <th style="width: 14%; font-size: 9.5px; padding: 6px 4px; text-align: center; border-right: 1px solid rgba(255,255,255,0.2);">TOTAL ITEMS (SKU)</th>
+                <th style="width: 14%; font-size: 9.5px; padding: 6px 4px; text-align: center; border-right: 1px solid rgba(255,255,255,0.2);">QUANTITY (PCS)</th>
+                <th style="width: 16%; font-size: 9.5px; padding: 6px 6px; text-align: right; border-right: 1px solid rgba(255,255,255,0.2);">VALUE (RS.)</th>
+                <th style="width: 21%; font-size: 9.5px; padding: 6px 6px; text-align: center;">ACTION / REMARKS<br><span style="font-size: 8px; font-weight: normal;">(With Layman Explanation)</span></th>
             </tr>
         </thead>
         <tbody>
-            <tr>
-                <td><strong>1. System Stock (Before Count)</strong></td>
-                <td class="text-center">{{ number_format($totalSkus) }} SKUs</td>
-                <td class="text-end fw-bold">{{ number_format($initialSysQty, 0) }} pcs</td>
-                <td class="text-end">Rs. {{ number_format($initialSysVal, 2) }}</td>
-                <td><span style="color: #64748b; font-weight: 500;">Initial stock in computer</span></td>
+            <tr style="background-color: #ffffff;">
+                <td style="text-align: center; font-weight: 700; font-size: 10px; padding: 7.5px 2px; border: 1px solid #d1e1ee;">1.</td>
+                <td style="padding: 7.5px 6px; border: 1px solid #d1e1ee;">
+                    <strong style="font-size: 10.5px; color: #0f172a;">System Stock (Before Count)</strong><br>
+                    <span style="font-size: 8px; color: #64748b;">(Stock as per system/ERP)</span>
+                </td>
+                <td style="text-align: center; font-weight: 700; font-size: 10.5px; padding: 7.5px 4px; border: 1px solid #d1e1ee;">{{ number_format($totalSkus) }} SKUs</td>
+                <td style="text-align: center; font-weight: 700; font-size: 10.5px; padding: 7.5px 4px; border: 1px solid #d1e1ee;">{{ number_format($initialSysQty, 0) }} pcs</td>
+                <td style="text-align: right; font-weight: 700; font-size: 10.5px; padding: 7.5px 6px; border: 1px solid #d1e1ee;">Rs. {{ number_format($initialSysVal, 2) }}</td>
+                <td style="font-size: 8.5px; color: #475569; padding: 7.5px 6px; border: 1px solid #d1e1ee; line-height: 1.25;">Initial stock in computer (as per last transaction).</td>
             </tr>
-            <tr class="audit-row-highlight">
-                <td style="color: #2563eb;"><strong>2. (+) Open Stock Added</strong></td>
-                <td class="text-center" style="color: #2563eb;">{{ number_format($openSkus) }} SKUs</td>
-                <td class="text-end fw-bold" style="color: #2563eb;">+ {{ number_format($openQty, 0) }} pcs</td>
-                <td class="text-end" style="color: #2563eb;">+ Rs. {{ number_format($openVal, 2) }}</td>
-                <td><span style="color: #2563eb; font-weight: 600;">Added from Excel / White Stock</span></td>
+            <tr style="background-color: #eef6ff; color: #1d4ed8;">
+                <td style="text-align: center; font-weight: 700; font-size: 10px; padding: 7.5px 2px; border: 1px solid #d1e1ee;">2.</td>
+                <td style="padding: 7.5px 6px; border: 1px solid #d1e1ee;">
+                    <strong style="font-size: 10.5px; color: #1d4ed8;">(+) Open Stock Added</strong><br>
+                    <span style="font-size: 8px; color: #64748b;">(Not in system but found physically)</span>
+                </td>
+                <td style="text-align: center; font-weight: 700; font-size: 10.5px; padding: 7.5px 4px; border: 1px solid #d1e1ee;">{{ number_format($openSkus) }} SKUs</td>
+                <td style="text-align: center; font-weight: 700; font-size: 10.5px; padding: 7.5px 4px; border: 1px solid #d1e1ee;">+ {{ number_format($openQty, 0) }} pcs</td>
+                <td style="text-align: right; font-weight: 700; font-size: 10.5px; padding: 7.5px 6px; border: 1px solid #d1e1ee;">+ Rs. {{ number_format($openVal, 2) }}</td>
+                <td style="font-size: 8.5px; color: #1e3a8a; padding: 7.5px 6px; border: 1px solid #d1e1ee; line-height: 1.25;">Found during stock taking (physical stock not updated in system). Potential inward issue.</td>
             </tr>
-            <tr class="audit-row-target">
-                <td><strong>3. (=) Total Expected Stock</strong></td>
-                <td class="text-center">{{ number_format($totalSkus) }} SKUs</td>
-                <td class="text-end fw-bold">{{ number_format($targetSysQty, 0) }} pcs</td>
-                <td class="text-end">Rs. {{ number_format($targetSysVal, 2) }}</td>
-                <td><span style="font-weight: bold;">Expected stock to be in store</span></td>
+            <tr style="background-color: #fafbff;">
+                <td style="text-align: center; font-weight: 700; font-size: 10px; padding: 7.5px 2px; border: 1px solid #d1e1ee;">3.</td>
+                <td style="padding: 7.5px 6px; border: 1px solid #d1e1ee;">
+                    <strong style="font-size: 10.5px; color: #0f172a;">(=) Total Expected Stock</strong><br>
+                    <span style="font-size: 8px; color: #64748b;">(System stock + Open stock)</span>
+                </td>
+                <td style="text-align: center; font-weight: 700; font-size: 10.5px; padding: 7.5px 4px; border: 1px solid #d1e1ee;">{{ number_format($totalSkus) }} SKUs</td>
+                <td style="text-align: center; font-weight: 700; font-size: 10.5px; padding: 7.5px 4px; border: 1px solid #d1e1ee;">{{ number_format($targetSysQty, 0) }} pcs</td>
+                <td style="text-align: right; font-weight: 700; font-size: 10.5px; padding: 7.5px 6px; border: 1px solid #d1e1ee;">Rs. {{ number_format($targetSysVal, 2) }}</td>
+                <td style="font-size: 8.5px; color: #475569; padding: 7.5px 6px; border: 1px solid #d1e1ee; line-height: 1.25;">Theoretical stock as per system + open stock.</td>
             </tr>
-            <tr class="audit-row-scanned">
-                <td><strong>4. Physical Scanned Stock</strong></td>
-                <td class="text-center">{{ number_format($touchedSkus) }} SKUs</td>
-                <td class="text-end fw-bold">{{ number_format($scannedQty, 0) }} pcs</td>
-                <td class="text-end">Rs. {{ number_format($scannedVal, 2) }}</td>
-                <td><span style="font-weight: bold;">Items scanned on racks</span></td>
+            <tr style="background-color: #f0fdf4; color: #15803d;">
+                <td style="text-align: center; font-weight: 700; font-size: 10px; padding: 7.5px 2px; border: 1px solid #d1e1ee;">4.</td>
+                <td style="padding: 7.5px 6px; border: 1px solid #d1e1ee;">
+                    <strong style="font-size: 10.5px; color: #15803d;">Physical Scanned Stock</strong><br>
+                    <span style="font-size: 8px; color: #64748b;">(Actual stock counted on racks)</span>
+                </td>
+                <td style="text-align: center; font-weight: 700; font-size: 10.5px; padding: 7.5px 4px; border: 1px solid #d1e1ee;">{{ number_format($touchedSkus) }} SKUs</td>
+                <td style="text-align: center; font-weight: 700; font-size: 10.5px; padding: 7.5px 4px; border: 1px solid #d1e1ee;">{{ number_format($scannedQty, 0) }} pcs</td>
+                <td style="text-align: right; font-weight: 700; font-size: 10.5px; padding: 7.5px 6px; border: 1px solid #d1e1ee;">Rs. {{ number_format($scannedVal, 2) }}</td>
+                <td style="font-size: 8.5px; color: #166534; padding: 7.5px 6px; border: 1px solid #d1e1ee; line-height: 1.25;">Items physically scanned and verified on racks.</td>
             </tr>
-            <tr class="audit-row-deduct">
-                <td><strong>5. (-) Shortage (Missing / Less Items)</strong></td>
-                <td class="text-center">{{ number_format($shortageSkus) }} SKUs</td>
-                <td class="text-end fw-bold">- {{ number_format($shortageQty, 0) }} pcs</td>
-                <td class="text-end">- Rs. {{ number_format($shortageVal, 2) }}</td>
-                <td><span class="badge badge-shortage">Deducted (Removed from stock)</span></td>
+            <tr style="background-color: #fef2f2; color: #b91c1c;">
+                <td style="text-align: center; font-weight: 700; font-size: 10px; padding: 7.5px 2px; border: 1px solid #d1e1ee;">5.</td>
+                <td style="padding: 7.5px 6px; border: 1px solid #d1e1ee;">
+                    <strong style="font-size: 10.5px; color: #dc2626;">(-) Shortage (Missing / Lost Items)</strong><br>
+                    <span style="font-size: 8px; color: #64748b;">(Not found during count)</span>
+                </td>
+                <td style="text-align: center; font-weight: 700; font-size: 10.5px; padding: 7.5px 4px; border: 1px solid #d1e1ee; color: #dc2626;">{{ number_format($shortageSkus) }} SKUs</td>
+                <td style="text-align: center; font-weight: 700; font-size: 10.5px; padding: 7.5px 4px; border: 1px solid #d1e1ee; color: #dc2626;">- {{ number_format($shortageQty, 0) }} pcs</td>
+                <td style="text-align: right; font-weight: 700; font-size: 10.5px; padding: 7.5px 6px; border: 1px solid #d1e1ee; color: #dc2626;">- Rs. {{ number_format($shortageVal, 2) }}</td>
+                <td style="font-size: 8.5px; color: #991b1b; padding: 7.5px 6px; border: 1px solid #d1e1ee; line-height: 1.25;">Items not found in physical count. May be misplaced / missing.</td>
             </tr>
-            <tr class="audit-row-add">
-                <td><strong>6. (+) Excess (Extra Found Items)</strong></td>
-                <td class="text-center">{{ number_format($excessSkus) }} SKUs</td>
-                <td class="text-end fw-bold">+ {{ number_format($excessQty, 0) }} pcs</td>
-                <td class="text-end">+ Rs. {{ number_format($excessVal, 2) }}</td>
-                <td><span class="badge badge-excess">Added (Entered into stock)</span></td>
+            <tr style="background-color: #fffbeb; color: #b45309;">
+                <td style="text-align: center; font-weight: 700; font-size: 10px; padding: 7.5px 2px; border: 1px solid #d1e1ee;">6.</td>
+                <td style="padding: 7.5px 6px; border: 1px solid #d1e1ee;">
+                    <strong style="font-size: 10.5px; color: #d97706;">(+) Excess (Extra Found Items)</strong><br>
+                    <span style="font-size: 8px; color: #64748b;">(Found more than system)</span>
+                </td>
+                <td style="text-align: center; font-weight: 700; font-size: 10.5px; padding: 7.5px 4px; border: 1px solid #d1e1ee; color: #d97706;">{{ number_format($excessSkus) }} SKUs</td>
+                <td style="text-align: center; font-weight: 700; font-size: 10.5px; padding: 7.5px 4px; border: 1px solid #d1e1ee; color: #d97706;">+ {{ number_format($excessQty, 0) }} pcs</td>
+                <td style="text-align: right; font-weight: 700; font-size: 10.5px; padding: 7.5px 6px; border: 1px solid #d1e1ee; color: #d97706;">+ Rs. {{ number_format($excessVal, 2) }}</td>
+                <td style="font-size: 8.5px; color: #92400e; padding: 7.5px 6px; border: 1px solid #d1e1ee; line-height: 1.25;">Extra items found during count. To be added in system.</td>
             </tr>
-            <tr class="audit-row-final">
-                <td><strong>7. (=) Final Shop / Store Stock</strong></td>
-                <td class="text-center">{{ number_format($touchedSkus) }} SKUs</td>
-                <td class="text-end fw-bold">{{ number_format($scannedQty, 0) }} pcs</td>
-                <td class="text-end">Rs. {{ number_format($scannedVal, 2) }}</td>
-                <td><span class="badge badge-completed">New Final Stock in System</span></td>
+            <tr style="background-color: #dcfce7; color: #166534;">
+                <td style="text-align: center; font-weight: 800; font-size: 10px; padding: 7.5px 2px; border: 1px solid #d1e1ee;">7.</td>
+                <td style="padding: 7.5px 6px; border: 1px solid #d1e1ee;">
+                    <strong style="font-size: 10.5px; color: #166534;">(=) Final Stock / Store Stock</strong><br>
+                    <span style="font-size: 8px; color: #15803d;">(After adjustments)</span>
+                </td>
+                <td style="text-align: center; font-weight: 800; font-size: 10.5px; padding: 7.5px 4px; border: 1px solid #d1e1ee;">{{ number_format($finalStockSkus) }} SKUs</td>
+                <td style="text-align: center; font-weight: 800; font-size: 10.5px; padding: 7.5px 4px; border: 1px solid #d1e1ee;">{{ number_format($finalStockQty, 0) }} pcs</td>
+                <td style="text-align: right; font-weight: 800; font-size: 10.5px; padding: 7.5px 6px; border: 1px solid #d1e1ee;">Rs. {{ number_format($finalStockVal, 2) }}</td>
+                <td style="font-size: 8.5px; font-weight: 700; color: #14532d; padding: 7.5px 6px; border: 1px solid #d1e1ee; line-height: 1.25;">Final stock in system after adjustments.</td>
             </tr>
         </tbody>
     </table>
 
-    <!-- 6 Simple KPI Cards -->
-    <table class="kpi-table">
+    <!-- 7 Metrics KPI Cards Strip (Left Icon & Right Text as per Reference) -->
+    <table style="width: 100%; border-collapse: separate; border-spacing: 3px 0; margin-bottom: 12px;">
         <tr>
-            <td class="kpi-card">
-                <div class="kpi-title">Expected Stock</div>
-                <div class="kpi-num">{{ number_format($targetSysQty, 0) }}</div>
-                <div class="sub-text">{{ $totalSkus }} Total Items</div>
+            <!-- 1. Expected Stock -->
+            <td style="width: 14.285%; background-color: #f7fbfe; border: 1.5px solid #ced6db; border-radius: 6px; padding: 9px 3px; vertical-align: middle;">
+                <table style="width: 100%; border-collapse: collapse;">
+                    <tr>
+                        <td style="width: 19px; vertical-align: middle; text-align: center; padding-right: 3px;">
+                            <img src="{{ stIconPath('kpi_expected.png') }}" width="18" height="18" style="display: block; margin: auto;" />
+                        </td>
+                        <td style="vertical-align: middle; text-align: left;">
+                            <div style="font-size: 7px; font-weight: 800; color: #002d72; text-transform: uppercase; line-height: 1.1;">EXPECTED STOCK</div>
+                            <div style="font-size: 14.5px; font-weight: 800; color: #002d72; line-height: 1.1; margin: 2px 0;">{{ number_format($targetSysQty, 0) }}</div>
+                            <div style="font-size: 6.8px; color: #64748b; font-weight: 500; line-height: 1.1;">(Total SKUs: {{ $totalSkus }})</div>
+                        </td>
+                    </tr>
+                </table>
             </td>
-            <td class="kpi-card">
-                <div class="kpi-title">Total Scanned</div>
-                <div class="kpi-num text-primary">{{ number_format($scannedQty, 0) }}</div>
-                <div class="sub-text">{{ $touchedSkus }} Scanned Items</div>
+
+            <!-- 2. Total Scanned -->
+            <td style="width: 14.285%; background-color: #f7fbfe; border: 1.5px solid #ced6db; border-radius: 6px; padding: 9px 3px; vertical-align: middle;">
+                <table style="width: 100%; border-collapse: collapse;">
+                    <tr>
+                        <td style="width: 19px; vertical-align: middle; text-align: center; padding-right: 3px;">
+                            <img src="{{ stIconPath('kpi_scanned.png') }}" width="18" height="18" style="display: block; margin: auto;" />
+                        </td>
+                        <td style="vertical-align: middle; text-align: left;">
+                            <div style="font-size: 7px; font-weight: 800; color: #002d72; text-transform: uppercase; line-height: 1.1;">TOTAL SCANNED</div>
+                            <div style="font-size: 14.5px; font-weight: 800; color: #0284c7; line-height: 1.1; margin: 2px 0;">{{ number_format($scannedQty, 0) }}</div>
+                            <div style="font-size: 6.8px; color: #64748b; font-weight: 500; line-height: 1.1;">@if(!empty($isOpenStockAsScanned))({{ $touchedSkus }} SKUs - Open Stock)@else(Total SKUs: {{ $touchedSkus }})@endif</div>
+                        </td>
+                    </tr>
+                </table>
             </td>
-            <td class="kpi-card">
-                <div class="kpi-title">Matched Items</div>
-                <div class="kpi-num text-success">{{ $matchedSkus }}</div>
-                <div class="sub-text">100% Match</div>
+
+            <!-- 3. Difference of Stock -->
+            <td style="width: 14.285%; background-color: #f7fbfe; border: 1.5px solid #ced6db; border-radius: 6px; padding: 9px 3px; vertical-align: middle;">
+                <table style="width: 100%; border-collapse: collapse;">
+                    <tr>
+                        <td style="width: 19px; vertical-align: middle; text-align: center; padding-right: 3px;">
+                            <img src="{{ stIconPath($stockDifference < 0 ? 'kpi_excess.png' : 'kpi_shortage.png') }}" width="18" height="18" style="display: block; margin: auto;" />
+                        </td>
+                        <td style="vertical-align: middle; text-align: left;">
+                            <div style="font-size: 7px; font-weight: 800; color: #002d72; text-transform: uppercase; line-height: 1.1;">DIFFERENCE OF STOCK</div>
+                            <div style="font-size: 14.5px; font-weight: 800; color: {{ $stockDifference > 0 ? '#dc2626' : ($stockDifference < 0 ? '#d97706' : '#16a34a') }}; line-height: 1.1; margin: 2px 0;">{{ number_format(abs($stockDifference), 0) }}</div>
+                            <div style="font-size: 6.8px; color: #64748b; font-weight: 500; line-height: 1.1;">({{ $stockDifference > 0 ? 'Shortage' : ($stockDifference < 0 ? 'Excess' : 'Matched') }})</div>
+                        </td>
+                    </tr>
+                </table>
             </td>
-            <td class="kpi-card">
-                <div class="kpi-title">Shortage (Less)</div>
-                <div class="kpi-num text-danger">{{ number_format($shortageQty, 0) }} pcs</div>
-                <div class="sub-text">{{ $shortageSkus }} Items (-Rs.{{ number_format($shortageVal, 0) }})</div>
+
+            <!-- 4. Matched Items -->
+            <td style="width: 14.285%; background-color: #f7fbfe; border: 1.5px solid #ced6db; border-radius: 6px; padding: 9px 3px; vertical-align: middle;">
+                <table style="width: 100%; border-collapse: collapse;">
+                    <tr>
+                        <td style="width: 19px; vertical-align: middle; text-align: center; padding-right: 3px;">
+                            <img src="{{ stIconPath('kpi_matched.png') }}" width="18" height="18" style="display: block; margin: auto;" />
+                        </td>
+                        <td style="vertical-align: middle; text-align: left;">
+                            <div style="font-size: 7px; font-weight: 800; color: #002d72; text-transform: uppercase; line-height: 1.1;">MATCHED ITEMS</div>
+                            <div style="font-size: 14.5px; font-weight: 800; color: #16a34a; line-height: 1.1; margin: 2px 0;">{{ number_format($matchedSkus) }}</div>
+                            <div style="font-size: 6.8px; color: #64748b; font-weight: 500; line-height: 1.1;">(100% Match)</div>
+                        </td>
+                    </tr>
+                </table>
             </td>
-            <td class="kpi-card">
-                <div class="kpi-title">Excess (Extra)</div>
-                <div class="kpi-num text-warning">{{ number_format($excessQty, 0) }} pcs</div>
-                <div class="sub-text">{{ $excessSkus }} Items (+Rs.{{ number_format($excessVal, 0) }})</div>
+
+            <!-- 5. Shortage (Pcs) -->
+            <td style="width: 14.285%; background-color: #f7fbfe; border: 1.5px solid #ced6db; border-radius: 6px; padding: 9px 3px; vertical-align: middle;">
+                <table style="width: 100%; border-collapse: collapse;">
+                    <tr>
+                        <td style="width: 19px; vertical-align: middle; text-align: center; padding-right: 3px;">
+                            <img src="{{ stIconPath('kpi_shortage.png') }}" width="18" height="18" style="display: block; margin: auto;" />
+                        </td>
+                        <td style="vertical-align: middle; text-align: left;">
+                            <div style="font-size: 7px; font-weight: 800; color: #002d72; text-transform: uppercase; line-height: 1.1;">SHORTAGE (PCS)</div>
+                            <div style="font-size: 14.5px; font-weight: 800; color: #dc2626; line-height: 1.1; margin: 2px 0;">{{ number_format($shortageQty, 0) }}</div>
+                            <div style="font-size: 6.8px; color: #64748b; font-weight: 500; line-height: 1.1;">({{ $shortageSkus }} SKUs)</div>
+                        </td>
+                    </tr>
+                </table>
             </td>
-            <td class="kpi-card">
-                <div class="kpi-title">Count Accuracy</div>
-                <div class="kpi-num">{{ number_format($stats['coverage_pct'] ?? 0, 1) }}%</div>
-                <div class="sub-text">Accuracy %</div>
+
+            <!-- 6. Excess (Pcs) -->
+            <td style="width: 14.285%; background-color: #f7fbfe; border: 1.5px solid #ced6db; border-radius: 6px; padding: 9px 3px; vertical-align: middle;">
+                <table style="width: 100%; border-collapse: collapse;">
+                    <tr>
+                        <td style="width: 19px; vertical-align: middle; text-align: center; padding-right: 3px;">
+                            <img src="{{ stIconPath('kpi_excess.png') }}" width="18" height="18" style="display: block; margin: auto;" />
+                        </td>
+                        <td style="vertical-align: middle; text-align: left;">
+                            <div style="font-size: 7px; font-weight: 800; color: #002d72; text-transform: uppercase; line-height: 1.1;">EXCESS (PCS)</div>
+                            <div style="font-size: 14.5px; font-weight: 800; color: #d97706; line-height: 1.1; margin: 2px 0;">{{ number_format($excessQty, 0) }}</div>
+                            <div style="font-size: 6.8px; color: #64748b; font-weight: 500; line-height: 1.1;">({{ $excessSkus }} SKUs)</div>
+                        </td>
+                    </tr>
+                </table>
+            </td>
+
+            <!-- 7. Count Accuracy -->
+            <td style="width: 14.285%; background-color: #f7fbfe; border: 1.5px solid #ced6db; border-radius: 6px; padding: 9px 3px; vertical-align: middle;">
+                <table style="width: 100%; border-collapse: collapse;">
+                    <tr>
+                        <td style="width: 19px; vertical-align: middle; text-align: center; padding-right: 3px;">
+                            <img src="{{ stIconPath('kpi_accuracy.png') }}" width="18" height="18" style="display: block; margin: auto;" />
+                        </td>
+                        <td style="vertical-align: middle; text-align: left;">
+                            <div style="font-size: 7px; font-weight: 800; color: #002d72; text-transform: uppercase; line-height: 1.1;">COUNT ACCURACY</div>
+                            <div style="font-size: 14.5px; font-weight: 800; color: #002d72; line-height: 1.1; margin: 2px 0;">{{ number_format($countAccuracy, 1) }}%</div>
+                            <div style="font-size: 6.8px; color: #64748b; font-weight: 500; line-height: 1.1;">({{ number_format($finalStockQty, 0) }} / {{ number_format($targetSysQty, 0) }})</div>
+                        </td>
+                    </tr>
+                </table>
             </td>
         </tr>
     </table>
 
-    <!-- Simple, Clear Audit Verification Statement -->
-    <div class="cert-box">
-        <strong>STOCK VERIFICATION CERTIFICATE:</strong><br>
-        This confirms that physical stock counting was done for Brand <strong>{{ $session->brand?->brand_name ?? 'Finished Goods' }}</strong> at <strong>{{ $session->warehouse?->warehouse_name ?? 'All Warehouses' }}</strong>.<br>
-        &bull; <strong>Expected Stock:</strong> {{ number_format($targetSysQty, 0) }} pcs (System: {{ number_format($initialSysQty, 0) }} pcs + Open Stock: {{ number_format($openQty, 0) }} pcs)<br>
-        &bull; <strong>Physically Scanned:</strong> {{ number_format($scannedQty, 0) }} pcs<br>
-        &bull; <strong>Shortage Deducted:</strong> -{{ number_format($shortageQty, 0) }} pcs (Rs. {{ number_format($shortageVal, 2) }}) removed from system inventory.<br>
-        &bull; <strong>Excess Added:</strong> +{{ number_format($excessQty, 0) }} pcs (Rs. {{ number_format($excessVal, 2) }}) added to system inventory.<br>
-        &bull; <strong>Final Confirmed Stock:</strong> {{ number_format($scannedQty, 0) }} pcs (This is now the active stock balance in system).
-    </div>
-
-    <!-- Official Signatures Table -->
-    <table class="signatures-table">
+    <!-- Two Bottom Side-by-Side Cards (49.5% + 1% + 49.5%) -->
+    <table style="width: 100%; border-collapse: collapse; margin-bottom: 12px;">
         <tr>
-            <td style="width: 5%;"></td>
-            <td class="signature-box">
-                Counted By<br>
-                <span style="font-weight: normal; color: #64748b;">{{ $session->starter?->name ?? 'Physical Counter' }}</span><br>
-                <span style="font-size: 8.5px; color: #94a3b8;">Signature &amp; Date</span>
+            <!-- Left: Scanned vs Actual Total Stock -->
+            <td style="width: 49.5%; vertical-align: top; background-color: #ffffff;">
+                <div style="background-color: #002d72; color: #ffffff; padding: 6.5px 10px; font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.3px;">
+                    <img src="{{ stIconPath('scanned_vs_actual.png') }}" width="14" height="14" style="vertical-align: middle; margin-right: 6px;" />
+                    SCANNED VS ACTUAL TOTAL STOCK
+                </div>
+                <table style="width: 100%; font-size: 9.5px; border-collapse: collapse; border: 1.5px solid #cedfef;">
+                    <tr>
+                        <td style="width: 60%; vertical-align: middle; padding: 8.5px 10px; border-right: 1px solid #d8e3ed; background-color: #f8fafc;">
+                            <strong style="color: #0f172a; font-size: 10.5px;">Total Stock in Warehouse</strong><br>
+                            <span style="font-size: 8px; color: #64748b;">(as per system)</span>
+                        </td>
+                        <td style="width: 40%; text-align: right; padding: 8.5px 10px; vertical-align: middle; font-size: 14.5px; font-weight: 800; color: #0284c7;">
+                            {{ number_format($totalWarehouseStock, 0) }} pcs
+                        </td>
+                    </tr>
+                    <tr>
+                        <td style="border-top: 1px dashed #cbd5e1; vertical-align: middle; padding: 8.5px 10px; border-right: 1px solid #d8e3ed; background-color: #f8fafc;">
+                            <strong style="color: #0f172a; font-size: 10.5px;">Stock Tallied in this Audit</strong><br>
+                            <span style="font-size: 8px; color: #64748b;">(Scanned & Verified)</span>
+                        </td>
+                        <td style="border-top: 1px dashed #cbd5e1; text-align: right; vertical-align: middle; font-size: 14.5px; font-weight: 800; color: #16a34a; padding: 8.5px 10px;">
+                            {{ number_format($scannedQty, 0) }} pcs
+                        </td>
+                    </tr>
+                    <tr>
+                        <td style="border-top: 1px dashed #cbd5e1; vertical-align: middle; padding: 8.5px 10px; border-right: 1px solid #d8e3ed; background-color: #f8fafc;">
+                            <strong style="color: #0f172a; font-size: 10.5px;">Stock Difference</strong><br>
+                            <span style="font-size: 8px; color: #64748b;">({{ $whStockDifference >= 0 ? 'Warehouse - Tallied' : 'Excess Tallied' }})</span>
+                        </td>
+                        <td style="border-top: 1px dashed #cbd5e1; text-align: right; vertical-align: middle; font-size: 14.5px; font-weight: 800; color: {{ $whStockDifference > 0 ? '#dc2626' : '#16a34a' }}; padding: 8.5px 10px;">
+                            {{ number_format(abs($whStockDifference), 0) }} pcs
+                        </td>
+                    </tr>
+                    <tr>
+                        <td style="border-top: 1px dashed #cbd5e1; vertical-align: middle; padding: 8.5px 10px; border-right: 1px solid #d8e3ed; background-color: #f8fafc;">
+                            <strong style="color: #0f172a; font-size: 10.5px;">% of Total Stock Tallied</strong><br>
+                            <span style="font-size: 8px; color: #64748b;">Coverage of warehouse stock</span>
+                        </td>
+                        <td style="border-top: 1px dashed #cbd5e1; text-align: right; vertical-align: middle; padding: 8.5px 10px;">
+                            <span style="font-size: 17px; font-weight: 800; color: #0d9488;">
+                                {{ number_format($pctTotalTallied, 1) }}%
+                            </span>
+                        </td>
+                    </tr>
+                </table>
             </td>
-            <td style="width: 10%;"></td>
-            <td class="signature-box">
-                Verified By (Store In-Charge)<br>
-                <span style="font-weight: normal; color: #64748b;">{{ $session->completer?->name ?? 'Store Head' }}</span><br>
-                <span style="font-size: 8.5px; color: #94a3b8;">Signature &amp; Date</span>
+
+            <td style="width: 1%;"></td>
+
+            <!-- Right: Financial Impact -->
+            <td style="width: 49.5%; vertical-align: top; background-color: #ffffff;">
+                <div style="background-color: #002d72; color: #ffffff; padding: 6.5px 10px; font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.3px;">
+                    <img src="{{ stIconPath('financial_impact.png') }}" width="14" height="14" style="vertical-align: middle; margin-right: 6px;" />
+                    FINANCIAL IMPACT
+                </div>
+                <table style="width: 100%; font-size: 9.5px; border-collapse: collapse; border: 1.5px solid #cedfef;">
+                    <tr>
+                        <td style="padding: 12.5px 10px; color: #37383c; font-size: 10.5px; border-right: 1px solid #d8e3ed;">Value of Shortage (Loss)</td>
+                        <td style="padding: 12.5px 10px; text-align: right; font-weight: 800; color: #dc2626; font-size: 13.5px;">Rs. {{ number_format($shortageVal, 2) }}</td>
+                    </tr>
+                    <tr>
+                        <td style="padding: 12.5px 10px; color: #37383c; font-size: 10.5px; border-top: 1px dashed #cbd5e1; border-right: 1px solid #d8e3ed;">Value of Excess (Extra)</td>
+                        <td style="padding: 12.5px 10px; text-align: right; font-weight: 800; color: #16a34a; font-size: 13.5px; border-top: 1px dashed #cbd5e1;">+ Rs. {{ number_format($excessVal, 2) }}</td>
+                    </tr>
+                    <tr style="background-color: #f1f8fe;">
+                        <td style="padding: 12.5px 10px; color: #002d72; border-right: 1px solid #d8e3ed; font-size: 10.5px; border-top: 1px dashed #cbd5e1;"><strong>Net Revenue Impact</strong></td>
+                        <td style="padding: 12.5px 10px; text-align: right; font-weight: 900; font-size: 13.5px; border-top: 1px dashed #cbd5e1; color: {{ $netRevenueImpact >= 0 ? '#16a34a' : '#dc2626' }};">
+                            {{ $netRevenueImpact >= 0 ? '+ ' : '- ' }}Rs. {{ number_format(abs($netRevenueImpact), 2) }}
+                        </td>
+                    </tr>
+                    <tr>
+                        <td colspan="2" style="padding: 5px 8px; border-top: 1px solid #e2e8f0;">
+                            <div style="background-color: {{ $netRevenueImpact >= 0 ? '#ecfdf5' : '#fef2f2' }}; border: 1px solid {{ $netRevenueImpact >= 0 ? '#a7f3d0' : '#fecaca' }}; padding: 4px 7px; border-radius: 4px;">
+                                @if($netRevenueImpact >= 0)
+                                    <table style="width: 100%; border-collapse: collapse;">
+                                        <tr>
+                                            <td style="width: 18px; vertical-align: middle;">
+                                                <img src="{{ stIconPath('no_revenue_loss.png') }}" width="15" height="15" style="display: block;" />
+                                            </td>
+                                            <td style="vertical-align: middle; padding-left: 4px;">
+                                                <strong style="color: #166534; font-size: 9.5px; text-transform: uppercase;">NO REVENUE LOSS</strong><br>
+                                                <span style="font-size: 8px; color: #14532d;">The excess items fully offset the shortage.</span>
+                                            </td>
+                                        </tr>
+                                    </table>
+                                @else
+                                    <table style="width: 100%; border-collapse: collapse;">
+                                        <tr>
+                                            <td style="width: 18px; vertical-align: middle;">
+                                                <img src="{{ stIconPath('kpi_shortage.png') }}" width="15" height="15" style="display: block;" />
+                                            </td>
+                                            <td style="vertical-align: middle; padding-left: 4px;">
+                                                <strong style="color: #dc2626; font-size: 9.5px; text-transform: uppercase;">NET REVENUE DISCREPANCY</strong><br>
+                                                <span style="font-size: 8px; color: #991b1b;">Shortage exceeds excess value by Rs. {{ number_format(abs($netRevenueImpact), 2) }}</span>
+                                            </td>
+                                        </tr>
+                                    </table>
+                                @endif
+                            </div>
+                        </td>
+                    </tr>
+                </table>
             </td>
-            <td style="width: 10%;"></td>
-            <td class="signature-box">
-                Approved By<br>
-                <span style="font-weight: normal; color: #64748b;">Managing Director / GM</span><br>
-                <span style="font-size: 8.5px; color: #94a3b8;">Signature &amp; Date</span>
+        </tr>
+    </table>
+
+    <!-- Formula Box -->
+    <table style="width: 100%; border: 1.5px solid #cedfef; border-collapse: collapse; margin-bottom: 10px;">
+        <tr>
+            <td style="background-color: #002d72; color: #ffffff; padding: 6.5px 10px; font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.3px;">
+                <img src="{{ stIconPath('formula.png') }}" width="14" height="14" style="vertical-align: middle; margin-right: 6px;" />
+                FORMULA (For Reference)
             </td>
-            <td style="width: 5%;"></td>
+        </tr>
+        <tr>
+            <td style="background-color: #fafbff; padding: 8px 8px;">
+                <table style="width: 100%; font-size: 8.5px; color: #475569; border-collapse: collapse;">
+                    <tr>
+                        <td style="width: 20%; border-right: 1px solid #c5d2de; padding: 5px 6px;">
+                            <strong style="color: #0f172a; font-size: 9.5px;">Total Expected Stock</strong><br>= System Stock + Open Stock
+                        </td>
+                        <td style="width: 20%; border-right: 1px solid #c5d2de; padding: 5px 6px;">
+                            <strong style="color: #0f172a; font-size: 9.5px;">Shortage Qty</strong><br>= Expected Stock - Scanned Stock (if less)
+                        </td>
+                        <td style="width: 20%; border-right: 1px solid #c5d2de; padding: 5px 6px;">
+                            <strong style="color: #0f172a; font-size: 9.5px;">Excess Qty</strong><br>= Scanned Stock - Expected Stock (if more)
+                        </td>
+                        <td style="width: 20%; border-right: 1px solid #c5d2de; padding: 5px 6px;">
+                            <strong style="color: #0f172a; font-size: 9.5px;">Final Stock</strong><br>= Scanned Stock + Excess - Shortage
+                        </td>
+                        <td style="width: 20%; padding: 5px 6px;">
+                            <strong style="color: #0f172a; font-size: 9.5px;">Count Accuracy</strong><br>= (Final Stock / Expected Stock) x 100
+                        </td>
+                    </tr>
+                </table>
+            </td>
+        </tr>
+    </table>
+
+    <!-- Footer Section -->
+    <table style="width: 98%; margin: auto; padding-top: 6px;">
+        <tr>
+            <td style="width: 28%; vertical-align: middle; text-align: center;">
+                <img src="{{ stIconPath('footer_star.png') }}" width="38" height="38" style="vertical-align: middle; margin-right: 6px;" />
+                <span style="font-size: 25px; font-weight: bold; color: #002d72; font-style: italic;">Thank You</span>
+            </td>
+            <td style="width: 28%; vertical-align: middle; text-align: center; border-left: 1.5px solid #cbd5e1; border-right: 1.5px solid #cbd5e1; padding: 0 8px;">
+                <strong style="font-size: 22px; font-weight: 800; color: #002d72;">&ldquo;{{ $auditorName }}&rdquo;</strong><br>
+                <span style="font-size: 10px; color: #64748b; font-weight: 600;">For Stock Taking</span>
+            </td>
+            <td style="width: 44%; vertical-align: middle; padding-left: 10px;">
+                <table style="border-collapse: collapse;">
+                    <tr>
+                        <td style="vertical-align: middle; padding-right: 6px;">
+                            <img src="{{ stIconPath('footer_target.png') }}" width="26" height="26" style="vertical-align: middle;" />
+                        </td>
+                        <td style="vertical-align: middle; text-align: left;">
+                            <div style="font-size: 12px; color: #002d72; font-weight: 700; line-height: 1.35;">
+                                Avoid these discrepancies and maintain<br>effective stock to achieve 100% accuracy.
+                            </div>
+                        </td>
+                    </tr>
+                </table>
+            </td>
+        </tr>
+    </table>
+
+    <!-- Signatures Section (50% Prepared By, 50% Checked By) -->
+    <table style="width: 100%; border-collapse: collapse; margin-top: 10px;">
+        <tr>
+            <td style="width: 50%; vertical-align: bottom; text-align: left; padding-left: 12px;">
+                <div style="width: 200px;">
+                    <div style="height: 25px;"></div>
+                    <div style="border-top: 1.5px solid #002d72; padding-top: 4px; text-align: center;">
+                        <strong style="font-size: 10.5px; color: #002d72; text-transform: uppercase; letter-spacing: 0.3px;">Prepared By</strong>
+                    </div>
+                </div>
+            </td>
+            <td style="width: 50%; vertical-align: bottom; text-align: right; padding-right: 12px;">
+                <div style="width: 200px; margin-left: auto;">
+                    <div style="height: 25px;"></div>
+                    <div style="border-top: 1.5px solid #002d72; padding-top: 4px; text-align: center;">
+                        <strong style="font-size: 10.5px; color: #002d72; text-transform: uppercase; letter-spacing: 0.3px;">Checked By</strong>
+                    </div>
+                </div>
+            </td>
         </tr>
     </table>
 </body>

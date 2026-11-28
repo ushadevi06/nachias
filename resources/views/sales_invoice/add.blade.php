@@ -632,6 +632,7 @@
                                                             'mrp' => $item->mrp ?? 0,
                                                             'amount' => $item->amount ?? 0,
                                                             'sku' => $item->sku ?? null,
+                                                            'finished_item_code' => $item->stockEntryItem?->finished_item_code ?? ($rowSeItem?->finished_item_code ?? ($item->finished_item_code ?? '')),
                                                             'stock_entry_item_id' => $item->stock_entry_item_id ?? null,
                                                             'is_extra' => $item->is_extra ?? 0,
                                                             'is_open_order' =>
@@ -1022,8 +1023,10 @@
                                                     $displayName = !empty($row->finished_item_code)
                                                         ? $row->finished_item_code
                                                         : (!empty($row->brand_name)
-                                                            ? $row->brand_name . ' ' . ($row->art_no ?? '')
-                                                            : $row->sku ?? '');
+                                                            ? $row->brand_name
+                                                            : (!empty($row->item_name)
+                                                                ? $row->item_name
+                                                                : ($row->sku ?? '')));
                                                 @endphp
                                                 <tr class="item-row">
                                                     <td>
@@ -3543,7 +3546,7 @@
             }
 
             let index = parseInt($('#openOrderItemIndex').val()) || 0;
-            let displayName = res.brand_name ? res.brand_name + ' ' : (res.finished_item_code || res.sku || '');
+            let displayName = res.finished_item_code || res.brand_name || res.item_name || res.sku || '';
 
             let isMissingPrice = (res.is_price_from_master === false || res.price_converted_from_mrp);
             if (isMissingPrice) {
