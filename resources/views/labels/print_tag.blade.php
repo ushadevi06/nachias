@@ -40,23 +40,48 @@
 
         html, body {
             width: {{ $width }}mm;
-            height: {{ $height }}mm;
             margin: 0;
             padding: 0;
             font-family: 'Open Sans', Arial, Helvetica, sans-serif;
             font-weight: 500;
             background-color: white;
             color: black;
-            overflow: hidden;
         }
 
         .page-container {
             width: {{ $width }}mm;
             height: {{ $height }}mm;
+            max-height: {{ $height }}mm;
             position: relative;
             background-color: white;
             box-sizing: border-box;
             overflow: hidden;
+            page-break-inside: avoid;
+            break-inside: avoid;
+        }
+        .page-container:not(:last-child) {
+            page-break-after: always;
+            break-after: page;
+        }
+
+        @media print {
+            html, body {
+                width: {{ $width }}mm;
+                margin: 0 !important;
+                padding: 0 !important;
+            }
+            .page-container {
+                page-break-inside: avoid !important;
+                break-inside: avoid !important;
+            }
+            .page-container:not(:last-child) {
+                page-break-after: always !important;
+                break-after: page !important;
+            }
+            .page-container:last-child {
+                page-break-after: auto !important;
+                break-after: auto !important;
+            }
         }
 
         /* Helpers */
@@ -267,7 +292,7 @@
             $phones = str_replace(',', ' | ', $labelData['toll_free'] ?? '84899 38071 | 84899 38073');
         @endphp
 
-        <div class="page-container" style="{{ !$loop->last ? 'page-break-after: always;' : '' }}">
+        <div class="page-container">
             <!-- PRICE TAG (45x85 mm) -->
             <div class="tag-container">
                 <div class="tag-header-icons hide-for-print">
@@ -327,6 +352,7 @@
                     <div class="fw-bold" style="font-size: 12pt; line-height: 1; color: #000000; margin: 0mm 0;">₹ {{ $labelData['price'] ?? '0.00' }}</div>
                     <div class="fw-bold" style="font-size: 4pt; color: #000000; margin-top: 0mm;">MADE IN INDIA WITH PRIDE</div>
                 </div>
+            </div>
         </div>
     @endforeach
 </body>

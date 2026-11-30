@@ -80,8 +80,11 @@
 </head>
 <body>
     @php
+        $hasFabric = $jobCard->fabricDetails->contains(function ($detail) use ($artCategoryMap) {
+            return ($artCategoryMap[trim($detail->art_no)] ?? 1) == 1;
+        });
         $isCanvas = false;
-        if ($jobCard->brand && in_array(strtoupper(trim($jobCard->brand->brand_name)), ['CANVAS ACCESSORIES', 'CANVAS ACCESSORIES (CAS)'])) {
+        if (!$hasFabric && $jobCard->brand && in_array(strtoupper(trim($jobCard->brand->brand_name)), ['CANVAS ACCESSORIES', 'CANVAS ACCESSORIES (CAS)'])) {
             $isCanvas = true;
         }
 
@@ -580,7 +583,7 @@
                     @for($i = $chunk->count(); $i < 6; $i++) <td></td> @endfor
                 </tr>
                 @php
-                    $isCanvas = (isset($jobCard->brand) && stripos($jobCard->brand->brand_name ?? '', 'CANVAS') !== false);
+                    $isCanvas = (!$hasFabric && isset($jobCard->brand) && stripos($jobCard->brand->brand_name ?? '', 'CANVAS') !== false);
                 @endphp
                 @if(!$isCanvas)
                 <tr>

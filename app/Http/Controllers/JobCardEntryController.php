@@ -42,6 +42,8 @@ use App\Models\ServiceProvider;
 use App\Models\StoreType;
 use App\Models\RawMaterial;
 use App\Models\Item;
+use App\Models\ItemPrice;
+use App\Models\Style;
 use App\Models\OperationStage;
 use App\Models\StandardConsumption;
 use App\Models\Task;
@@ -264,6 +266,14 @@ class JobCardEntryController extends Controller
                 $brand = \App\Models\Brand::find($request->input('brand_id'));
                 if ($brand && in_array(strtoupper(trim($brand->brand_name)), ['CANVAS ACCESSORIES', 'CANVAS ACCESSORIES (CAS)'])) {
                     $isCanvas = true;
+                }
+            }
+            if ($isCanvas && $request->filled('fabrics') && is_array($request->input('fabrics'))) {
+                foreach ($request->input('fabrics') as $f) {
+                    if (($f['store_category_id'] ?? null) == 1) {
+                        $isCanvas = false;
+                        break;
+                    }
                 }
             }
 
@@ -1296,7 +1306,37 @@ class JobCardEntryController extends Controller
 
         $standardConsumptions = StandardConsumption::whereIn('raw_material_id', array_values($artRawMaterialIdMap))->active()->get()->keyBy('raw_material_id');
 
-        return view('job_card_entry/view_jc_item', compact('jobCard', 'artMaterialMap', 'artLocationMap', 'artUomMap', 'artPriceMap', 'issueItemMap', 'artCategoryMap', 'artRawMaterialIdMap', 'standardConsumptions'));
+        $allJobCardMatrix = JobCardMatrixQuantity::whereIn('job_card_fabric_detail_id', $jobCard->fabricDetails->pluck('id'))->get();
+        $availableSizes = $allJobCardMatrix->pluck('size')->unique()->sort('compareSizes')->values();
+        
+        $sizeSleeveOptions = [];
+        foreach ($availableSizes as $sz) {
+            $matchingMq = $allJobCardMatrix->where('size', $sz);
+            $fsCount = $matchingMq->where('qty_fs', '>', 0)->count();
+            $hsCount = $matchingMq->where('qty_hs', '>', 0)->count();
+            if ($fsCount > 0) {
+                $sizeSleeveOptions[] = [
+                    'size' => $sz,
+                    'sleeve' => 'F/S',
+                    'label' => "$sz - F/S",
+                    'full_label' => "Size: $sz (Full Sleeve)",
+                    'art_count' => $fsCount,
+                    'total_qty' => (float)$matchingMq->sum('qty_fs')
+                ];
+            }
+            if ($hsCount > 0) {
+                $sizeSleeveOptions[] = [
+                    'size' => $sz,
+                    'sleeve' => 'H/S',
+                    'label' => "$sz - H/S",
+                    'full_label' => "Size: $sz (Half Sleeve)",
+                    'art_count' => $hsCount,
+                    'total_qty' => (float)$matchingMq->sum('qty_hs')
+                ];
+            }
+        }
+
+        return view('job_card_entry/view_jc_item', compact('jobCard', 'artMaterialMap', 'artLocationMap', 'artUomMap', 'artPriceMap', 'issueItemMap', 'artCategoryMap', 'artRawMaterialIdMap', 'standardConsumptions', 'sizeSleeveOptions'));
     }
 
     public function issue_items(Request $request, $id)
@@ -4743,10 +4783,15 @@ class JobCardEntryController extends Controller
 
     public function barcodeMatrix($id)
     {
-        $currentIssueItem = JobCardIssueItem::findOrFail($id);
-        $jobCard = $currentIssueItem->jobCard;
+        $currentIssueItem = JobCardIssueItem::find($id);
+        if ($currentIssueItem) {
+            $jobCard = $currentIssueItem->jobCard;
+        } else {
+            $jobCard = JobCardEntry::findOrFail($id);
+            $currentIssueItem = $jobCard->issueItems->first();
+        }
 
-        $allIssueItems = JobCardIssueItem::with(['rawMaterial', 'stockEntryItem.color', 'stockEntryItem.grnEntryItem.color', 'fabricDetail.quantities'])->where('id', $id)->get();
+        $allIssueItems = JobCardIssueItem::with(['rawMaterial', 'stockEntryItem.color', 'stockEntryItem.grnEntryItem.color', 'fabricDetail.quantities'])->where('id', $currentIssueItem ? $currentIssueItem->id : 0)->get();
 
         $fabrics = [];
         foreach ($allIssueItems as $issueItem) {
@@ -4797,7 +4842,282 @@ class JobCardEntryController extends Controller
             ];
         }
 
-        return view('labels.barcode_matrix', compact('jobCard', 'fabrics'));
+        $allJobCardMatrix = JobCardMatrixQuantity::whereIn('job_card_fabric_detail_id', $jobCard->fabricDetails->pluck('id'))->get();
+        $availableSizes = $allJobCardMatrix->pluck('size')->unique()->sort('compareSizes')->values();
+        $hasFs = $allJobCardMatrix->where('qty_fs', '>', 0)->isNotEmpty();
+        $hasHs = $allJobCardMatrix->where('qty_hs', '>', 0)->isNotEmpty();
+
+        $matrixSummary = [];
+        foreach ($allJobCardMatrix as $mq) {
+            $sz = (string)$mq->size;
+            if (!isset($matrixSummary[$sz])) {
+                $matrixSummary[$sz] = ['FS' => 0, 'HS' => 0, 'qty_fs' => 0, 'qty_hs' => 0];
+            }
+            if ($mq->qty_fs > 0) {
+                $matrixSummary[$sz]['FS']++;
+                $matrixSummary[$sz]['qty_fs'] += (float)$mq->qty_fs;
+            }
+            if ($mq->qty_hs > 0) {
+                $matrixSummary[$sz]['HS']++;
+                $matrixSummary[$sz]['qty_hs'] += (float)$mq->qty_hs;
+            }
+        }
+
+        return view('labels.barcode_matrix', compact('jobCard', 'fabrics', 'availableSizes', 'hasFs', 'hasHs', 'matrixSummary'));
+    }
+
+    public function batchPrintLabels($id, Request $request)
+    {
+        $jobCard = JobCardEntry::with([
+            'brand',
+            'item.style',
+            'fabricDetails.quantities',
+            'fabricDetails.rawMaterial',
+            'fit'
+        ])->find($id);
+
+        if (!$jobCard) {
+            $currentIssueItem = JobCardIssueItem::findOrFail($id);
+            $jobCard = $currentIssueItem->jobCard;
+            $jobCard->loadMissing([
+                'brand',
+                'item.style',
+                'fabricDetails.quantities',
+                'fabricDetails.rawMaterial',
+                'fit'
+            ]);
+        }
+
+        $selectedSize = $request->size;
+        $selectedSleeve = $request->sleeve;
+        $format = $request->format ?? 'square';
+        $qtyMode = $request->qty_mode ?? 'matrix_qty';
+
+        if ($format === 'sticker') {
+            $width = $request->width ?? 70;
+            $height = $request->height ?? 50;
+            $orientation = 'landscape';
+            $viewName = 'labels.print_sticker';
+        } elseif ($format === 'tag') {
+            $width = $request->width ?? 45;
+            $height = $request->height ?? 85;
+            $orientation = 'portrait';
+            $viewName = 'labels.print_tag';
+        } else {
+            $width = $request->width ?? 45;
+            $height = $request->height ?? 45;
+            $orientation = 'portrait';
+            $viewName = 'labels.print_square_sticker';
+        }
+
+        $margin = $request->margin ?? 0;
+        $bg_color = $request->bg_color ?? '#ffffff';
+        $v_align = $request->v_align ?? 'top';
+        $order = $request->order ?? 'header,product,brand,art,color,fabric,size,mrp,mfg,footer';
+
+        $settings = Setting::first();
+        $brandName = $jobCard->brand->brand_name ?? '';
+        $brandCode = $jobCard->brand->code ?? '';
+
+        $style = null;
+        if ($jobCard->item && $jobCard->item->style) {
+            $style = $jobCard->item->style;
+        }
+        if (!$style) {
+            $allPOItems = $jobCard->purchaseOrder?->items;
+            $matchingPOItem = $allPOItems ? (
+                $allPOItems->where('store_category_id', 1)->whereNotNull('style_id')->first() 
+                ?: $allPOItems->whereNotNull('style_id')->first() 
+                ?: $allPOItems->first()
+            ) : null;
+            $style = $matchingPOItem->style ?? ($allPOItems?->whereNotNull('style_id')->first()?->style ?? null);
+        }
+        if ($style && (strtoupper(trim($style->code ?? '')) === 'STD' || stripos($style->style_name ?? '', 'STRIPED') !== false || ($style->id ?? 0) == 4)) {
+            $checkedStyle = Style::where('code', 'CKD')->orWhere('style_name', 'CHECKED')->first();
+            if ($checkedStyle) {
+                $style = $checkedStyle;
+            }
+        }
+        $styleName = $style->style_name ?? '';
+        $styleCode = $style->code ?? '';
+
+        $mqQuery = JobCardMatrixQuantity::with(['fabricDetail.rawMaterial'])
+            ->whereIn('job_card_fabric_detail_id', $jobCard->fabricDetails->pluck('id'));
+
+        if ($selectedSize && $selectedSize !== 'All') {
+            $mqQuery->where('size', $selectedSize);
+        }
+
+        $mqList = $mqQuery->get();
+
+        $artNos = [];
+        foreach ($mqList as $mq) {
+            $fd = $mq->fabricDetail;
+            if (!$fd) continue;
+            $a = trim($fd->fg_art_no ?: ($fd->art_no ?? ''));
+            if ($a && !in_array(strtolower($a), ['null', 'undefined', 'nan', '-', 'none', ''])) {
+                $artNos[] = $a;
+            }
+        }
+        $artNos = array_values(array_unique($artNos));
+
+        $pricesByArt = ItemPrice::where('status', 'Active')
+            ->whereIn('art_no', $artNos)
+            ->whereDate('effective_from', '<=', now())
+            ->orderBy('effective_from', 'desc')
+            ->get()
+            ->groupBy('art_no');
+
+        $existingBarcodes = BarcodeMaster::where('job_card_entry_id', $jobCard->id)->get()->keyBy(function($b) {
+            return trim($b->art_no) . '_' . trim($b->size) . '_' . trim($b->sleeve_type);
+        });
+
+        $labels = [];
+        $barcodeMastersToUpsert = [];
+
+        foreach ($mqList as $mq) {
+            $fd = $mq->fabricDetail;
+            if (!$fd) continue;
+
+            $artNo = trim($fd->fg_art_no ?: ($fd->art_no ?? ''));
+            if (!$artNo || in_array(strtolower($artNo), ['null', 'undefined', 'nan', '-', 'none', ''])) continue;
+
+            $sleevesToProcess = [];
+            if ($selectedSleeve === 'F/S' || $selectedSleeve === 'Full Sleeve') {
+                if ($mq->qty_fs > 0) $sleevesToProcess[] = ['type' => 'F/S', 'qty' => (float)$mq->qty_fs, 'code' => '01'];
+            } elseif ($selectedSleeve === 'H/S' || $selectedSleeve === 'Half Sleeve') {
+                if ($mq->qty_hs > 0) $sleevesToProcess[] = ['type' => 'H/S', 'qty' => (float)$mq->qty_hs, 'code' => '02'];
+            } else {
+                if ($mq->qty_fs > 0) $sleevesToProcess[] = ['type' => 'F/S', 'qty' => (float)$mq->qty_fs, 'code' => '01'];
+                if ($mq->qty_hs > 0) $sleevesToProcess[] = ['type' => 'H/S', 'qty' => (float)$mq->qty_hs, 'code' => '02'];
+            }
+
+            $colorName = '-';
+            $fabricName = $fd->rawMaterial?->name ?? '-';
+
+            foreach ($sleevesToProcess as $slv) {
+                $slvType = $slv['type'];
+                $slvQty = $slv['qty'];
+                $sleeveCode = $slv['code'];
+
+                $key = $artNo . '_' . $mq->size . '_' . $slvType;
+                $existingBm = $existingBarcodes->get($key);
+
+                if ($existingBm && !empty($existingBm->barcode_no)) {
+                    $barcodeNo = $existingBm->barcode_no;
+                } else {
+                    $artNoCleaned = preg_replace('/^([A-Za-z]+)-(\d)/', '$1$2', $artNo);
+                    $hasAlpha = preg_match('/[a-zA-Z]/', $artNoCleaned);
+                    $matchesExistingPattern = preg_match('/^([a-zA-Z]*)(\d+)(?:-(\d+))?$/', $artNoCleaned);
+                    $isStringArtNo = false;
+                    $cleanedArtNo = '';
+                    if ($hasAlpha && !$matchesExistingPattern) {
+                        $cleanedCandidate = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $artNoCleaned));
+                        if (!in_array(strtolower($cleanedCandidate), ['null', 'undefined', 'nan', ''])) {
+                            $isStringArtNo = true;
+                            $cleanedArtNo = $cleanedCandidate;
+                        }
+                    }
+
+                    $formattedSize = is_numeric($mq->size) ? str_pad($mq->size, 2, '0', STR_PAD_LEFT) : '00';
+                    if ($isStringArtNo) {
+                        $cleanSize = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $mq->size));
+                        $barcodeNo = 'BC' . $cleanedArtNo . $cleanSize . $sleeveCode;
+                    } else {
+                        preg_match('/([a-zA-Z]*)(\d+)(?:-(\d+))?/', $artNoCleaned, $matches);
+                        $numericBase = $matches[2] ?? '';
+                        $suffix = $matches[3] ?? '1';
+                        $formattedSuffix = str_pad((string)(int)$suffix, 2, '0', STR_PAD_LEFT);
+                        $barcodeNo = 'BC' . $numericBase . $formattedSuffix . $formattedSize . $sleeveCode;
+                    }
+                }
+
+                $artPrices = $pricesByArt->get($artNo);
+                $priceRecord = null;
+                if ($artPrices) {
+                    $priceRecord = $artPrices->first(function($p) use ($mq) {
+                        return $p->size == $mq->size;
+                    }) ?: $artPrices->first(function($p) {
+                        return empty($p->size);
+                    }) ?: $artPrices->first();
+                }
+
+                $mrpPrice = $priceRecord ? ($priceRecord->mrp > 0 ? $priceRecord->mrp : $priceRecord->selling_price) : ($jobCard->mrp > 0 ? $jobCard->mrp : 0);
+
+                $customItemName = trim("$brandName $styleName $slvType");
+                $sleeveCodeClean = str_replace('/', '', $slvType);
+                $customItemCode = implode('-', array_filter([$brandCode, $styleCode, $sleeveCodeClean]));
+
+                $labelData = [
+                    'company_name' => $settings->company_name ?? 'NACHIAS',
+                    'company_email' => $settings->email ?? 'info@nachias.com',
+                    'company_gstin' => $settings->gst_no ?? '',
+                    'company_address' => $settings->address ?? '-',
+                    'toll_free' => $settings->toll_free_no ?? '-',
+                    'phone_number' => $settings->phone_number ?? '',
+                    'working_days' => $settings->working_days ?? 'MONDAY - SATURDAY',
+                    'opening_time' => $settings->opening_time ? date('h A', strtotime($settings->opening_time)) : '10 AM',
+                    'closing_time' => $settings->closing_time ? date('h A', strtotime($settings->closing_time)) : '6 PM',
+                    'product_name' => $jobCard->item->name ?? 'SHIRTS',
+                    'item_name_full' => $customItemName,
+                    'item_code' => $customItemCode,
+                    'brand_name' => $brandName,
+                    'design' => $artNo,
+                    'color' => $colorName,
+                    'fabric' => $fabricName,
+                    'size' => $mq->size,
+                    'sleeve' => $slvType,
+                    'fit' => $jobCard->fit->fit_name ?? 'Tailor Fit',
+                    'price' => number_format($mrpPrice, 2),
+                    'raw_price' => $mrpPrice,
+                    'mfg_date' => date('F Y'),
+                    'lot_no' => $jobCard->job_card_no,
+                    'sku' => $barcodeNo,
+                    'barcode_no' => $barcodeNo,
+                    'quantity' => '1 Number',
+                ];
+
+                $repeatCount = ($qtyMode === 'single') ? 1 : max(1, (int)$slvQty);
+                for ($i = 0; $i < $repeatCount; $i++) {
+                    $labels[] = $labelData;
+                }
+
+                $barcodeMastersToUpsert[] = [
+                    'barcode_no' => $barcodeNo,
+                    'job_card_entry_id' => $jobCard->id,
+                    'item_code' => $customItemCode,
+                    'art_no' => $artNo,
+                    'item_name' => $customItemName,
+                    'sleeve_type' => $slvType,
+                    'size' => $mq->size,
+                    'quantity' => $slvQty,
+                    'brand_id' => $jobCard->brand_id,
+                    'style_id' => $style->id ?? null,
+                    'lot_no' => $jobCard->job_card_no,
+                    'color_id' => null,
+                    'fabric_type_id' => $jobCard->fabric_type_id,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ];
+            }
+        }
+
+        if (!empty($barcodeMastersToUpsert)) {
+            try {
+                foreach (array_chunk($barcodeMastersToUpsert, 50) as $chunk) {
+                    BarcodeMaster::upsert(
+                        $chunk,
+                        ['barcode_no'],
+                        ['job_card_entry_id', 'item_code', 'art_no', 'item_name', 'sleeve_type', 'size', 'quantity', 'brand_id', 'style_id', 'lot_no', 'updated_at']
+                    );
+                }
+            } catch (\Exception $e) {
+                Log::warning('BarcodeMaster upsert in batch print: ' . $e->getMessage());
+            }
+        }
+
+        $labelData = count($labels) > 0 ? $labels[0] : [];
+        return view($viewName, compact('labelData', 'labels', 'orientation', 'width', 'height', 'margin', 'bg_color', 'v_align', 'order', 'format'));
     }
 
     private function calculateNoOfDays(?string $issueDate, ?string $deliveryDate): ?int

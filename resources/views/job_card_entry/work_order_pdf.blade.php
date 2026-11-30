@@ -107,8 +107,11 @@
     </div>
 
     @php
+        $hasFabric = $jobCard->fabricDetails->contains(function ($detail) use ($artCategoryMap) {
+            return ($artCategoryMap[trim($detail->art_no)] ?? 1) == 1;
+        });
         $isCanvas = false;
-        if ($jobCard->brand && stripos($jobCard->brand->brand_name ?? '', 'CANVAS') !== false) {
+        if (!$hasFabric && $jobCard->brand && stripos($jobCard->brand->brand_name ?? '', 'CANVAS') !== false) {
             $isCanvas = true;
         }
 

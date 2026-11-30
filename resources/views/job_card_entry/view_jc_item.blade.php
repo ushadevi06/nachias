@@ -8,42 +8,67 @@
         if ($jobCard->brand && stripos($jobCard->brand->brand_name ?? '', 'CANVAS') !== false) {
             $isCanvas = true;
         }
+        $isSample = (strtoupper(trim($jobCard->job_card_type ?? '')) === 'SAMPLE');
     @endphp
     <div class="row g-4">
-        <div class="col-lg-12 text-end">
-            @if(auth()->id() == 1 || auth()->user()->can('fabric-consumption-pdf job-card'))
-            <a href="{{ route('job_card_entries.fabric_consumption_pdf', $jobCard->id) }}" target="_blank" class="btn btn-primary me-2">
-                <i class="ri ri-scissors-line me-1"></i> Fabric Consumption
-            </a>
-            @endif  
-            @if(auth()->id() == 1 || auth()->user()->can('accessories-consumption-pdf job-card'))
-            <a href="{{ route('job_card_entries.accessories_consumption_pdf', $jobCard->id) }}" target="_blank" class="btn btn-primary me-2">
-                <i class="ri ri-ink-bottle-line me-1"></i> Accessories Consumption
-            </a>
-            @endif
-            
-            @if(auth()->id() == 1 || auth()->user()->can('work-order-pdf job-card'))
-            <a href="{{ route('job_card_entries.work_order_pdf', $jobCard->id) }}" target="_blank" class="btn btn-primary me-2">
-                <i class="ri ri-file-list-3-line me-1"></i> Work Order
-            </a>
-            @endif
+        <div class="col-lg-12">
+            <div class="d-flex flex-wrap justify-content-end align-items-center gap-2">
+                <!-- Reports & PDFs Dropdown -->
+                <div class="btn-group">
+                    <button type="button" class="btn btn-primary dropdown-toggle fw-semibold shadow-sm" data-bs-toggle="dropdown" aria-expanded="false">
+                        <i class="ri ri-file-list-3-line me-1"></i> Reports & PDFs
+                    </button>
+                    <ul class="dropdown-menu dropdown-menu-end shadow border-0 py-2">
+                        @if(auth()->id() == 1 || auth()->user()->can('fabric-consumption-pdf job-card'))
+                        <li>
+                            <a class="dropdown-item py-2" href="{{ route('job_card_entries.fabric_consumption_pdf', $jobCard->id) }}" target="_blank">
+                                <i class="ri ri-scissors-line me-2 text-primary"></i> Fabric Consumption
+                            </a>
+                        </li>
+                        @endif  
+                        @if(auth()->id() == 1 || auth()->user()->can('accessories-consumption-pdf job-card'))
+                        <li>
+                            <a class="dropdown-item py-2" href="{{ route('job_card_entries.accessories_consumption_pdf', $jobCard->id) }}" target="_blank">
+                                <i class="ri ri-ink-bottle-line me-2 text-primary"></i> Accessories Consumption
+                            </a>
+                        </li>
+                        @endif
+                        
+                        @if(auth()->id() == 1 || auth()->user()->can('work-order-pdf job-card'))
+                        <li>
+                            <a class="dropdown-item py-2" href="{{ route('job_card_entries.work_order_pdf', $jobCard->id) }}" target="_blank">
+                                <i class="ri ri-file-text-line me-2 text-primary"></i> Work Order
+                            </a>
+                        </li>
+                        @endif
 
-            @if(auth()->id() == 1 || auth()->user()->can('costing-analysis-pdf job-card'))
-            <a href="{{ route('job_card_entries.costing_analysis', $jobCard->id) }}" target="_blank" class="btn btn-success me-2">
-                <i class="ri ri-funds-line me-1"></i> Costing Analysis
-            </a>
-            @endif
+                        @if(auth()->id() == 1 || auth()->user()->can('costing-analysis-pdf job-card'))
+                        <li><hr class="dropdown-divider my-1"></li>
+                        <li>
+                            <a class="dropdown-item py-2" href="{{ route('job_card_entries.costing_analysis', $jobCard->id) }}" target="_blank">
+                                <i class="ri ri-funds-line me-2 text-success"></i> Costing Analysis
+                            </a>
+                        </li>
+                        @endif
+                    </ul>
+                </div>
 
-            @if((auth()->id() == 1 || auth()->user()->can('issue-item job-card') || auth()->user()->can('edit job-card')) && !$isCanvas)
-            <a href="{{ url('job_card_entries/additional-qty/' . $jobCard->id) }}" class="btn btn-warning me-2 fw-semibold position-relative">
-                <i class="ri ri-add-circle-line me-1"></i> Additional Qty
-                @if($jobCard->additional_qty > 0)
-                <span class="badge bg-danger text-white rounded-pill ms-1">+{{ number_format($jobCard->additional_qty, 0) }} pcs</span>
+                @if((auth()->id() == 1 || auth()->user()->can('issue-item job-card') || auth()->user()->can('edit job-card')) && !$isCanvas)
+                <a href="{{ url('job_card_entries/additional-qty/' . $jobCard->id) }}" class="btn btn-warning fw-semibold position-relative">
+                    <i class="ri ri-add-circle-line me-1"></i> Additional Qty
+                    @if($jobCard->additional_qty > 0)
+                    <span class="badge bg-danger text-white rounded-pill ms-1">+{{ number_format($jobCard->additional_qty, 0) }} pcs</span>
+                    @endif
+                </a>
                 @endif
-            </a>
-            @endif
-            
-            <a href="{{ url('job_card_entries') }}" class="btn btn-secondary"><i class="ri ri-arrow-left-line me-1"></i> Back to List</a>
+
+                <!-- Bulk Barcode Print Button (Opens Modal) -->
+                <button type="button" class="btn btn-dark fw-semibold shadow-sm" data-bs-toggle="modal" data-bs-target="#bulkBarcodePrintModal" style="background: #2b2c40; border-color: #2b2c40;">
+                    <i class="ri ri-printer-fill me-1 text-warning"></i> Bulk Print Barcodes
+                </button>
+                
+                <a href="{{ url('job_card_entries') }}" class="btn btn-secondary"><i class="ri ri-arrow-left-line me-1"></i> Back to List</a>
+            </div>
 
             <div class="mt-3 d-flex justify-content-end gap-3 flex-wrap">
                 @php
@@ -594,8 +619,8 @@
                             </div>
                             <div class="col-md-3" id="modal_wastage_wrapper">
                                 <div class="form-floating form-floating-outline">
-                                    <input type="number" step="0.01" id="modal_qty_wastage" class="form-control fw-bold text-danger" placeholder="Wastage" min="0" required>
-                                    <label>Wastage *</label>
+                                    <input type="number" step="0.01" id="modal_qty_wastage" class="form-control fw-bold text-danger" placeholder="Wastage" min="0" {{ $isSample ? '' : 'required' }}>
+                                    <label>Wastage {{ $isSample ? '' : '*' }}</label>
                                 </div>
                             </div>
                             <div class="col-md-3">
@@ -787,9 +812,10 @@ $(document).ready(function() {
                 return false;
             }
 
+            const isSampleJobCard = {{ $isSample ? 'true' : 'false' }};
             const $btnRef = $('.edit-item-btn').filter(function() { return $(this).attr('data-matrix-id') == matrixId; });
             const itemCategory = $btnRef.attr('data-category') || 'fabric';
-            if (itemCategory !== 'accessory' && $('#modal_wastage_wrapper').is(':visible')) {
+            if (!isSampleJobCard && itemCategory !== 'accessory' && $('#modal_wastage_wrapper').is(':visible')) {
                 if (was === null || was === undefined || was.trim() === '' || isNaN(parseFloat(was)) || parseFloat(was) <= 0) {
                     $('#modal_qty_wastage').addClass('is-invalid');
                     $('#modal_qty_wastage').after(`<div id="qty-wastage-required-warning" class="invalid-feedback d-block" style="font-size: 10px; font-weight: bold;">This field is required</div>`);
@@ -856,7 +882,7 @@ $(document).ready(function() {
             formData['items'][matrixId] = {
                 'qty_issue': $('#modal_qty_issue').val(),
                 'qty_adjusted': adj,
-                'qty_wastage': was,
+                'qty_wastage': (was && was.trim() !== '') ? was : '0.00',
                 'qty_used': use,
                 'balance': $('#modal_qty_remaining').val(),
                 'produced_qty': pro,
@@ -909,7 +935,7 @@ $(document).ready(function() {
 
                         const editBtn = currentRow.find('.edit-item-btn');
                         editBtn.attr('data-qty-adjusted', adj);
-                        editBtn.attr('data-qty-wastage', was);
+                        editBtn.attr('data-qty-wastage', (was && was.trim() !== '') ? was : '0.00');
                         editBtn.attr('data-qty-used', use);
                         editBtn.attr('data-produced-qty', pro);
 
@@ -978,6 +1004,15 @@ $(document).ready(function() {
         }
     });
 
+    $(document).on('click', '.batch-print-link', function(e) {
+        e.preventDefault();
+        const mode = $('input[name="modal_batch_qty_mode"]:checked').val() || 'matrix_qty';
+        const baseUrl = $(this).attr('data-base-url');
+        if (baseUrl) {
+            window.open(baseUrl + '&qty_mode=' + encodeURIComponent(mode), '_blank');
+        }
+    });
+
 });
 </script>
 
@@ -995,6 +1030,141 @@ $(document).ready(function() {
                 </ul>
             </div>
             <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Bulk Barcode Print Modal -->
+<div class="modal fade" id="bulkBarcodePrintModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header bg-dark text-white p-3" style="background: #2b2c40 !important;">
+                <h5 class="modal-title text-white mb-0">
+                    <i class="ri ri-printer-fill me-2 text-warning"></i> Bulk Barcode Printing by Size & Sleeve
+                </h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-4 bg-light-subtle">
+                <div class="alert alert-info border-info border-dashed py-2 px-3 mb-3 d-flex align-items-center">
+                    <i class="ri ri-information-line fs-4 me-2"></i>
+                    <div class="small">
+                        Click on any <strong>Size & Sleeve</strong> card below to print all matching Art Numbers of that size in a continuous thermal roll / sheet (one after another).
+                    </div>
+                </div>
+
+                <div class="d-flex justify-content-between align-items-center mb-3 p-2 px-3 bg-white rounded border">
+                    <span class="fw-bold text-dark small"><i class="ri ri-file-copy-line me-1 text-primary"></i> Label Copies Mode:</span>
+                    <div class="d-flex gap-3">
+                        <div class="form-check form-check-inline mb-0">
+                            <input class="form-check-input" type="radio" name="modal_batch_qty_mode" id="qty_mode_matrix" value="matrix_qty" checked>
+                            <label class="form-check-label small fw-semibold text-dark" for="qty_mode_matrix">Exact Matrix Qty (All Pieces)</label>
+                        </div>
+                        <div class="form-check form-check-inline mb-0">
+                            <input class="form-check-input" type="radio" name="modal_batch_qty_mode" id="qty_mode_single" value="single">
+                            <label class="form-check-label small fw-semibold text-dark" for="qty_mode_single">1 Label Per Art No (Sample / Catalog)</label>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Nav Tabs for Formats -->
+                <ul class="nav nav-pills nav-fill mb-4" id="bulkPrintTabs" role="tablist">
+                    <li class="nav-item" role="presentation">
+                        <button class="nav-link active fw-bold py-2 border" id="tab-square-btn" data-bs-toggle="pill" data-bs-target="#tab-square" type="button" role="tab">
+                            <i class="ri ri-layout-grid-line me-1 text-warning"></i> 45x45 Sticker
+                        </button>
+                    </li>
+                    <li class="nav-item" role="presentation">
+                        <button class="nav-link fw-bold py-2 border" id="tab-tag-btn" data-bs-toggle="pill" data-bs-target="#tab-tag" type="button" role="tab">
+                            <i class="ri ri-price-tag-3-line me-1 text-primary"></i> Price Tag (45x85)
+                        </button>
+                    </li>
+                    <li class="nav-item" role="presentation">
+                        <button class="nav-link fw-bold py-2 border" id="tab-sticker-btn" data-bs-toggle="pill" data-bs-target="#tab-sticker" type="button" role="tab">
+                            <i class="ri ri-sticky-note-line me-1 text-info"></i> Price Sticker (50x70)
+                        </button>
+                    </li>
+                </ul>
+
+                <div class="tab-content" id="bulkPrintTabContent">
+                    <!-- Tab 1: Square 45x45 -->
+                    <div class="tab-pane fade show active" id="tab-square" role="tabpanel">
+                        <h6 class="fw-bold text-dark mb-3"><i class="ri ri-arrow-right-circle-line me-1 text-warning"></i> Select Size & Sleeve to Print 45x45 Stickers:</h6>
+                        <div class="row g-3">
+                            @forelse($sizeSleeveOptions ?? [] as $opt)
+                                <div class="col-md-6 col-lg-4">
+                                    <a href="#" 
+                                       data-base-url="{{ route('job_card_entries.batch_print_label', $jobCard->id) }}?size={{ urlencode($opt['size']) }}&sleeve={{ urlencode($opt['sleeve']) }}&format=square" 
+                                       class="btn btn-outline-warning w-100 text-start p-3 bg-white shadow-sm border d-flex justify-content-between align-items-center batch-print-link">
+                                        <div>
+                                            <div class="fw-bold text-dark fs-6">{{ $opt['label'] }}</div>
+                                            <small class="text-muted">{{ $opt['sleeve'] == 'F/S' ? 'Full Sleeve' : 'Half Sleeve' }}</small>
+                                        </div>
+                                        <div class="text-end">
+                                            <span class="badge bg-warning text-dark fw-bold d-block mb-1">{{ $opt['art_count'] }} Arts</span>
+                                            <small class="text-muted" style="font-size: 11px;">{{ number_format($opt['total_qty'], 0) }} pcs</small>
+                                        </div>
+                                    </a>
+                                </div>
+                            @empty
+                                <div class="col-12 text-center text-muted py-4">No matrix sizes found for this Job Card.</div>
+                            @endforelse
+                        </div>
+                    </div>
+
+                    <!-- Tab 2: Tag -->
+                    <div class="tab-pane fade" id="tab-tag" role="tabpanel">
+                        <h6 class="fw-bold text-dark mb-3"><i class="ri ri-arrow-right-circle-line me-1 text-primary"></i> Select Size & Sleeve to Print Price Tags:</h6>
+                        <div class="row g-3">
+                            @forelse($sizeSleeveOptions ?? [] as $opt)
+                                <div class="col-md-6 col-lg-4">
+                                    <a href="#" 
+                                       data-base-url="{{ route('job_card_entries.batch_print_label', $jobCard->id) }}?size={{ urlencode($opt['size']) }}&sleeve={{ urlencode($opt['sleeve']) }}&format=tag" 
+                                       class="btn btn-outline-primary w-100 text-start p-3 bg-white shadow-sm border d-flex justify-content-between align-items-center batch-print-link">
+                                        <div>
+                                            <div class="fw-bold text-dark fs-6">{{ $opt['label'] }}</div>
+                                            <small class="text-muted">{{ $opt['sleeve'] == 'F/S' ? 'Full Sleeve' : 'Half Sleeve' }}</small>
+                                        </div>
+                                        <div class="text-end">
+                                            <span class="badge bg-primary text-white fw-bold d-block mb-1">{{ $opt['art_count'] }} Arts</span>
+                                            <small class="text-muted" style="font-size: 11px;">{{ number_format($opt['total_qty'], 0) }} pcs</small>
+                                        </div>
+                                    </a>
+                                </div>
+                            @empty
+                                <div class="col-12 text-center text-muted py-4">No matrix sizes found for this Job Card.</div>
+                            @endforelse
+                        </div>
+                    </div>
+
+                    <!-- Tab 3: Sticker -->
+                    <div class="tab-pane fade" id="tab-sticker" role="tabpanel">
+                        <h6 class="fw-bold text-dark mb-3"><i class="ri ri-arrow-right-circle-line me-1 text-info"></i> Select Size & Sleeve to Print Price Stickers:</h6>
+                        <div class="row g-3">
+                            @forelse($sizeSleeveOptions ?? [] as $opt)
+                                <div class="col-md-6 col-lg-4">
+                                    <a href="#" 
+                                       data-base-url="{{ route('job_card_entries.batch_print_label', $jobCard->id) }}?size={{ urlencode($opt['size']) }}&sleeve={{ urlencode($opt['sleeve']) }}&format=sticker" 
+                                       class="btn btn-outline-info w-100 text-start p-3 bg-white shadow-sm border d-flex justify-content-between align-items-center batch-print-link">
+                                        <div>
+                                            <div class="fw-bold text-dark fs-6">{{ $opt['label'] }}</div>
+                                            <small class="text-muted">{{ $opt['sleeve'] == 'F/S' ? 'Full Sleeve' : 'Half Sleeve' }}</small>
+                                        </div>
+                                        <div class="text-end">
+                                            <span class="badge bg-info text-white fw-bold d-block mb-1">{{ $opt['art_count'] }} Arts</span>
+                                            <small class="text-muted" style="font-size: 11px;">{{ number_format($opt['total_qty'], 0) }} pcs</small>
+                                        </div>
+                                    </a>
+                                </div>
+                            @empty
+                                <div class="col-12 text-center text-muted py-4">No matrix sizes found for this Job Card.</div>
+                            @endforelse
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer bg-white">
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
             </div>
         </div>

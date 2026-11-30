@@ -599,7 +599,7 @@ $isSuper = $user->id == 1;
                                 <!-- Purchase -->
                                 @if($user && ($isSuper || $user->can('view purchase-order') || $user->can('view purchase-invoice')))
                                     <li
-                                        class="menu-item {{ (request()->is('purchase_orders*') || request()->is('purchase_invoices*')) ? 'active' : '' }}">
+                                        class="menu-item {{ (request()->is('purchase_orders*') || request()->is('purchase_invoices*') || request()->is('swatches*')) ? 'active' : '' }}">
                                         <a href="javascript:void(0)" class="menu-link menu-toggle">
                                             <i class="menu-icon icon-base ri ri-file-list-3-line"></i>
                                             <div>Purchase</div>
@@ -620,6 +620,12 @@ $isSuper = $user->id == 1;
                                                     </a>
                                                 </li>
                                             @endif
+
+                                            <li class="menu-item {{ request()->is('swatches*') ? 'active' : '' }}">
+                                                <a href="{{ url('swatches') }}" class="menu-link">
+                                                    <div>Swatch Management</div>
+                                                </a>
+                                            </li>
                                         </ul>
                                     </li>
                                 @endif

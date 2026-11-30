@@ -843,10 +843,20 @@
 
                     <div class="card mb-4 {{ $hasPo ? '' : 'd-none' }}" id="fabric-details-card">
                         <div class="card-body">
-                            <div class="card-header-box">
-                                <h4>Fabric Details</h4>
-                                <div id="fabric-details-error" class="text-danger small fw-bold mb-2" style="display: none;"></div>
-                                @error('fabric_details') <div class="text-danger small fw-bold mb-2 backend-error">{{ $message }}</div> @enderror
+                            <div class="card-header-box d-flex justify-content-between align-items-center flex-wrap gap-2 pb-2">
+                                <div>
+                                    <h4 class="mb-0">Fabric Details</h4>
+                                    <div id="fabric-details-error" class="text-danger small fw-bold mb-2" style="display: none;"></div>
+                                    @error('fabric_details') <div class="text-danger small fw-bold mb-2 backend-error">{{ $message }}</div> @enderror
+                                </div>
+                                <div class="d-flex align-items-center gap-2" style="max-width: 380px;">
+                                    <div class="input-group input-group-sm">
+                                        <span class="input-group-text bg-light"><i class="ri-search-line"></i></span>
+                                        <input type="text" id="fabric-details-search" class="form-control" placeholder="Search Art No (e.g. CF21422-1)...">
+                                        <button class="btn btn-outline-secondary" type="button" id="clear-fabric-search" title="Clear search"><i class="ri-close-line"></i></button>
+                                    </div>
+                                    <span class="badge bg-label-primary text-nowrap" id="fabric-search-badge" style="display: none; font-size: 11px;"></span>
+                                </div>
                             </div>
                             <div class="table-responsive">
                                 <table class="table table-bordered text-center align-middle" id="fabric-details-table">
@@ -1054,6 +1064,56 @@
         </div>
     </div>
 
+    <!-- All Selected Stock Entries Modal -->
+    <div class="modal fade" id="allStockEntriesModal" tabindex="-1" aria-labelledby="allStockEntriesModalLabel" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-centered">
+            <div class="modal-content shadow">
+                <div class="modal-header bg-primary py-3">
+                    <h5 class="modal-title text-white mb-0" id="allStockEntriesModalLabel">
+                        <i class="ri-list-check me-1"></i> Selected Stock Entries (<span id="modal-total-entries-badge">0</span>)
+                    </h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body p-3">
+                    <div class="d-flex justify-content-between align-items-center mb-3">
+                        <div class="input-group input-group-sm" style="max-width: 350px;">
+                            <span class="input-group-text bg-light"><i class="ri-search-line"></i></span>
+                            <input type="text" id="modal-stock-entry-search" class="form-control" placeholder="Search by Stock No, Art No, or Material...">
+                        </div>
+                        <span class="badge bg-label-primary px-3 py-2" id="modal-filtered-info" style="font-size: 11px;">10 per page</span>
+                    </div>
+
+                    <div class="table-responsive border rounded" style="min-height: 280px;">
+                        <table class="table table-sm table-hover align-middle mb-0" id="modal-stock-entries-table">
+                            <thead class="table-light">
+                                <tr class="text-center" style="font-size: 12px;">
+                                    <th style="width: 50px;">#</th>
+                                    <th style="width: 140px;">Stock Entry No</th>
+                                    <th style="width: 140px;">Art No</th>
+                                    <th>Material Name</th>
+                                    <th style="width: 130px;">Qty</th>
+                                    <th style="width: 70px;">Action</th>
+                                </tr>
+                            </thead>
+                            <tbody id="modal-stock-entries-tbody" style="font-size: 12px;">
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <div class="d-flex justify-content-between align-items-center mt-3">
+                        <div class="small text-muted" id="modal-pagination-summary">Showing 0 to 0 of 0 entries</div>
+                        <nav>
+                            <ul class="pagination pagination-sm mb-0" id="modal-pagination-list"></ul>
+                        </nav>
+                    </div>
+                </div>
+                <div class="modal-footer py-2">
+                    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
 <style>
     .size-toggle-btn {
         border: 1px solid #dee2e6 !important;
@@ -1249,6 +1309,15 @@
 
         let sleeveValues = {};
         function isCanvasMode() {
+            // Check if there is any Fabric (store_category_id == 1) in selected items
+            let hasFabric = false;
+            if (typeof currentArtData !== 'undefined' && currentArtData && currentArtData.length > 0) {
+                hasFabric = currentArtData.some(d => (d.store_category_id == 1) || ((d.art_name || d.name || '').toUpperCase().includes('FABRIC')));
+            }
+
+            // If Fabric is present, this is a regular garment/fabric job card, NEVER canvas mode
+            if (hasFabric) return false;
+
             let selectedBrandText = ($('#brand option:selected').text() || '').toUpperCase().trim();
             if (selectedBrandText.includes('CANVAS')) return true;
             if (typeof currentArtData !== 'undefined' && currentArtData && currentArtData.length > 0) {
@@ -1857,6 +1926,7 @@
             const detailsUrl   = '{{ url("job_card_entries/get-stock-entry-details") }}';
 
             let selectedIds = [];
+            let selectedEntries = [];
             let searchTimer = null;
 
             function syncSelectedIdsFromDom() {
@@ -1867,27 +1937,51 @@
                 });
             }
 
+            function renderStockTags() {
+                $tags.empty();
+                const maxVisible = 10;
+                const total = selectedEntries.length;
+
+                const slice = selectedEntries.slice(0, maxVisible);
+                slice.forEach(entry => {
+                    const removeButton = isFgConverted ? '' : `<button type="button" class="btn-close btn-close-white ms-1" style="font-size:8px;" data-remove="${entry.id}" title="Remove"></button>`;
+                    const $tag = $(`
+                        <span class="badge bg-primary d-inline-flex align-items-center gap-1 px-2 py-1 fs-6" data-id="${entry.id}" style="cursor:default; max-width:300px; white-space:normal; text-align:left;">
+                            <span style="font-size:11px; line-height:1.3;">${entry.text}</span>
+                            ${removeButton}
+                        </span>`);
+                    $tags.append($tag);
+                });
+
+                if (total > maxVisible) {
+                    const $moreBtn = $(`
+                        <button type="button" class="btn btn-sm btn-primary d-inline-flex align-items-center gap-1 px-2 py-1 shadow-sm" id="btn-open-stock-modal" style="font-size: 11px; font-weight: 600; cursor: pointer; border-radius: 4px;">
+                            <i class="ri-list-check"></i> + View All (${total} Items)
+                        </button>
+                    `);
+                    $tags.append($moreBtn);
+                }
+            }
+
             function addTag(id, text) {
                 id = String(id);
                 if (selectedIds.includes(id)) return;
                 selectedIds.push(id);
+                if (!selectedEntries.some(e => String(e.id) === id)) {
+                    selectedEntries.push({ id: id, text: text });
+                }
                 $hiddenWrap.append(`<input type="hidden" name="stock_entry_ids[]" value="${id}">`);
 
-                const removeButton = isFgConverted ? '' : `<button type="button" class="btn-close btn-close-white ms-1" style="font-size:8px;" data-remove="${id}" title="Remove"></button>`;
-                const $tag = $(`
-                    <span class="badge bg-primary d-inline-flex align-items-center gap-1 px-2 py-1 fs-6" data-id="${id}" style="cursor:default; max-width:300px; white-space:normal; text-align:left;">
-                        <span style="font-size:11px; line-height:1.3;">${text}</span>
-                        ${removeButton}
-                    </span>`);
-                $tags.append($tag);
+                renderStockTags();
                 refreshMatrixFromIds();
             }
 
             function removeTag(id) {
                 id = String(id);
                 selectedIds = selectedIds.filter(x => x !== id);
+                selectedEntries = selectedEntries.filter(x => String(x.id) !== id);
                 $hiddenWrap.find(`input[value="${id}"]`).remove();
-                $tags.find(`[data-id="${id}"]`).remove();
+                renderStockTags();
                 refreshMatrixFromIds();
             }
 
@@ -1936,7 +2030,7 @@
                         });
                     }
 
-                    if (hasCanvasMaterial && !$('#brand').val()) {
+                    if (!hasFabric && hasCanvasMaterial && !$('#brand').val()) {
                         $('#brand option').each(function() {
                             if ($(this).text().toUpperCase().includes('CANVAS')) {
                                 $('#brand').val($(this).val()).trigger('change');
@@ -1944,7 +2038,7 @@
                         });
                     }
 
-                    let isCanvas = isCanvasMode() || hasCanvasMaterial;
+                    let isCanvas = isCanvasMode();
 
                     if (!hasFabric && !isCanvas) {
                         $('#fabric-validation-error').hide();
@@ -2050,21 +2144,164 @@
             }
             if (window._initialStockEntries && window._initialStockEntries.length > 0) {
                 window._initialStockEntries.forEach(function (entry) {
-                    if (!selectedIds.includes(String(entry.id))) {
-                        selectedIds.push(String(entry.id));
+                    const idStr = String(entry.id);
+                    if (!selectedIds.includes(idStr)) {
+                        selectedIds.push(idStr);
                     }
-                    if ($tags.find(`[data-id="${entry.id}"]`).length === 0) {
-                        const removeButton = isFgConverted ? '' : `<button type="button" class="btn-close btn-close-white ms-1" style="font-size:8px;" data-remove="${entry.id}" title="Remove"></button>`;
-                        const $tag = $(`
-                            <span class="badge bg-primary d-inline-flex align-items-center gap-1 px-2 py-1 fs-6"
-                                    data-id="${entry.id}" style="cursor:default; max-width:300px; white-space:normal; text-align:left;">
-                                <span style="font-size:11px; line-height:1.3;">${entry.text}</span>
-                                ${removeButton}
-                            </span>`);
-                        $tags.append($tag);
+                    if (!selectedEntries.some(e => String(e.id) === idStr)) {
+                        selectedEntries.push({ id: idStr, text: entry.text });
                     }
                 });
+                renderStockTags();
             }
+
+            let modalCurrentPage = 1;
+            const modalPageSize = 10;
+            let modalSearchQuery = '';
+
+            function parseEntryText(text) {
+                const parts = (text || '').split('|').map(p => p.trim());
+                if (parts.length >= 4) {
+                    return {
+                        se_no: parts[0] || '-',
+                        art_no: parts[1] || '-',
+                        name: parts[2] || '-',
+                        qty: parts[3] ? parts[3].replace(/^Qty:\s*/i, '') : '-'
+                    };
+                } else if (parts.length === 3) {
+                    return {
+                        se_no: parts[0] || '-',
+                        art_no: '-',
+                        name: parts[1] || '-',
+                        qty: parts[2] ? parts[2].replace(/^Qty:\s*/i, '') : '-'
+                    };
+                } else if (parts.length === 2) {
+                    return {
+                        se_no: parts[0] || '-',
+                        art_no: '-',
+                        name: parts[1] || '-',
+                        qty: '-'
+                    };
+                }
+                return {
+                    se_no: text || '-',
+                    art_no: '-',
+                    name: '-',
+                    qty: '-'
+                };
+            }
+
+            function renderModalTable() {
+                const $tbody = $('#modal-stock-entries-tbody');
+                const $pagination = $('#modal-pagination-list');
+                const $summary = $('#modal-pagination-summary');
+                const $badge = $('#modal-total-entries-badge');
+                
+                $badge.text(selectedEntries.length);
+
+                let filtered = selectedEntries;
+                if (modalSearchQuery.trim() !== '') {
+                    const q = modalSearchQuery.toLowerCase();
+                    filtered = selectedEntries.filter(e => (e.text || '').toLowerCase().includes(q));
+                }
+
+                const totalItems = filtered.length;
+                const totalPages = Math.ceil(totalItems / modalPageSize) || 1;
+                if (modalCurrentPage > totalPages) modalCurrentPage = totalPages;
+                if (modalCurrentPage < 1) modalCurrentPage = 1;
+
+                const startIdx = (modalCurrentPage - 1) * modalPageSize;
+                const pageItems = filtered.slice(startIdx, startIdx + modalPageSize);
+
+                $tbody.empty();
+                if (pageItems.length === 0) {
+                    $tbody.append('<tr><td colspan="6" class="text-center text-muted py-4">No matching stock entries found.</td></tr>');
+                } else {
+                    pageItems.forEach((entry, idx) => {
+                        const parsed = parseEntryText(entry.text);
+                        const rowNo = startIdx + idx + 1;
+                        const removeBtn = isFgConverted ? '' : `<button type="button" class="btn btn-outline-danger btn-sm p-1 rounded-circle modal-remove-btn" data-remove="${entry.id}" title="Remove" style="width:26px;height:26px;line-height:1;"><i class="ri-delete-bin-line" style="font-size:13px;"></i></button>`;
+                        
+                        $tbody.append(`
+                            <tr>
+                                <td class="text-center fw-bold text-muted">${rowNo}</td>
+                                <td class="text-center fw-bold text-primary">${parsed.se_no}</td>
+                                <td class="text-center fw-semibold">${parsed.art_no}</td>
+                                <td>${parsed.name}</td>
+                                <td class="text-center"><span class="badge bg-success-subtle text-success px-2 py-1 font-monospace">${parsed.qty}</span></td>
+                                <td class="text-center">${removeBtn}</td>
+                            </tr>
+                        `);
+                    });
+                }
+
+                const endIdx = Math.min(startIdx + modalPageSize, totalItems);
+                $summary.text(totalItems > 0 ? `Showing ${startIdx + 1} to ${endIdx} of ${totalItems} entries` : 'Showing 0 entries');
+
+                $pagination.empty();
+                if (totalPages > 1) {
+                    $pagination.append(`
+                        <li class="page-item ${modalCurrentPage === 1 ? 'disabled' : ''}">
+                            <a class="page-link py-1 px-2 modal-page-link" href="#" data-page="${modalCurrentPage - 1}">Prev</a>
+                        </li>
+                    `);
+
+                    let startPage = Math.max(1, modalCurrentPage - 2);
+                    let endPage = Math.min(totalPages, modalCurrentPage + 2);
+                    if (startPage > 1) {
+                        $pagination.append(`<li class="page-item"><a class="page-link py-1 px-2 modal-page-link" href="#" data-page="1">1</a></li>`);
+                        if (startPage > 2) $pagination.append(`<li class="page-item disabled"><span class="page-link py-1 px-2">...</span></li>`);
+                    }
+
+                    for (let p = startPage; p <= endPage; p++) {
+                        $pagination.append(`
+                            <li class="page-item ${p === modalCurrentPage ? 'active' : ''}">
+                                <a class="page-link py-1 px-2 modal-page-link" href="#" data-page="${p}">${p}</a>
+                            </li>
+                        `);
+                    }
+
+                    if (endPage < totalPages) {
+                        if (endPage < totalPages - 1) $pagination.append(`<li class="page-item disabled"><span class="page-link py-1 px-2">...</span></li>`);
+                        $pagination.append(`<li class="page-item"><a class="page-link py-1 px-2 modal-page-link" href="#" data-page="${totalPages}">${totalPages}</a></li>`);
+                    }
+
+                    $pagination.append(`
+                        <li class="page-item ${modalCurrentPage === totalPages ? 'disabled' : ''}">
+                            <a class="page-link py-1 px-2 modal-page-link" href="#" data-page="${modalCurrentPage + 1}">Next</a>
+                        </li>
+                    `);
+                }
+            }
+
+            $(document).on('click', '#btn-open-stock-modal', function() {
+                modalCurrentPage = 1;
+                modalSearchQuery = '';
+                $('#modal-stock-entry-search').val('');
+                renderModalTable();
+                $('#allStockEntriesModal').modal('show');
+            });
+
+            $(document).on('input', '#modal-stock-entry-search', function() {
+                modalSearchQuery = $(this).val();
+                modalCurrentPage = 1;
+                renderModalTable();
+            });
+
+            $(document).on('click', '.modal-page-link', function(e) {
+                e.preventDefault();
+                const page = parseInt($(this).data('page'));
+                if (page && page !== modalCurrentPage) {
+                    modalCurrentPage = page;
+                    renderModalTable();
+                }
+            });
+
+            $(document).on('click', '.modal-remove-btn', function() {
+                const id = $(this).data('remove');
+                removeTag(id);
+                renderModalTable();
+            });
 
             if (selectedIds.length > 0) {
                 const jobCardId = '{{ $jobCard ? $jobCard->id : "" }}';
@@ -3193,7 +3430,7 @@
                     }
                 }
 
-                const isAllowed = (catId == 1) || (artName && /BUTTONS|LABEL/i.test(artName)) || isCanvas;
+                const isAllowed = isCanvas ? true : (catId == 1);
                 const currentArtInfo = currentArtData.find(d => String(d.art_no || '').replace(/\s+/g, '') === String(art || '').replace(/\s+/g, ''));
                 const grnImageKey = Object.keys(grnImageMap).find(k => String(k).replace(/\s+/g, '') === String(art || '').replace(/\s+/g, ''));
                 const grnImageName = currentArtInfo?.grn_image || (grnImageKey ? grnImageMap[grnImageKey].image : '');
@@ -3227,7 +3464,10 @@
                 //     existingImagesHtml += '</div>';
                 // }
                 const existingImagesHtml = renderArtImagesHtml(art);
-                headHtml += `<th colspan="2" class="bg-light">
+                const artKey = String(art || '').trim();
+                const actualArtKey = String(actualArt || '').trim();
+
+                headHtml += `<th colspan="2" class="bg-light fabric-col-cell fabric-head-col" data-art="${artKey}" data-actual-art="${actualArtKey}">
                                 <div class="p-2">
                                     <label class="small text-primary fw-bold">Image</label>
                                     ${existingImagesHtml}
@@ -3241,7 +3481,7 @@
                                     <input type="hidden" name="fabrics[${index}][grn_image]" value="${grnImageName || ''}">
                                 </div>
                             </th>`;
-                            artRow += `<td class="fw-bold">ART NO</td><td>
+                            artRow += `<td class="fw-bold fabric-col-cell" data-art="${artKey}" data-actual-art="${actualArtKey}">ART NO</td><td class="fabric-col-cell" data-art="${artKey}" data-actual-art="${actualArtKey}">
                                 <input type="hidden" name="fabrics[${index}][art_no]" value="${art}">
                                 <input type="hidden" name="fabrics[${index}][stock_entry_id]" value="${currentArtInfo?.stock_entry_id || ''}">
                                 <input type="text" class="form-control form-control-sm text-center art-no-input" value="${actualArt}" readonly>
@@ -3292,14 +3532,14 @@
                 @foreach($fabricSizes as $fs)
                     widthOptions += `<option value="{{ $fs->id }}" ${vWidth == '{{ $fs->id }}' ? 'selected' : ''}>{{ $fs->width }}</option>`;
                 @endforeach
-                widthRow += `<td class="fw-bold">WIDTH</td><td><select name="fabrics[${index}][width]" class="form-select form-select-sm width-input text-center" data-art="${art}" ${isTaskReadOnly}>${widthOptions}</select></td>`;
+                widthRow += `<td class="fw-bold fabric-col-cell" data-art="${artKey}" data-actual-art="${actualArtKey}">WIDTH</td><td class="fabric-col-cell" data-art="${artKey}" data-actual-art="${actualArtKey}"><select name="fabrics[${index}][width]" class="form-select form-select-sm width-input text-center" data-art="${art}" ${isTaskReadOnly}>${widthOptions}</select></td>`;
 
                 /*if (sizes.length > 0) {
                     setTimeout(() => renderConsumptionTable(art, globalActiveSizes, []), 100);
                 } */
 
-                mtrRow += `<td class="fw-bold">ISSUED METERS</td>
-                    <td>
+                mtrRow += `<td class="fw-bold fabric-col-cell" data-art="${artKey}" data-actual-art="${actualArtKey}">ISSUED METERS</td>
+                    <td class="fabric-col-cell" data-art="${artKey}" data-actual-art="${actualArtKey}">
                         <div class="input-group input-group-sm">
                             <input type="text" name="fabrics[${index}][mtr]" class="form-control form-control-sm text-center mtr-input" data-art="${art}" value="${vMtr}" readonly>
                             <button type="button" class="btn btn-outline-primary sync-mtr-btn" data-art="${art}" title="Sync from Matrix"><i class="ri ri-refresh-line"></i></button>
@@ -3315,8 +3555,8 @@
                     <option value="IN" ${String(vInOut).toUpperCase() === 'IN' ? 'selected' : ''}>IN</option>
                     <option value="OUT" ${String(vInOut).toUpperCase() === 'OUT' ? 'selected' : ''}>OUT</option>
                 `;
-                inOutRow += `<td class="fw-bold">IN/OUT</td><td><select name="fabrics[${index}][in_out]" class="form-select form-select-sm text-center in-out-input" data-art="${art}" ${isFgConverted ? 'disabled' : ''}>${inOutOptions}</select></td>`;
-                nPattiRow += `<td class="fw-bold">N.PATTI</td><td><input type="text" name="fabrics[${index}][n_patti]" class="form-control form-control-sm text-center n-patti-input" data-art="${art}" value="${vNPatti}" ${isTaskReadOnly}></td>`;
+                inOutRow += `<td class="fw-bold fabric-col-cell" data-art="${artKey}" data-actual-art="${actualArtKey}">IN/OUT</td><td class="fabric-col-cell" data-art="${artKey}" data-actual-art="${actualArtKey}"><select name="fabrics[${index}][in_out]" class="form-select form-select-sm text-center in-out-input" data-art="${art}" ${isFgConverted ? 'disabled' : ''}>${inOutOptions}</select></td>`;
+                nPattiRow += `<td class="fw-bold fabric-col-cell" data-art="${artKey}" data-actual-art="${actualArtKey}">N.PATTI</td><td class="fabric-col-cell" data-art="${artKey}" data-actual-art="${actualArtKey}"><input type="text" name="fabrics[${index}][n_patti]" class="form-control form-control-sm text-center n-patti-input" data-art="${art}" value="${vNPatti}" ${isTaskReadOnly}></td>`;
 
 
 
@@ -3477,8 +3717,8 @@
                     sizeTableHtml = `<div class="small text-muted p-1">Generate matrix first to see sizes</div>`;
                 }
 
-                sleeveQtyRow += `<td class="fw-bold bg-light" style="vertical-align: middle;">CONSUMPTION<br><span class="badge bg-secondary uom-label" data-art="${art}">${uom}</span></td>
-                    <td class="p-0">${sizeTableHtml}</td>`;
+                sleeveQtyRow += `<td class="fw-bold bg-light fabric-col-cell" data-art="${artKey}" data-actual-art="${actualArtKey}" style="vertical-align: middle;">CONSUMPTION<br><span class="badge bg-secondary uom-label" data-art="${art}">${uom}</span></td>
+                    <td class="p-0 fabric-col-cell" data-art="${artKey}" data-actual-art="${actualArtKey}">${sizeTableHtml}</td>`;
 
 
             });
@@ -3492,9 +3732,57 @@
                 $tbody.append(nPattiRow + '</tr>');
             }
             $tbody.append(sleeveQtyRow + '</tr>');
-            $('.select2-size-multi').select2({ placeholder: 'Select sizes', allowClear: true });
+            if ($('.select2-size-multi').length <= 15) {
+                $('.select2-size-multi').select2({ placeholder: 'Select sizes', allowClear: true });
+            } else {
+                $('.select2-size-multi').slice(0, 10).select2({ placeholder: 'Select sizes', allowClear: true });
+                $(document).on('focus click mouseenter', '.select2-size-multi:not(.select2-hidden-accessible)', function() {
+                    $(this).select2({ placeholder: 'Select sizes', allowClear: true });
+                });
+            }
             if (typeof updateLayMarkSleeveOptions === 'function') updateLayMarkSleeveOptions();
+            if (typeof applyFabricSearchFilter === 'function') applyFabricSearchFilter();
         }
+
+        function applyFabricSearchFilter() {
+            const q = ($('#fabric-details-search').val() || '').toLowerCase().trim();
+            const $headCols = $('.fabric-head-col');
+            const totalCols = $headCols.length;
+
+            if (!q) {
+                $('.fabric-col-cell').show();
+                $('#fabric-search-badge').hide();
+                return;
+            }
+
+            let matchedCount = 0;
+            $headCols.each(function() {
+                const art = String($(this).data('art') || '').toLowerCase();
+                const actualArt = String($(this).data('actual-art') || '').toLowerCase();
+                const artAttr = $(this).attr('data-art');
+                const matches = art.includes(q) || actualArt.includes(q);
+
+                if (matches) {
+                    matchedCount++;
+                    $(`.fabric-col-cell[data-art="${artAttr}"]`).show();
+                } else {
+                    $(`.fabric-col-cell[data-art="${artAttr}"]`).hide();
+                }
+            });
+
+            $('#fabric-search-badge')
+                .show()
+                .text(`${matchedCount} of ${totalCols} Shown`);
+        }
+
+        $(document).on('input', '#fabric-details-search', function() {
+            applyFabricSearchFilter();
+        });
+
+        $(document).on('click', '#clear-fabric-search', function() {
+            $('#fabric-details-search').val('');
+            applyFabricSearchFilter();
+        });
 
         $(document).on('click', '.add-lay-mark-btn', function() {
             const index = $(this).data('index');
@@ -4748,6 +5036,7 @@
         @endif
     });
 </script>
+
 <style>
     input::-webkit-outer-spin-button,
     input::-webkit-inner-spin-button {

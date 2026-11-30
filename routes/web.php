@@ -43,6 +43,7 @@ use App\Http\Controllers\OldSalesInvoiceController;
 use App\Http\Controllers\CreditNoteController;
 use App\Http\Controllers\JobCardEntryController;
 use App\Http\Controllers\ProductionController;
+use App\Http\Controllers\SwatchController;
 use App\Http\Controllers\BillingController;
 use App\Http\Controllers\PaymentController;
 use App\Http\Controllers\TaskManagementController;
@@ -454,6 +455,15 @@ Route::middleware(['auth.admin', 'auth.session', 'role.active', 'employee.active
     Route::get('purchase_invoices/print/{id}', [PurchaseInvoiceController::class, 'print']);
     Route::delete('purchase_invoices/delete-charge/{id}', [PurchaseInvoiceController::class, 'deleteCharge']);
 
+    /* Swatch Management (Under Purchase) */
+    Route::get('swatches', [SwatchController::class, 'index'])->name('swatches.index');
+    Route::match(['GET', 'POST'], 'swatches/add/{id?}', [SwatchController::class, 'add'])->name('swatches.add');
+    Route::get('swatches/view/{id}', [SwatchController::class, 'show'])->name('swatches.view');
+    Route::match(['GET', 'POST'], 'swatches/issue/{id?}', [SwatchController::class, 'issue'])->name('swatches.issue');
+    Route::match(['GET', 'POST'], 'swatches/scan', [SwatchController::class, 'scan'])->name('swatches.scan');
+    Route::match(['GET', 'POST'], 'swatches/return/{id?}', [SwatchController::class, 'returnSwatch'])->name('swatches.return');
+    Route::get('swatches/exceptions', [SwatchController::class, 'exceptions'])->name('swatches.exceptions');
+
     /* Raw Material Category */
     Route::get('store_categories', [StoreCategoryController::class, 'index']);
     Route::match(['GET', 'POST'], 'store_categories/add/{id?}', [StoreCategoryController::class, 'add']);
@@ -709,6 +719,7 @@ Route::middleware(['auth.admin', 'auth.session', 'role.active', 'employee.active
     Route::get('job_card_entries/print-label-square/{id}', [JobCardEntryController::class, 'printLabelSquare'])->name('job_card_entries.print_label_square');
     Route::get('job_card_entries/get-sizes/{id}', [JobCardEntryController::class, 'getSizes'])->name('job_card_entries.get_sizes');
     Route::get('job_card_entries/barcode-matrix/{id}', [JobCardEntryController::class, 'barcodeMatrix'])->name('job_card_entries.barcode_matrix');
+    Route::get('job_card_entries/batch-print/{id}', [JobCardEntryController::class, 'batchPrintLabels'])->name('job_card_entries.batch_print_label');
     Route::get('job_card_entries/barcode-preview/{id}', [JobCardEntryController::class, 'barcodePreview'])->name('job_card_entries.barcode_preview');
     Route::get('job_card_entries/additional-qty/{id}', [JobCardEntryController::class, 'additional_qty'])->name('job_card_entries.additional_qty');
     Route::get('job_card_entries/additional-qty-history/{id}', [JobCardEntryController::class, 'additionalQtyHistory'])->name('job_card_entries.additional_qty_history');

@@ -30,6 +30,75 @@
                 </div>
             </div>
 
+            <!-- Quick Batch Print by Size & Sleeve -->
+            <div class="card border-0 shadow-sm overflow-hidden mb-4" style="background: linear-gradient(135deg, #f8f9fa 0%, #eef1f5 100%); border-left: 5px solid #696cff !important;">
+                <div class="card-header bg-white py-3 border-bottom d-flex justify-content-between align-items-center">
+                    <div>
+                        <h5 class="mb-1 text-primary fw-bold">
+                            <i class="ri ri-printer-cloud-line me-2"></i> Batch Print Barcodes by Size & Sleeve
+                        </h5>
+                        <p class="text-muted small mb-0">Select Size and Sleeve to continuously print labels for all matching Art Numbers in this Job Card in a single roll / stream.</p>
+                    </div>
+                    <span class="badge bg-label-primary px-3 py-2 fw-bold" id="batchMatchedBadge">
+                        Select options below
+                    </span>
+                </div>
+                <div class="card-body p-4 bg-white">
+                    <div class="row g-3 align-items-end">
+                        <div class="col-md-3">
+                            <label class="form-label fw-bold text-dark small mb-1"><i class="ri ri-t-shirt-line me-1 text-primary"></i> Select Size</label>
+                            <select id="batchSizeSelect" class="form-select form-select-md border-primary shadow-none">
+                                <option value="All">-- All Sizes --</option>
+                                @foreach($availableSizes ?? [] as $sz)
+                                    <option value="{{ $sz }}">Size: {{ $sz }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label fw-bold text-dark small mb-1"><i class="ri ri-shirt-line me-1 text-primary"></i> Select Sleeve</label>
+                            <select id="batchSleeveSelect" class="form-select form-select-md border-primary shadow-none">
+                                <option value="All">-- All Sleeves --</option>
+                                @if(!empty($hasFs))
+                                    <option value="F/S" selected>FULL SLEEVE (F/S)</option>
+                                @endif
+                                @if(!empty($hasHs))
+                                    <option value="H/S" {{ empty($hasFs) ? 'selected' : '' }}>HALF SLEEVE (H/S)</option>
+                                @endif
+                            </select>
+                        </div>
+                        <div class="col-md-2">
+                            <label class="form-label fw-bold text-dark small mb-1"><i class="ri ri-file-copy-2-line me-1 text-primary"></i> Print Quantity</label>
+                            <select id="batchQtyModeSelect" class="form-select form-select-md shadow-none">
+                                <option value="matrix_qty" selected>Exact Matrix Qty</option>
+                                <option value="single">1 Label Per Art No</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label fw-bold text-dark small mb-1 d-block"><i class="ri ri-printer-line me-1 text-primary"></i> Action (Click to Print Continuous Roll)</label>
+                            <div class="btn-group w-100 shadow-sm" role="group">
+                                <button type="button" class="btn btn-warning fw-bold batch-print-btn" data-format="square" title="Print 45x45 Square Sticker Roll (Image 2 format)">
+                                    <i class="ri ri-layout-grid-line me-1"></i> 45x45 STICKER
+                                </button>
+                                <button type="button" class="btn btn-primary fw-bold batch-print-btn" data-format="tag" title="Print 45x85 Price Tag">
+                                    <i class="ri ri-price-tag-3-line me-1"></i> TAG
+                                </button>
+                                <button type="button" class="btn btn-info fw-bold batch-print-btn" data-format="sticker" title="Print 50x70 Price Sticker">
+                                    <i class="ri ri-sticky-note-line me-1"></i> STICKER
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="batchInfoAlert" class="mt-3 p-2 px-3 rounded-2 bg-light border border-info border-dashed d-flex align-items-center justify-content-between" style="display: none !important;">
+                        <div>
+                            <i class="ri ri-information-line text-info me-2 fs-5"></i>
+                            <span id="batchInfoText" class="fw-semibold text-dark small"></span>
+                        </div>
+                        <span class="badge bg-success" id="batchTotalLabelsBadge"></span>
+                    </div>
+                </div>
+            </div>
+
             @foreach($fabrics as $fabric)
             @php 
                 $issueItem = $fabric['issueItem'];
@@ -201,6 +270,88 @@ document.addEventListener('DOMContentLoaded', function() {
     if (currentFabric) {
         currentFabric.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
+
+    const matrixSummary = @json($matrixSummary ?? []);
+    const batchPrintBaseUrl = "{{ route('job_card_entries.batch_print_label', $jobCard->id) }}";
+
+    function updateBatchSummary() {
+        const sizeSelect = document.getElementById('batchSizeSelect');
+        const sleeveSelect = document.getElementById('batchSleeveSelect');
+        const qtyModeSelect = document.getElementById('batchQtyModeSelect');
+
+        if (!sizeSelect || !sleeveSelect) return;
+
+        const size = sizeSelect.value;
+        const sleeve = sleeveSelect.value;
+        const qtyMode = qtyModeSelect ? qtyModeSelect.value : 'matrix_qty';
+
+        let totalArts = 0;
+        let totalPieces = 0;
+
+        for (const [sz, data] of Object.entries(matrixSummary)) {
+            if (size !== 'All' && size !== sz) continue;
+
+            if (sleeve === 'F/S' || sleeve === 'All') {
+                totalArts += data.FS || 0;
+                totalPieces += data.qty_fs || 0;
+            }
+            if (sleeve === 'H/S' || sleeve === 'All') {
+                totalArts += data.HS || 0;
+                totalPieces += data.qty_hs || 0;
+            }
+        }
+
+        const badge = document.getElementById('batchMatchedBadge');
+        const infoAlert = document.getElementById('batchInfoAlert');
+        const infoText = document.getElementById('batchInfoText');
+        const totalBadge = document.getElementById('batchTotalLabelsBadge');
+
+        const totalLabelsToPrint = (qtyMode === 'single') ? totalArts : totalPieces;
+
+        if (totalArts > 0) {
+            if (badge) {
+                badge.className = 'badge bg-label-success px-3 py-2 fw-bold';
+                badge.innerHTML = `<i class="ri-check-line me-1"></i> ${totalArts} Art No(s) Matched`;
+            }
+            if (infoAlert) infoAlert.style.setProperty('display', 'flex', 'important');
+            if (infoText) {
+                infoText.innerHTML = `Ready to print <strong>${totalArts} Art Numbers</strong> for Size: <strong>${size}</strong>, Sleeve: <strong>${sleeve}</strong>.`;
+            }
+            if (totalBadge) totalBadge.innerHTML = `${totalLabelsToPrint} Continuous Labels`;
+        } else {
+            if (badge) {
+                badge.className = 'badge bg-label-warning px-3 py-2 fw-bold';
+                badge.innerHTML = `0 Matched`;
+            }
+            if (infoAlert) infoAlert.style.setProperty('display', 'flex', 'important');
+            if (infoText) {
+                infoText.innerHTML = `No matching Art Numbers found for Size: <strong>${size}</strong>, Sleeve: <strong>${sleeve}</strong>.`;
+            }
+            if (totalBadge) totalBadge.innerHTML = `0 Labels`;
+        }
+    }
+
+    document.querySelectorAll('.batch-print-btn').forEach(btn => {
+        btn.addEventListener('click', function() {
+            const format = this.getAttribute('data-format') || 'square';
+            const size = document.getElementById('batchSizeSelect').value;
+            const sleeve = document.getElementById('batchSleeveSelect').value;
+            const qtyMode = document.getElementById('batchQtyModeSelect').value;
+
+            const url = `${batchPrintBaseUrl}?size=${encodeURIComponent(size)}&sleeve=${encodeURIComponent(sleeve)}&format=${encodeURIComponent(format)}&qty_mode=${encodeURIComponent(qtyMode)}`;
+            window.open(url, '_blank');
+        });
+    });
+
+    const sizeEl = document.getElementById('batchSizeSelect');
+    const slvEl = document.getElementById('batchSleeveSelect');
+    const qtyEl = document.getElementById('batchQtyModeSelect');
+
+    if (sizeEl) sizeEl.addEventListener('change', updateBatchSummary);
+    if (slvEl) slvEl.addEventListener('change', updateBatchSummary);
+    if (qtyEl) qtyEl.addEventListener('change', updateBatchSummary);
+
+    updateBatchSummary();
 });
 </script>
 

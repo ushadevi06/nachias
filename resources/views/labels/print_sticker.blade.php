@@ -45,24 +45,49 @@
 
         html, body {
             width: {{ $width }}mm;
-            height: {{ $height }}mm;
             margin: 0;
             padding: 0;
             font-family: 'Open Sans', Arial, Helvetica, sans-serif;
             font-weight: 500;
             background-color: white;
             color: black;
-            overflow: hidden;
         }
 
         .page-container {
             width: {{ $width }}mm;
             height: {{ $height }}mm;
+            max-height: {{ $height }}mm;
             position: relative;
             background-color: white;
             border: none;
             box-sizing: border-box;
             overflow: hidden;
+            page-break-inside: avoid;
+            break-inside: avoid;
+        }
+        .page-container:not(:last-child) {
+            page-break-after: always;
+            break-after: page;
+        }
+
+        @media print {
+            html, body {
+                width: {{ $width }}mm;
+                margin: 0 !important;
+                padding: 0 !important;
+            }
+            .page-container {
+                page-break-inside: avoid !important;
+                break-inside: avoid !important;
+            }
+            .page-container:not(:last-child) {
+                page-break-after: always !important;
+                break-after: page !important;
+            }
+            .page-container:last-child {
+                page-break-after: auto !important;
+                break-after: auto !important;
+            }
         }
 
         /* Helpers */
