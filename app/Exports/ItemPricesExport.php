@@ -38,6 +38,12 @@ class ItemPricesExport implements FromCollection, WithHeadings, WithMapping, Sho
             $sz = strtolower(trim((string)$bm->size));
             $sl = strtolower(trim((string)$bm->sleeve_type));
             $bmMap[$art . '|' . $sz . '|' . $sl] = $bm->barcode_no;
+
+            // Also map normalized key (without hyphen/space) for resilient lookup
+            $normArt = str_replace([' ', '-'], '', $art);
+            if (!isset($bmMap[$normArt . '|' . $sz . '|' . $sl])) {
+                $bmMap[$normArt . '|' . $sz . '|' . $sl] = $bm->barcode_no;
+            }
         }
 
         // 2. Fetch prices ordered by effective_from desc, id desc (picks latest price if revisions exist)
@@ -104,27 +110,34 @@ class ItemPricesExport implements FromCollection, WithHeadings, WithMapping, Sho
 
                 // Barcode resolution: 1. BarcodeMaster, 2. Auto-generate
                 $lookupKey = strtolower($artNo) . '|' . strtolower($sz) . '|' . $sleeveTypeShort;
+                $normLookupKey = str_replace([' ', '-'], '', strtolower($artNo)) . '|' . strtolower($sz) . '|' . $sleeveTypeShort;
 
                 if (!empty($artNo) && isset($bmMap[$lookupKey])) {
                     $barcode = $bmMap[$lookupKey];
+                } elseif (!empty($artNo) && isset($bmMap[$normLookupKey])) {
+                    $barcode = $bmMap[$normLookupKey];
                 } else {
                     if (empty($artNo)) {
                         $barcode = '-';
                     } else {
-                        $hasAlpha = preg_match('/[a-zA-Z]/', $artNo);
-                        $matchesExistingPattern = preg_match('/^([a-zA-Z]*)(\d+)(?:-(\d+))?$/', $artNo);
+                        $formattedSize = str_pad(trim((string)$sz), 2, '0', STR_PAD_LEFT);
 
-                        if ($hasAlpha && !$matchesExistingPattern) {
+                        // Case 1: Numeric base design pattern (e.g. CF10227-4, 10227-1, CF10189-2)
+                        if (preg_match('/^([a-zA-Z]*)(\d{3,})(?:-(\d+))?$/', trim($artNo), $matches)) {
+                            $numericBase = $matches[2];
+                            $suffix = $matches[3] ?? '1';
+                            $formattedSuffix = str_pad((string)(int)$suffix, 2, '0', STR_PAD_LEFT);
+                            $barcode = 'BC' . $numericBase . $formattedSuffix . $formattedSize . $sleeveCode;
+                        } elseif (preg_match('/^([a-zA-Z\s]+)(?:-|_\s*)?(\d{1,2})$/', trim($artNo), $matches)) {
+                            // Case 2: Named design with suffix (e.g. DOBBY-1, DOBBY-01, DOBBY-2, DOBBY-02) -> pads to 01, 02
+                            $textPrefix = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $matches[1]));
+                            $formattedSuffix = str_pad((string)(int)$matches[2], 2, '0', STR_PAD_LEFT);
+                            $barcode = 'BC' . $textPrefix . $formattedSuffix . $formattedSize . $sleeveCode;
+                        } else {
+                            // Case 3: Other string designs (e.g. SNOW FALL 010, OXFORD)
                             $cleanedArtNo = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $artNo));
                             $cleanSize = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $sz));
                             $barcode = 'BC' . $cleanedArtNo . $cleanSize . $sleeveCode;
-                        } else {
-                            preg_match('/([a-zA-Z]*)(\d+)(?:-(\d+))?/', $artNo, $matches);
-                            $numericBase = $matches[2] ?? '';
-                            $suffix = $matches[3] ?? '1';
-                            $formattedSuffix = str_pad((string)(int)$suffix, 2, '0', STR_PAD_LEFT);
-                            $formattedSize = str_pad(trim((string)$sz), 2, '0', STR_PAD_LEFT);
-                            $barcode = 'BC' . $numericBase . $formattedSuffix . $formattedSize . $sleeveCode;
                         }
                     }
                 }

@@ -851,7 +851,7 @@
                                 </div>
                                 <div class="d-flex align-items-center gap-2" style="max-width: 380px;">
                                     <div class="input-group input-group-sm">
-                                        <span class="input-group-text bg-light"><i class="ri-search-line"></i></span>
+                                        <span class="input-group-text bg-light"><i class="ri ri-search-line"></i></span>
                                         <input type="text" id="fabric-details-search" class="form-control" placeholder="Search Art No (e.g. CF21422-1)...">
                                         <button class="btn btn-outline-secondary" type="button" id="clear-fabric-search" title="Clear search"><i class="ri-close-line"></i></button>
                                     </div>
@@ -1077,7 +1077,7 @@
                 <div class="modal-body p-3">
                     <div class="d-flex justify-content-between align-items-center mb-3">
                         <div class="input-group input-group-sm" style="max-width: 350px;">
-                            <span class="input-group-text bg-light"><i class="ri-search-line"></i></span>
+                            <span class="input-group-text bg-light"><i class="ri ri-search-line"></i></span>
                             <input type="text" id="modal-stock-entry-search" class="form-control" placeholder="Search by Stock No, Art No, or Material...">
                         </div>
                         <span class="badge bg-label-primary px-3 py-2" id="modal-filtered-info" style="font-size: 11px;">10 per page</span>
@@ -2220,7 +2220,7 @@
                     pageItems.forEach((entry, idx) => {
                         const parsed = parseEntryText(entry.text);
                         const rowNo = startIdx + idx + 1;
-                        const removeBtn = isFgConverted ? '' : `<button type="button" class="btn btn-outline-danger btn-sm p-1 rounded-circle modal-remove-btn" data-remove="${entry.id}" title="Remove" style="width:26px;height:26px;line-height:1;"><i class="ri-delete-bin-line" style="font-size:13px;"></i></button>`;
+                        const removeBtn = isFgConverted ? '' : `<button type="button" class="btn btn-outline-danger btn-sm p-1 rounded-circle modal-remove-btn" data-remove="${entry.id}" title="Remove" style="width:26px;height:26px;line-height:1;"><i class="ri ri-delete-bin-line" style="font-size:13px;"></i></button>`;
                         
                         $tbody.append(`
                             <tr>

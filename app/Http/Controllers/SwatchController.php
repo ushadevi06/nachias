@@ -3,54 +3,373 @@
 namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
+use App\Models\SwatchSeason;
+use App\Models\Brand;
+use App\Models\Style;
+use App\Models\SizeRatio;
+use App\Models\User;
+use App\Models\ItemPrice;
+use App\Models\RawMaterial;
+use App\Models\Swatch;
+use App\Models\SwatchItem;
 
 class SwatchController extends Controller
 {
     /**
-     * Swatch List & Dashboard View (Standard ERP View)
+     * Swatch List & Dashboard View (Fits / Master DataTable Pattern)
      */
     public function index(Request $request)
     {
-        $stats = [
-            'total_generated'    => 1280,
-            'assigned_to_sales'  => 1042,
-            'in_prod_with_swatch'=> 198,
-            'in_prod_no_swatch'  => 32,
-            'returned_by_sales'  => 810,
-            'closed'             => 778,
-            'open_with_sales'    => 232,
-        ];
+        if ($request->ajax()) {
+            $query = Swatch::with(['brand', 'season', 'receiver', 'issuer', 'items']);
 
-        $brandSummary = [
-            ['brand' => 'Deal', 'generated' => 220, 'assigned' => 182, 'in_prod_swatch' => 34, 'in_prod_no_swatch' => 6, 'returned' => 143, 'open' => 39],
-            ['brand' => 'Formal', 'generated' => 340, 'assigned' => 275, 'in_prod_swatch' => 56, 'in_prod_no_swatch' => 10, 'returned' => 210, 'open' => 65],
-            ['brand' => 'Whites', 'generated' => 160, 'assigned' => 128, 'in_prod_swatch' => 22, 'in_prod_no_swatch' => 5, 'returned' => 96, 'open' => 32],
-            ['brand' => 'Bravo', 'generated' => 320, 'assigned' => 262, 'in_prod_swatch' => 46, 'in_prod_no_swatch' => 8, 'returned' => 201, 'open' => 61],
-            ['brand' => 'Dhoti Core', 'generated' => 240, 'assigned' => 195, 'in_prod_swatch' => 40, 'in_prod_no_swatch' => 3, 'returned' => 160, 'open' => 35],
-        ];
+            if ($request->filled('season_code')) {
+                $query->where('season_code', $request->season_code);
+            }
 
-        $swatchList = [
-            ['id' => 1, 's_no' => 1, 'season_code' => 'B10', 'brand' => 'Formal', 'art_no' => 'CF31050-1', 'mrp' => 795, 'material_name' => 'Poly Cotton', 'swatch_status' => 'Assigned to Sales', 'prod_status' => 'In Production', 'stock_meters' => '1,250.00 m', 'est_shirts' => '1,042', 'sales_person' => 'Sivaraman', 'return_status' => '-'],
-            ['id' => 2, 's_no' => 2, 'season_code' => 'B10', 'brand' => 'Formal', 'art_no' => 'CF31050-2', 'mrp' => 795, 'material_name' => 'Poly Cotton', 'swatch_status' => 'Assigned to Sales', 'prod_status' => 'In Production', 'stock_meters' => '1,240.00 m', 'est_shirts' => '1,033', 'sales_person' => 'Sivaraman', 'return_status' => '-'],
-            ['id' => 3, 's_no' => 3, 'season_code' => 'B10', 'brand' => 'Formal', 'art_no' => 'CF31053-1', 'mrp' => 645, 'material_name' => 'Poly Cotton', 'swatch_status' => 'Assigned to Sales', 'prod_status' => 'In Production', 'stock_meters' => '980.00 m', 'est_shirts' => '817', 'sales_person' => 'Sivaraman', 'return_status' => '-'],
-            ['id' => 4, 's_no' => 4, 'season_code' => 'B10', 'brand' => 'Formal', 'art_no' => 'CF31053-2', 'mrp' => 645, 'material_name' => 'Poly Cotton', 'swatch_status' => 'Assigned to Sales', 'prod_status' => 'In Production', 'stock_meters' => '985.00 m', 'est_shirts' => '821', 'sales_person' => 'Ramesh', 'return_status' => '-'],
-            ['id' => 5, 's_no' => 5, 'season_code' => 'C20', 'brand' => 'Formal', 'art_no' => 'CF31060-2', 'mrp' => 645, 'material_name' => 'Poly Cotton', 'swatch_status' => 'In Production (No Swatch)', 'prod_status' => 'In Production', 'stock_meters' => '1,100.00 m', 'est_shirts' => '917', 'sales_person' => '-', 'return_status' => '-'],
-            ['id' => 6, 's_no' => 6, 'season_code' => 'C20', 'brand' => 'Formal', 'art_no' => 'CF31060-3', 'mrp' => 645, 'material_name' => 'Poly Cotton', 'swatch_status' => 'Assigned to Sales', 'prod_status' => 'In Production', 'stock_meters' => '1,020.00 m', 'est_shirts' => '850', 'sales_person' => 'Ramesh', 'return_status' => '-'],
-            ['id' => 7, 's_no' => 7, 'season_code' => 'C20', 'brand' => 'Formal', 'art_no' => 'CF31061-1', 'mrp' => 645, 'material_name' => 'Poly Cotton', 'swatch_status' => 'Assigned to Sales', 'prod_status' => 'In Production', 'stock_meters' => '1,050.00 m', 'est_shirts' => '875', 'sales_person' => 'Karthik', 'return_status' => '-'],
-            ['id' => 8, 's_no' => 8, 'season_code' => 'C20', 'brand' => 'Formal', 'art_no' => 'CF31061-2', 'mrp' => 645, 'material_name' => 'Poly Cotton', 'swatch_status' => 'Assigned to Sales', 'prod_status' => 'In Production', 'stock_meters' => '1,030.00 m', 'est_shirts' => '858', 'sales_person' => 'Karthik', 'return_status' => '-'],
-            ['id' => 9, 's_no' => 9, 'season_code' => 'C20', 'brand' => 'Formal', 'art_no' => 'CF31066-1', 'mrp' => 645, 'material_name' => 'Poly Cotton', 'swatch_status' => 'Assigned to Sales', 'prod_status' => 'In Production', 'stock_meters' => '960.00 m', 'est_shirts' => '800', 'sales_person' => 'Senthil', 'return_status' => '-'],
-            ['id' => 10, 's_no' => 10, 'season_code' => 'C20', 'brand' => 'Formal', 'art_no' => 'CF31066-2', 'mrp' => 645, 'material_name' => 'Poly Cotton', 'swatch_status' => 'In Production (No Swatch)', 'prod_status' => 'In Production', 'stock_meters' => '945.00 m', 'est_shirts' => '788', 'sales_person' => '-', 'return_status' => '-'],
-        ];
+            if ($request->filled('brand_id')) {
+                $query->where('brand_id', $request->brand_id);
+            }
 
-        return view('swatches.view', compact('stats', 'brandSummary', 'swatchList'));
+            if ($request->filled('status')) {
+                $query->where('status', $request->status);
+            }
+
+            $swatches = $query->orderBy('id', 'desc')->get();
+
+            $data = [];
+            $i = 1;
+
+            foreach ($swatches as $swatch) {
+                $brandName = $swatch->brand->brand_name ?? ($swatch->brand->code ?? '-');
+                $issuerName = $swatch->issuer->name ?? '-';
+                $receiverName = $swatch->receiver->name ?? '-';
+                $seasonCode = $swatch->season_code ?? '-';
+                $swatchNo = $swatch->swatch_no ?? ('SW-' . $swatch->id);
+
+                $isActive = ($swatch->status === 'Active' || $swatch->status === 'Assigned to Sales' || $swatch->status === 'Registered');
+
+                $status = '
+                <label class="switch switch-success switch-lg">
+                    <input type="checkbox" class="switch-input swatch-status-toggle"
+                        data-id="' . $swatch->id . '" ' . ($isActive ? "checked" : "") . '>
+                    <span class="switch-toggle-slider">
+                        <span class="switch-on"></span>
+                        <span class="switch-off"></span>
+                    </span>
+                </label>
+                <div class="status_msg_' . $swatch->id . ' mt-1"></div>';
+
+                $action = '<div class="d-inline-block text-nowrap">';
+                $action .= '<a href="' . url('swatches/add/' . $swatch->id) . '" class="btn btn-edit me-1" title="Edit"><i class="icon-base ri ri-edit-box-line"></i></a>';
+                $action .= '<button class="btn dropdown-toggle hide-arrow p-0" data-bs-toggle="dropdown"><i class="icon-base ri ri-more-2-fill"></i></button>';
+                $action .= '<div class="dropdown-menu dropdown-menu-end m-0">';
+                $action .= '<a href="' . url('swatches/add/' . $swatch->id) . '" class="dropdown-item"><i class="icon-base ri ri-eye-line me-2"></i>View</a>';
+                $action .= '<a href="' . url('swatches/issue/' . $swatch->id) . '" class="dropdown-item"><i class="icon-base ri ri-list-check-2 me-2"></i>Issue Item</a>';
+                $action .= '<a href="' . url('swatches/return/' . $swatch->id) . '" class="dropdown-item"><i class="icon-base ri ri-arrow-go-back-line me-2"></i>Return Swatch</a>';
+                $action .= '<div class="dropdown-divider"></div>';
+                $action .= '<a href="javascript:;" onclick="delete_data(\'' . url('swatches/delete/' . $swatch->id) . '\')" class="dropdown-item text-danger"><i class="icon-base ri ri-delete-bin-line me-2"></i>Delete</a>';
+                $action .= '</div></div>';
+
+                $data[] = [
+                    'DT_RowIndex'    => $i++,
+                    'swatch_no'      => '<strong>' . e($swatchNo) . '</strong>',
+                    'brand'          => e($brandName),
+                    'season_code'    => '<span class="badge bg-secondary">' . e($seasonCode) . '</span>',
+                    'issued_by'      => e($issuerName),
+                    'status'         => $status,
+                    'assigned_sales' => e($receiverName),
+                    'action'         => $action,
+                ];
+            }
+
+            return response()->json(['data' => $data]);
+        }
+
+        $seasons = SwatchSeason::where('status', 'Active')->orderBy('season_code', 'asc')->get();
+        $brands = Brand::active()->finishedGoods()->orderBy('brand_name', 'asc')->get();
+        if ($brands->isEmpty()) {
+            $brands = Brand::active()->orderBy('brand_name', 'asc')->get();
+        }
+
+        return view('swatches.view', compact('seasons', 'brands'));
     }
 
     /**
-     * Add Swatch Form
+     * AJAX Toggle Swatch Status (Like Fits / Master Pattern)
      */
-    public function add($id = null)
+    public function updateStatus(Request $request, $id)
     {
-        return view('swatches.add');
+        $swatch = Swatch::findOrFail($id);
+        $newStatus = $request->status === 'Active' ? 'Active' : 'Inactive';
+        $swatch->status = $newStatus;
+        $swatch->save();
+        $swatch->items()->update(['status' => $newStatus]);
+
+        return response()->json(['success' => true]);
+    }
+
+    /**
+     * Add / Edit Swatch Form
+     */
+    public function add(Request $request, $id = null)
+    {
+        if ($request->isMethod('post')) {
+            $rules = [
+                'season_code' => ['required', 'string', 'max:50', 'exists:swatch_seasons,season_code'],
+                'brand_id'    => ['required', 'exists:brands,id'],
+                'issued_by'   => ['required', 'exists:users,id'],
+                'received_by' => ['nullable', 'exists:users,id'],
+                'items'       => ['required', 'array', 'min:1'],
+                'items.*.art_no'              => ['required', 'string', 'max:100'],
+                'items.*.style_id'            => ['required', 'exists:styles,id'],
+                'items.*.mrp'                 => ['required', 'numeric', 'min:0'],
+                'items.*.size_ratio_id'       => ['required', 'exists:size_ratios,id'],
+                'items.*.sleeve'              => ['required', 'string', 'in:F/s,H/s,F/s & H/s'],
+                'items.*.material_name'       => ['required', 'string', 'max:255'],
+                'items.*.no_of_swatches'      => ['required', 'integer', 'min:1'],
+                'items.*.no_of_sample_shirts' => ['required', 'integer', 'min:0'],
+                'items.*.fabric_stock'        => ['nullable', 'numeric', 'min:0'],
+                'items.*.fabric_consumption'  => ['nullable', 'numeric', 'min:0'],
+                'items.*.files.*'             => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf,doc,docx', 'max:5120'],
+            ];
+
+            $messages = [
+                '*.required' => 'This field is required.',
+                '*.exists'   => 'Selected value is invalid.',
+                '*.numeric'  => 'This field must be a valid number.',
+                '*.integer'  => 'This field must be a valid whole number.',
+                '*.min'      => 'This field must be at least :min.',
+                '*.max'      => 'This field should not be more than :max.',
+                'items.required' => 'At least one item is required.',
+                'items.min'      => 'At least one item is required.',
+                'items.*.art_no.required'              => 'Art No is required.',
+                'items.*.style_id.required'            => 'Style is required.',
+                'items.*.mrp.required'                 => 'MRP is required.',
+                'items.*.mrp.numeric'                  => 'MRP must be a valid number.',
+                'items.*.mrp.min'                      => 'MRP cannot be negative.',
+                'items.*.size_ratio_id.required'       => 'Sizes is required.',
+                'items.*.sleeve.required'              => 'Sleeve is required.',
+                'items.*.material_name.required'       => 'Material Name is required.',
+                'items.*.no_of_swatches.required'      => 'No. of Swatches is required.',
+                'items.*.no_of_swatches.min'           => 'No. of Swatches must be at least 1.',
+                'items.*.no_of_sample_shirts.required' => 'No. of Sample Shirt is required.',
+                'items.*.no_of_sample_shirts.min'      => 'No. of Sample Shirt cannot be negative.',
+                'items.*.fabric_stock.numeric'         => 'Fabric Stocks must be a valid number.',
+                'items.*.fabric_stock.min'             => 'Fabric Stocks cannot be negative.',
+                'items.*.fabric_consumption.numeric'   => 'Consumption per shirt must be a valid number.',
+                'items.*.fabric_consumption.min'       => 'Consumption per shirt cannot be negative.',
+                'items.*.files.*.mimes'                => 'Upload a valid file (.jpg, .jpeg, .png, .webp, .pdf, .doc, .docx).',
+                'items.*.files.*.max'                  => 'Uploaded file cannot exceed 5MB.',
+            ];
+
+            $validator = Validator::make($request->all(), $rules, $messages);
+
+            $validator->after(function ($validator) use ($request, $id) {
+                if (is_array($request->items)) {
+                    $seen = [];
+                    $styleIds = array_filter(array_column($request->items, 'style_id'));
+                    $styleMap = !empty($styleIds) ? Style::whereIn('id', $styleIds)->pluck('style_name', 'id') : collect();
+
+                    foreach ($request->items as $index => $item) {
+                        $artNo = trim($item['art_no'] ?? '');
+                        $styleId = $item['style_id'] ?? '';
+                        $rowNum = $index + 1;
+                        $styleName = $styleMap[$styleId] ?? 'Style';
+
+                        if ($artNo !== '' && $styleId !== '') {
+                            $key = strtolower($artNo) . '_' . $styleId;
+
+                            // 1. In-form Duplicate Check: same Art No + Style within the current submission
+                            if (isset($seen[$key])) {
+                                $prevRow = $seen[$key] + 1;
+                                $validator->errors()->add(
+                                    "items.{$index}.art_no",
+                                    "Duplicate entry: Art No '{$artNo}' with Style '{$styleName}' is already added in Row #{$prevRow}."
+                                );
+                            } else {
+                                $seen[$key] = $index;
+
+                                // 2. Database Duplicate Check: same Art No + Style already exists in another Swatch for the same Season & Brand
+                                if ($request->filled('season_code') && $request->filled('brand_id')) {
+                                    $existingQuery = SwatchItem::where('art_no', $artNo)
+                                        ->where('style_id', $styleId)
+                                        ->whereHas('swatch', function($q) use ($request, $id) {
+                                            $q->where('season_code', $request->season_code)
+                                              ->where('brand_id', $request->brand_id)
+                                              ->whereNull('deleted_at');
+                                            if ($id) {
+                                                $q->where('id', '!=', $id);
+                                            }
+                                        });
+
+                                    $existingItem = $existingQuery->with('swatch')->first();
+                                    if ($existingItem && $existingItem->swatch) {
+                                        $swatchCode = $existingItem->swatch->swatch_no ?? ('Swatch #' . $existingItem->swatch_id);
+                                        $validator->errors()->add(
+                                            "items.{$index}.art_no",
+                                            "Art No '{$artNo}' with Style '{$styleName}' already exists in {$swatchCode} for this Season & Brand."
+                                        );
+                                    }
+                                }
+                            }
+                        }
+
+                        // Check consumption vs stock if both provided
+                        $stock = isset($item['fabric_stock']) && $item['fabric_stock'] !== '' ? floatval($item['fabric_stock']) : null;
+                        $cons = isset($item['fabric_consumption']) && $item['fabric_consumption'] !== '' ? floatval($item['fabric_consumption']) : null;
+                        if ($stock !== null && $cons !== null && $stock > 0 && $cons > 0 && $cons > $stock) {
+                            $validator->errors()->add("items.{$index}.fabric_consumption", 'Consumption cannot exceed fabric stock.');
+                        }
+                    }
+                }
+            });
+
+            if ($validator->fails()) {
+                return back()->withInput()->withErrors($validator);
+            }
+
+            $validated = $validator->validated();
+
+            // Save or Update Swatch Record in DB
+            $swatch = $id ? Swatch::findOrFail($id) : new Swatch();
+            if (!$id) {
+                $count = Swatch::withTrashed()->count();
+                $swatch->swatch_no = 'SW-' . date('Y') . '-' . str_pad($count + 1, 4, '0', STR_PAD_LEFT);
+            }
+            $swatch->season_code = $request->season_code;
+            $swatch->brand_id    = $request->brand_id;
+            $swatch->issued_by   = $request->issued_by;
+            $swatch->received_by = $request->filled('received_by') ? $request->received_by : null;
+            $swatch->issue_date  = date('Y-m-d');
+            
+            // Set status: if Assigned Sales Executive is provided -> 'Assigned to Sales', otherwise 'Registered'
+            if ($request->filled('received_by')) {
+                $swatch->status = 'Assigned to Sales';
+            } else {
+                $swatch->status = $id && $swatch->status ? $swatch->status : 'Registered';
+            }
+            $swatch->created_by  = auth()->id() ?? 1;
+            $swatch->save();
+
+            if ($id) {
+                $swatch->items()->delete();
+            }
+
+            foreach ($request->items as $idx => $itemData) {
+                $stock = isset($itemData['fabric_stock']) && $itemData['fabric_stock'] !== '' ? floatval($itemData['fabric_stock']) : 0;
+                $cons = isset($itemData['fabric_consumption']) && $itemData['fabric_consumption'] !== '' ? floatval($itemData['fabric_consumption']) : 0;
+                $est = ($cons > 0 && $stock > 0) ? floor($stock / $cons) : 0;
+
+                $uploadedFiles = [];
+                if ($request->hasFile("items.{$idx}.files")) {
+                    foreach ($request->file("items.{$idx}.files") as $file) {
+                        if ($file && $file->isValid()) {
+                            $path = $file->store('swatches', 'public');
+                            $uploadedFiles[] = $path;
+                        }
+                    }
+                }
+
+                SwatchItem::create([
+                    'swatch_id'           => $swatch->id,
+                    'art_no'              => $itemData['art_no'],
+                    'style_id'            => $itemData['style_id'] ?? null,
+                    'mrp'                 => $itemData['mrp'] ?? 0,
+                    'size_ratio_id'       => $itemData['size_ratio_id'] ?? null,
+                    'sleeve'              => $itemData['sleeve'] ?? 'F/s & H/s',
+                    'material_name'       => $itemData['material_name'] ?? null,
+                    'no_of_swatches'      => $itemData['no_of_swatches'] ?? 1,
+                    'no_of_sample_shirts' => $itemData['no_of_sample_shirts'] ?? 1,
+                    'fabric_stock'        => $stock,
+                    'fabric_consumption'  => $cons,
+                    'est_shirts'          => $est,
+                    'files'               => $uploadedFiles,
+                    'status'              => $swatch->status,
+                ]);
+            }
+
+            return redirect('swatches')->with('success', 'Swatch entry registered successfully!');
+        }
+
+        $swatch = $id ? Swatch::with('items')->find($id) : null;
+        $seasons = SwatchSeason::where('status', 'Active')->orderBy('season_code', 'asc')->get();
+        $brands = Brand::active()->finishedGoods()->orderBy('brand_name', 'asc')->get();
+        if ($brands->isEmpty()) {
+            $brands = Brand::active()->orderBy('brand_name', 'asc')->get();
+        }
+        $users = User::where('status', 'Active')->orderBy('name', 'asc')->get();
+        $styles = Style::active()->orderBy('style_name', 'asc')->get();
+        $sizeRatios = SizeRatio::active()->orderBy('id', 'asc')->get();
+        $materials = RawMaterial::where('status', 'Active')
+            ->where(function($q) {
+                $q->where('store_category_id', 1)
+                  ->orWhereNull('store_category_id');
+            })
+            ->orderBy('name', 'asc')
+            ->get();
+        if ($materials->isEmpty()) {
+            $materials = RawMaterial::where('status', 'Active')->orderBy('name', 'asc')->get();
+        }
+
+        return view('swatches.add', compact('seasons', 'brands', 'users', 'styles', 'sizeRatios', 'materials', 'swatch'));
+    }
+
+    /**
+     * Delete Swatch
+     */
+    public function destroy($id)
+    {
+        $swatch = Swatch::findOrFail($id);
+        $swatch->items()->delete();
+        $swatch->delete();
+        return redirect('swatches')->with('success', 'Swatch deleted successfully!');
+    }
+
+    /**
+     * Fetch 36 size Full Size MRP from ItemPrice by art_no
+     */
+    public function getArtPrice(Request $request)
+    {
+        $artNo = trim($request->get('art_no', ''));
+        if (empty($artNo)) {
+            return response()->json(['found' => false, 'mrp' => '']);
+        }
+
+        $itemPrice = ItemPrice::where('art_no', $artNo)
+            ->where('size', '36')
+            ->where(function($q) {
+                $q->where('finished_item_code', 'LIKE', '%FS%')
+                  ->orWhere('finished_item_code', 'LIKE', '%-FS')
+                  ->orWhere('finished_item_code', 'LIKE', '%F/S%');
+            })
+            ->where('status', 'Active')
+            ->orderBy('id', 'desc')
+            ->first();
+
+        if (!$itemPrice) {
+            $itemPrice = ItemPrice::where('art_no', $artNo)->where('size', '36')->where('status', 'Active')->orderBy('id', 'desc')->first();
+        }
+
+        if (!$itemPrice) {
+            $itemPrice = ItemPrice::where('art_no', $artNo)->where('status', 'Active')->orderBy('id', 'desc')->first();
+        }
+
+        if ($itemPrice && $itemPrice->selling_price) {
+            return response()->json([
+                'found' => true,
+                'mrp' => number_format((float)$itemPrice->selling_price, 2, '.', ''),
+                'size' => $itemPrice->size,
+                'item_code' => $itemPrice->finished_item_code
+            ]);
+        }
+
+        return response()->json([
+            'found' => false,
+            'mrp' => ''
+        ]);
     }
 
     /**
@@ -58,15 +377,79 @@ class SwatchController extends Controller
      */
     public function show($id)
     {
-        return redirect()->route('swatches.index');
+        return redirect('swatches/add/' . $id);
     }
 
     /**
      * Issue Swatch to Sales
      */
-    public function issue($id = null)
+    public function issue(Request $request, $id = null)
     {
-        return view('swatches.issue');
+        $swatch = $id ? Swatch::with(['items.style', 'receiver', 'issuer', 'brand'])->find($id) : null;
+        $users = User::where('status', 'Active')->orderBy('name', 'asc')->get();
+
+        if ($request->isMethod('post')) {
+            $request->validate([
+                'sales_person'        => 'required|exists:users,id',
+                'issue_date'          => 'required',
+                'return_expected_by'  => 'nullable',
+                'item_ids'            => 'required|array|min:1',
+                'signature_file'      => 'nullable|file|mimes:jpg,jpeg,png,webp,pdf|max:5120',
+            ], [
+                'sales_person.required' => 'Please select a Sales Executive.',
+                'item_ids.required'     => 'Please select at least one swatch item to issue.',
+                'item_ids.min'          => 'Please select at least one swatch item to issue.',
+            ]);
+
+            if ($swatch) {
+                $swatch->status = 'Assigned to Sales';
+                $swatch->received_by = $request->sales_person;
+                if ($request->filled('issue_date')) {
+                    $swatch->issue_date = date('Y-m-d', strtotime($request->issue_date));
+                }
+
+                $signaturePath = null;
+                if ($request->hasFile('signature_file')) {
+                    $signaturePath = $request->file('signature_file')->store('swatches/signatures', 'public');
+                } elseif ($request->filled('signature_data')) {
+                    $imgData = $request->signature_data;
+                    if (str_contains($imgData, 'base64,')) {
+                        $imgData = explode('base64,', $imgData)[1];
+                        $decoded = base64_decode($imgData);
+                        if ($decoded !== false) {
+                            $fileName = 'swatches/signatures/sig_' . $swatch->id . '_' . time() . '.png';
+                            \Illuminate\Support\Facades\Storage::disk('public')->put($fileName, $decoded);
+                            $signaturePath = $fileName;
+                        }
+                    }
+                }
+
+                $meta = [
+                    'expected_return_date' => $request->filled('return_expected_by') ? date('Y-m-d', strtotime($request->return_expected_by)) : null,
+                    'signature_path' => $signaturePath,
+                    'issued_at' => now()->toDateTimeString(),
+                    'issued_by' => auth()->id() ?? 1,
+                    'issued_pcs' => $request->issue_pcs ?? [],
+                ];
+                $swatch->remarks = json_encode($meta);
+                if ($signaturePath) {
+                    $swatch->signature_file = $signaturePath;
+                }
+                if ($request->filled('return_expected_by')) {
+                    $swatch->expected_return_date = date('Y-m-d', strtotime($request->return_expected_by));
+                }
+                $swatch->save();
+
+                // Update selected items status
+                if (!empty($request->item_ids)) {
+                    $swatch->items()->whereIn('id', $request->item_ids)->update(['status' => 'Assigned to Sales']);
+                }
+            }
+
+            return redirect('swatches')->with('success', 'Swatch items issued to sales executive successfully!');
+        }
+
+        return view('swatches.issue', compact('swatch', 'users'));
     }
 
     /**

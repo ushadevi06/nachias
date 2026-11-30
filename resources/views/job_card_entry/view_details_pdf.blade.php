@@ -5,8 +5,8 @@
     <title>Job Card - {{ $jobCard->job_card_no }}</title>
     <style>
         @page {
-            margin-top: 22px;
-            margin-bottom: 8px;
+            margin-top: 8px;
+            margin-bottom: 4px;
             margin-left: 10px;
             margin-right: 10px;
             size: landscape;
@@ -25,7 +25,7 @@
         }
         .table-bordered th, .table-bordered td {
             border: 0.2pt solid #bbb;
-            padding: 3px 5px;
+            padding: 1.5px 3px;
             vertical-align: middle;
         }
         .fw-bold {
@@ -42,10 +42,14 @@
         }
         .bg-light {
             background-color: #f8f9fa;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
         }
         .bg-blue {
             background-color: #2f6fae;
             color: #ffffff;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
         }
         .header-cell {
             font-weight: bold;
@@ -63,15 +67,15 @@
             font-size: 5pt;
         }
         .art-img {
-            max-width: 65pt;
-            max-height: 65pt;
+            max-width: 95pt;
+            max-height: 98pt;
             display: block;
             margin: 2px auto;
         }
         .signature-section td {
             height: 10pt;
-            font-size: 6pt;
-            padding: 1px 3px !important;
+            font-size: 5.5pt;
+            padding: 0.5px 2px !important;
         }
         .job-card-page {
             width: 100%;
@@ -80,6 +84,71 @@
 </head>
 <body>
     @php
+        if (!isset($artMrpMap)) {
+            $artMrpMap = [];
+            $allArtNos = [];
+            foreach ($jobCard->fabricDetails as $fd) {
+                if ($fd->art_no) $allArtNos[] = trim($fd->art_no);
+                if ($fd->fg_art_no) $allArtNos[] = trim($fd->fg_art_no);
+            }
+            $allArtNos = array_values(array_unique(array_filter($allArtNos)));
+            if (!empty($allArtNos)) {
+                $prices = \App\Models\ItemPrice::where('status', 'Active')
+                    ->where(function($q) use ($allArtNos) {
+                        $q->whereIn('art_no', $allArtNos);
+                        foreach ($allArtNos as $art) {
+                            $clean = str_replace([' ', '-'], '', $art);
+                            $q->orWhereRaw("REPLACE(REPLACE(art_no, ' ', ''), '-', '') = ?", [$clean]);
+                        }
+                    })
+                    ->orderByRaw("CASE WHEN size = '38' THEN 0 WHEN size IS NULL THEN 1 ELSE 2 END")
+                    ->orderBy('effective_from', 'desc')
+                    ->get();
+
+                $formatPrice = function($rec) use ($jobCard) {
+                    if ($rec) {
+                        $val = (float)($rec->selling_price > 0 ? $rec->selling_price : ($rec->mrp ?? 0));
+                        if ($val > 0) {
+                            return (fmod($val, 1) == 0) ? (string)(int)$val : number_format($val, 2);
+                        }
+                    }
+                    if (!empty($jobCard->mrp) && (float)$jobCard->mrp > 0) {
+                        $val = (float)$jobCard->mrp;
+                        return (fmod($val, 1) == 0) ? (string)(int)$val : number_format($val, 2);
+                    }
+                    return '';
+                };
+
+                foreach ($allArtNos as $art) {
+                    $cleanArt = str_replace([' ', '-'], '', $art);
+                    $artPrices = $prices->filter(function($p) use ($art, $cleanArt) {
+                        return trim($p->art_no) === $art || str_replace([' ', '-'], '', $p->art_no) === $cleanArt;
+                    });
+
+                    $fsPriceRecord = $artPrices->first(function($p) {
+                        $code = strtoupper($p->finished_item_code ?? '');
+                        return str_ends_with($code, '-FS') || str_ends_with($code, 'FS') || str_ends_with($code, '-F/S') || str_ends_with($code, 'F/S');
+                    }) ?: $artPrices->first(function($p) {
+                        $code = strtoupper($p->finished_item_code ?? '');
+                        return !str_ends_with($code, '-HS') && !str_ends_with($code, 'HS') && !str_ends_with($code, '-H/S') && !str_ends_with($code, 'H/S');
+                    });
+
+                    $hsPriceRecord = $artPrices->first(function($p) {
+                        $code = strtoupper($p->finished_item_code ?? '');
+                        return str_ends_with($code, '-HS') || str_ends_with($code, 'HS') || str_ends_with($code, '-H/S') || str_ends_with($code, 'H/S');
+                    }) ?: $artPrices->first(function($p) {
+                        $code = strtoupper($p->finished_item_code ?? '');
+                        return !str_ends_with($code, '-FS') && !str_ends_with($code, 'FS') && !str_ends_with($code, '-F/S') && !str_ends_with($code, 'F/S');
+                    });
+
+                    $artMrpMap[$art] = [
+                        'fs' => $formatPrice($fsPriceRecord),
+                        'hs' => $formatPrice($hsPriceRecord),
+                    ];
+                }
+            }
+        }
+
         $hasFabric = $jobCard->fabricDetails->contains(function ($detail) use ($artCategoryMap) {
             return ($artCategoryMap[trim($detail->art_no)] ?? 1) == 1;
         });
@@ -309,7 +378,7 @@
                 <tr>
                     <td rowspan="2" style="width: 15%;" class="text-center">
                         @if($logoSrc)
-                            <img src="{{ $logoSrc }}" style="max-width: 100%; max-height: 28pt;">
+                            <img src="{{ $logoSrc }}" style="max-width: 100%; max-height: 22pt;">
                         @endif
                     </td>
                     <td class="text-center fw-bold bg-light" style="width: 10%;">SEASON CODE</td>
@@ -336,7 +405,7 @@
             <table class="table table-bordered" style="margin-top: -0.5pt;">
                 <tr>
                     <td class="fw-bold" style="width: 8%; font-size: 8px;">CUTTING NO</td>
-                    <td style="width: 12%; font-size: 9px;" class="fw-bold">{{ $jobCard->job_card_no }}</td>
+                    <td style="width: 12%; font-size: 11px;" class="fw-bold">{{ $jobCard->job_card_no }}</td>
                     <td class="bg-light fw-bold" style="width: 5%; font-size: 8px;">FIT</td>
                     <td class="text-center fw-bold" style="width: 15%; font-size: 9px;">{{ strtoupper($jobCard->fit->fit_name ?? 'CROSS') }}</td>
                     <td class="bg-light fw-bold" style="width: 6%; font-size: 8px;">CUFF</td>
@@ -416,7 +485,7 @@
                         <td class="text-center fw-bold bg-light">{{ $isCanvas ? 'QUANTITY' : 'QTY - F/S' }}</td>
                         @foreach($allSizes as $s)
                             <td class="text-center">
-                                {{ (isset($row['values'][$s]) && $row['values'][$s] != '' && $row['values'][$s] != '-') ? (int) $row['values'][$s] : '-' }}
+                                {{ (isset($row['values'][$s]) && $row['values'][$s] != '' && $row['values'][$s] != '-' && (int)$row['values'][$s] > 0) ? (int) $row['values'][$s] : '' }}
                             </td>
                         @endforeach
                         @if($fIdx === 0)
@@ -454,7 +523,7 @@
                         <td class="text-center fw-bold bg-light">{{ $isCanvas ? 'QUANTITY' : 'QTY - F/S' }}</td>
                         @foreach($allSizes as $s)
                             @php $ratio = $jobCard->cuttingSizeRatios->where('size', $s)->first(); @endphp
-                            <td class="text-center">{{ $ratio ? (int) $ratio->qty_fs : '-' }}</td>
+                            <td class="text-center">{{ ($ratio && (int)$ratio->qty_fs > 0) ? (int) $ratio->qty_fs : '' }}</td>
                         @endforeach
                         <td rowspan="{{ $totalRatioRows }}" colspan="3" style="padding: 0; vertical-align:top;">
                             <table class="table table-bordered mb-0 w-100" style="border:none;height:100%;">
@@ -494,7 +563,7 @@
                         <td class="text-center fw-bold bg-light">QTY - H/S</td>
                         @foreach($allSizes as $s)
                             <td class="text-center">
-                                {{ (isset($row['values'][$s]) && $row['values'][$s] != '' && $row['values'][$s] != '-') ? (int) $row['values'][$s] : '-' }}
+                                {{ (isset($row['values'][$s]) && $row['values'][$s] != '' && $row['values'][$s] != '-' && (int)$row['values'][$s] > 0) ? (int) $row['values'][$s] : '' }}
                             </td>
                         @endforeach
                         @php $currentRow++; @endphp
@@ -508,7 +577,7 @@
                         <td class="text-center fw-bold bg-light">QTY - H/S</td>
                         @foreach($allSizes as $s)
                             @php $ratio = $jobCard->cuttingSizeRatios->where('size', $s)->first(); @endphp
-                            <td class="text-center">{{ $ratio ? (int) $ratio->qty_hs : '-' }}</td>
+                            <td class="text-center">{{ ($ratio && (int)$ratio->qty_hs > 0) ? (int) $ratio->qty_hs : '' }}</td>
                         @endforeach
                         @php $currentRow++; @endphp
                         <td class="text-center fw-bold" style="font-size: 7px;">{{ $currentRow === 3 ? 'UNIT D.C NO' : '' }}</td>
@@ -542,21 +611,21 @@
             </table>
 
             {{-- 4. FABRIC IMAGES & SPECS TABLE (Chunk of 6) --}}
-            <table class="table table-bordered" style="margin-top: 2pt; table-layout: fixed; width: 100%;">
-                <tr style="height: 60pt;">
-                    <td class="bg-light fw-bold" style="width: 16%; height: 60pt; vertical-align: middle;">IMAGE</td>
+            <table class="table table-bordered" style="margin-top: 1pt; table-layout: fixed; width: 100%;">
+                <tr style="height: 100pt;">
+                    <td class="bg-light fw-bold" style="width: 16%; height: 100pt; vertical-align: middle;">IMAGE</td>
                     @foreach($chunk as $detail)
                         @php $imageSrc = $fabricImageSrcMap[$detail->id] ?? ''; @endphp
-                        <td class="text-center" style="width: 14%; height: 60pt; vertical-align: middle; padding: 2px;">
+                        <td class="text-center" style="width: 14%; height: 100pt; vertical-align: middle; padding: 2px;">
                             @if($imageSrc)
                                 <img src="{{ $imageSrc }}" alt="GRN Image" class="art-img">
                             @else
-                                <div style="height: 58pt; width: 100%;"></div>
+                                <div style="height: 98pt; width: 100%;"></div>
                             @endif
                         </td>
                     @endforeach
                     @for($i = $chunk->count(); $i < 6; $i++)
-                        <td style="width: 14%; height: 60pt; vertical-align: middle; padding: 2px;"><div style="height: 58pt; width: 100%;"></div></td>
+                        <td style="width: 14%; height: 100pt; vertical-align: middle; padding: 2px;"><div style="height: 98pt; width: 100%;"></div></td>
                     @endfor
                 </tr>
                 <tr>
@@ -604,24 +673,28 @@
             </table>
 
             {{-- 5. QUANTITY BREAKDOWN MATRIX (Chunk of 6) --}}
-            <table class="table table-bordered" style="margin-top: 2pt;">
+            <table class="table table-bordered" style="margin-top: 1pt;">
                 <thead>
                     @if($isCanvas)
                     <tr class="bg-light text-center">
-                        <th style="width: 16%;">ART NO</th>
+                        <th style="width: 13%; text-align: left; padding-left: 4px;">ART NO</th>
+                        <th style="width: 8%;">MRP</th>
                         @foreach($allSizes as $s) <th>{{ $s }}</th> @endforeach
-                        <th style="width: 8%;">TOTAL</th>
+                        <th style="width: 7%;">TOTAL</th>
                     </tr>
                     @else
                     <tr class="bg-light text-center">
-                        <th rowspan="2" style="width: 16%;">ART NO</th>
+                        <th rowspan="2" style="width: 13%; text-align: left; padding-left: 4px;">ART NO</th>
+                        <th colspan="2" style="width: 10%;">MRP</th>
                         <th colspan="{{ count($allSizes) }}">F/S</th>
                         <th colspan="{{ count($allSizes) }}">H/S</th>
-                        <th rowspan="2" style="width: 8%;">TOTAL</th>
+                        <th rowspan="2" style="width: 7%;">TOTAL</th>
                     </tr>
                     <tr class="bg-light text-center">
-                        @foreach($allSizes as $s) <th style="width: {{ 38 / (count($allSizes) ?: 1) }}%;">{{ $s }}</th> @endforeach
-                        @foreach($allSizes as $s) <th style="width: {{ 38 / (count($allSizes) ?: 1) }}%;">{{ $s }}</th> @endforeach
+                        <th style="width: 5%;">F/S</th>
+                        <th style="width: 5%;">H/S</th>
+                        @foreach($allSizes as $s) <th style="width: {{ 35 / (count($allSizes) ?: 1) }}%;">{{ $s }}</th> @endforeach
+                        @foreach($allSizes as $s) <th style="width: {{ 35 / (count($allSizes) ?: 1) }}%;">{{ $s }}</th> @endforeach
                     </tr>
                     @endif
                 </thead>
@@ -634,19 +707,30 @@
                         @php 
                             $rowTotal = $detail->quantities->sum('total_qty');
                             $chunkGrandTotal += $rowTotal;
+                            $detailArtNo = trim(!empty($detail->fg_art_no) ? $detail->fg_art_no : $detail->art_no);
+                            $rawArtNo = trim($detail->art_no ?? '');
+                            $mrpInfo = $artMrpMap[$detailArtNo] ?? ($artMrpMap[$rawArtNo] ?? null);
+                            $fsMrp = $mrpInfo['fs'] ?? '';
+                            $hsMrp = $mrpInfo['hs'] ?? '';
                         @endphp
                         <tr class="text-center">
-                            <td class="fw-bold">
+                            <td class="fw-bold" style="text-align: left; padding-left: 4px;">
                                 {{ !empty($detail->fg_art_no) ? $detail->fg_art_no : $detail->art_no }}
                             </td>
+                            @if($isCanvas)
+                            <td class="fw-bold">{{ $fsMrp !== '' ? $fsMrp : ($hsMrp !== '' ? $hsMrp : '') }}</td>
+                            @else
+                            <td style="font-size: 7pt;">{{ $fsMrp }}</td>
+                            <td style="font-size: 7pt;">{{ $hsMrp }}</td>
+                            @endif
                             @foreach($allSizes as $s)
                                 @php $q = $detail->quantities->where('size', $s)->first(); @endphp
-                                <td>{{ $q ? (int) $q->qty_fs : '-' }}</td>
+                                <td>{{ ($q && (float)$q->qty_fs > 0) ? (int) $q->qty_fs : '' }}</td>
                             @endforeach
                             @if(!$isCanvas)
                             @foreach($allSizes as $s)
                                 @php $q = $detail->quantities->where('size', $s)->first(); @endphp
-                                <td>{{ $q ? (int) $q->qty_hs : '-' }}</td>
+                                <td>{{ ($q && (float)$q->qty_hs > 0) ? (int) $q->qty_hs : '' }}</td>
                             @endforeach
                             @endif
                             <td class="fw-bold">{{ (int) $rowTotal }}</td>
@@ -655,6 +739,12 @@
                     @for($i = $chunk->count(); $i < 6; $i++)
                         <tr class="text-center">
                             <td>&nbsp;</td>
+                            @if($isCanvas)
+                            <td>&nbsp;</td>
+                            @else
+                            <td>&nbsp;</td>
+                            <td>&nbsp;</td>
+                            @endif
                             @foreach($allSizes as $s)
                                 <td>&nbsp;</td>
                             @endforeach
@@ -667,7 +757,7 @@
                         </tr>
                     @endfor
                     <tr class="bg-light text-center fw-bold">
-                        <td>TOTAL</td>
+                        <td colspan="{{ $isCanvas ? 2 : 3 }}" style="text-align: right; padding-right: 8px;">TOTAL</td>
                         @foreach($allSizes as $s)
                             <td>
                                 @php
@@ -678,7 +768,7 @@
                                         }
                                     }
                                 @endphp
-                                {{ $sumFs ?: '-' }}
+                                {{ $sumFs ?: '' }}
                             </td>
                         @endforeach
                         @if(!$isCanvas)
@@ -692,7 +782,7 @@
                                         }
                                     }
                                 @endphp
-                                {{ $sumHs ?: '-' }}
+                                {{ $sumHs ?: '' }}
                             </td>
                         @endforeach
                         @endif
@@ -714,13 +804,13 @@
                 <tbody>
                     <tr>
                         <td class="bg-light fw-bold text-center" style="width: 10%;">SECTION</td>
-                        <td class="bg-light fw-bold text-center" style="width: 10%;">INCHARGE SIGN</td>
+                        <td class="bg-light fw-bold text-center" style="width: 14%;">INCHARGE SIGN</td>
                         <td class="bg-light fw-bold text-center" style="width: 8%;">PLANING DATE</td>
                         <td class="bg-light fw-bold text-center" style="width: 10%;">SECTION</td>
-                        <td class="bg-light fw-bold text-center" style="width: 10%;">INCHARGE SIGN</td>
+                        <td class="bg-light fw-bold text-center" style="width: 14%;">INCHARGE SIGN</td>
                         <td class="bg-light fw-bold text-center" style="width: 8%;">DATE</td>
                         <td class="bg-light fw-bold" style="width: 10%;">SECTION</td>
-                        <td class="bg-light fw-bold" style="width: 10%;">INCHARGE SIGN</td>
+                        <td class="bg-light fw-bold" style="width: 14%;">INCHARGE SIGN</td>
                         <td class="bg-light fw-bold" style="width: 8%;">DATE</td>
                         <!-- Remarks Grid Cell -->
                         <td rowspan="8" class="p-0" style="vertical-align: top; width: 16%;"></td>
@@ -766,6 +856,12 @@
             <div style="margin-top: 2pt; font-weight: bold; font-size: 6.5pt;">
                 MANDATORY : Please put your signature once you have completed your SYSTEM ENTRY
             </div>
+
+            @if(!$loop->last)
+            <div style="margin-top: 3pt; text-align: right; font-size: 7pt; font-weight: bold; color: #333;">
+                Continue to page {{ $loop->index + 2 }} &rarr;
+            </div>
+            @endif
 
         </div>
     @endforeach

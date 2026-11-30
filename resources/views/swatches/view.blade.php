@@ -2,133 +2,182 @@
 @section('title', 'Swatch Management - ' . env('WEBSITE_NAME'))
 
 @section('content')
-    <div class="container-xxl section-padding">
-        <div class="row">
+<div class="container-xxl section-padding">
+    <div class="row">
+        <div class="col-lg-12">
+            <div class="table-header-box d-flex align-items-center justify-content-between mb-3">
+                <h4 class="mb-0 fw-bold">Swatch Management</h4>
+                <a class="btn btn-primary" href="{{ url('swatches/add') }}">
+                    <i class="menu-icon icon-base ri ri-add-circle-line me-1"></i> Add
+                </a>
+            </div>
+
             <div class="col-lg-12">
-                <div class="table-header-box">
-                    <h4>Swatch Management</h4>
-                    <a class="btn btn-primary" href="{{ url('swatches/add') }}">
-                        <i class="menu-icon icon-base ri ri-add-circle-line"></i> Add
-                    </a>
-                </div>
+                @include('flash_messages')
+            </div>
 
-                <div class="col-lg-12">
-                    @include('flash_messages')
-                </div>
+            {{-- Filter Box --}}
+            <div class="card mb-3">
+                <div class="card-body">
+                    <form id="filter-form" autocomplete="off">
+                        <div class="row g-3 align-items-end">
+                            <div class="col-md-3 col-sm-6">
+                                <label class="form-label small text-muted">Season</label>
+                                <select id="season_code" class="form-select select2" data-placeholder="Select Season">
+                                    <option value="">Select Season</option>
+                                    @if(isset($seasons))
+                                        @foreach($seasons as $season)
+                                            <option value="{{ $season->season_code }}">
+                                                {{ $season->season_code }}{{ !empty($season->name) ? ' – ' . $season->name : '' }}
+                                            </option>
+                                        @endforeach
+                                    @endif
+                                </select>
+                            </div>
 
-                <div class="card">
-                    <div class="card-body">
-                        <div class="filter-box">
-                            <div class="row g-3">
-                                <div class="col-lg-12">
-                                    <h5>Filter</h5>
-                                </div>
-                                <div class="col-md-4 col-lg-3 season">
-                                    <select name="season_code" id="season_code" class="form-select select2"
-                                        data-placeholder="Select Season">
-                                        <option value="">Select Season</option>
-                                        <option value="B10">B10 – Delivery before Feb 10</option>
-                                        <option value="C20">C20 – Delivery before Mar 20</option>
-                                        <option value="D10">D10 – Delivery before Apr 10</option>
-                                    </select>
-                                </div>
-                                <div class="col-md-4 col-lg-3 brand">
-                                    <select name="brand" id="brand" class="form-select select2"
-                                        data-placeholder="Select Brand">
-                                        <option value="">Select Brand</option>
-                                        <option value="Casino White">Casino White (CW)</option>
-                                        <option value="Deal">Deal</option>
-                                        <option value="Formal">Formal</option>
-                                        <option value="Bravo">Bravo</option>
-                                        <option value="Dhoti Core">Dhoti Core</option>
-                                    </select>
-                                </div>
-                                <div class="col-md-4 col-lg-3 status">
-                                    <select name="status" id="status" class="form-select select2"
-                                        data-placeholder="Select Status">
-                                        <option value="">Select Status</option>
-                                        <option value="Registered">Registered</option>
-                                        <option value="Assigned to Sales">Assigned to Sales</option>
-                                        <option value="In Production">In Production</option>
-                                        <option value="Returned">Returned</option>
-                                        <option value="Closed">Closed</option>
-                                    </select>
-                                </div>
-                                <div class="col-md-4 col-lg-3">
-                                    <input type="text" id="search_art" class="form-control"
-                                        placeholder="Search Art No / Barcode">
-                                </div>
-                                <div class="col-md-3">
-                                    <button type="button" id="filterBtn" class="btn btn-primary">Filter</button>
-                                    <button type="button" id="resetBtn" class="btn btn-secondary">Reset</button>
-                                </div>
+                            <div class="col-md-3 col-sm-6">
+                                <label class="form-label small text-muted">Brand</label>
+                                <select id="brand_id" class="form-select select2" data-placeholder="Select Brand">
+                                    <option value="">Select Brand</option>
+                                    @if(isset($brands))
+                                        @foreach($brands as $brand)
+                                            <option value="{{ $brand->id }}">
+                                                {{ $brand->brand_name }} ({{ $brand->code }})
+                                            </option>
+                                        @endforeach
+                                    @endif
+                                </select>
+                            </div>
+
+                            <div class="col-md-3 col-sm-6">
+                                <label class="form-label small text-muted">Status</label>
+                                <select id="status" class="form-select select2" data-placeholder="Select Status">
+                                    <option value="">Select Status</option>
+                                    <option value="Active">Active</option>
+                                    <option value="Inactive">Inactive</option>
+                                    <option value="Registered">Registered</option>
+                                    <option value="Assigned to Sales">Assigned to Sales</option>
+                                    <option value="In Production">In Production</option>
+                                    <option value="Returned">Returned</option>
+                                    <option value="Closed">Closed</option>
+                                </select>
+                            </div>
+
+                            <div class="col-md-3 col-sm-6 d-flex gap-2 mt-3">
+                                <button type="button" id="filterBtn" class="btn btn-primary px-3">
+                                    <i class="ri ri-filter-line me-1"></i> Filter
+                                </button>
+                                <button type="button" id="resetBtn" class="btn btn-secondary px-3">
+                                    <i class="ri ri-refresh-line me-1"></i> Reset
+                                </button>
                             </div>
                         </div>
+                    </form>
+                </div>
+            </div>
 
-                        <div class="card-datatable">
-                            <table id="swatchTable" class="table nowrap w-100">
-                                <thead>
-                                    <tr>
-                                        <th>#</th>
-                                        <th>Season</th>
-                                        <th>Brand</th>
-                                        <th>Art No.</th>
-                                        <th>MRP (₹)</th>
-                                        <th>Material</th>
-                                        <th>Fabric Stock (Mtr)</th>
-                                        <th>Est. Shirts</th>
-                                        <th>Status</th>
-                                        <th>Assigned Sales Exec</th>
-                                        <th>Actions</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    @foreach($swatchList as $item)
-                                    <tr>
-                                        <td>{{ $item['s_no'] }}</td>
-                                        <td><span class="badge bg-secondary">{{ $item['season_code'] }}</span></td>
-                                        <td>{{ $item['brand'] }}</td>
-                                        <td><strong>{{ $item['art_no'] }}</strong></td>
-                                        <td>₹{{ number_format($item['mrp'], 2) }}</td>
-                                        <td>{{ $item['material_name'] }}</td>
-                                        <td>{{ $item['stock_meters'] }}</td>
-                                        <td>{{ $item['est_shirts'] }} pcs</td>
-                                        <td>
-                                            @if($item['swatch_status'] == 'Assigned to Sales')
-                                                <span class="badge bg-success">{{ $item['swatch_status'] }}</span>
-                                            @elseif($item['swatch_status'] == 'In Production (No Swatch)')
-                                                <span class="badge bg-danger">{{ $item['swatch_status'] }}</span>
-                                            @else
-                                                <span class="badge bg-primary">{{ $item['swatch_status'] }}</span>
-                                            @endif
-                                        </td>
-                                        <td>{{ $item['sales_person'] }}</td>
-                                        <td>
-                                            <div class="dropdown">
-                                                <button type="button" class="btn p-0 dropdown-toggle hide-arrow" data-bs-toggle="dropdown">
-                                                    <i class="ri ri-more-2-fill"></i>
-                                                </button>
-                                                <div class="dropdown-menu">
-                                                    <a class="dropdown-item" href="{{ url('swatches/add/' . $item['id']) }}">
-                                                        <i class="ri ri-pencil-line me-1"></i> Edit
-                                                    </a>
-                                                    <a class="dropdown-item" href="{{ url('swatches/issue/' . $item['id']) }}">
-                                                        <i class="ri ri-user-received-2-line me-1"></i> Issue to Sales
-                                                    </a>
-                                                    <a class="dropdown-item" href="{{ url('swatches/return/' . $item['id']) }}">
-                                                        <i class="ri ri-arrow-go-back-line me-1"></i> Return Swatch
-                                                    </a>
-                                                </div>
-                                            </div>
-                                        </td>
-                                    </tr>
-                                    @endforeach
-                                </tbody>
-                            </table>
-                        </div>
+            {{-- DataTable Card --}}
+            <div class="card">
+                <div class="card-body">
+                    <div class="card-datatable table-responsive">
+                        <table class="table nowrap w-100" id="swatchTable">
+                            <thead>
+                                <tr>
+                                    <th>#</th>
+                                    <th>Swatch No.</th>
+                                    <th>Brand</th>
+                                    <th>Season</th>
+                                    <th>Issued By</th>
+                                    <th>Status</th>
+                                    <th>Assigned Sales Executive</th>
+                                    <th>Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody></tbody>
+                        </table>
                     </div>
                 </div>
             </div>
         </div>
     </div>
+</div>
+@endsection
+
+@section('scripts')
+<script>
+    $(function() {
+        let table = $('#swatchTable').DataTable({
+            responsive: true,
+            paging: true,
+            autoWidth: false,
+            searching: true,
+            ordering: true,
+            info: true,
+            lengthChange: true,
+            ajax: {
+                url: "{{ url('swatches') }}",
+                type: "GET",
+                data: function(d) {
+                    d.season_code = $('#season_code').val();
+                    d.brand_id = $('#brand_id').val();
+                    d.status = $('#status').val();
+                },
+                dataSrc: "data"
+            },
+            columns: [
+                { data: 'DT_RowIndex' },
+                { data: 'swatch_no' },
+                { data: 'brand' },
+                { data: 'season_code' },
+                { data: 'issued_by' },
+                {
+                    data: 'status',
+                    orderable: false,
+                    searchable: false
+                },
+                { data: 'assigned_sales' },
+                {
+                    data: 'action',
+                    orderable: false,
+                    searchable: false
+                },
+            ]
+        });
+
+        // Filter button
+        $('#filterBtn').on('click', function() {
+            table.ajax.reload();
+        });
+
+        // Reset button
+        $('#resetBtn').on('click', function() {
+            $('#season_code').val('').trigger('change');
+            $('#brand_id').val('').trigger('change');
+            $('#status').val('').trigger('change');
+            table.ajax.reload();
+        });
+
+        // Status Toggle (Fits functionality pattern)
+        $(document).on('change', '.swatch-status-toggle', function() {
+            let id = $(this).data('id');
+            let status = $(this).is(':checked') ? 'Active' : 'Inactive';
+
+            $.ajax({
+                url: "{{ url('swatches/status') }}/" + id,
+                type: "POST",
+                data: {
+                    _token: "{{ csrf_token() }}",
+                    status: status
+                },
+                success: function() {
+                    let msg = status === 'Active' ?
+                        '<span class="text-success small">Activated</span>' :
+                        '<span class="text-danger small">Deactivated</span>';
+
+                    $('.status_msg_' + id).html(msg).fadeIn().delay(1200).fadeOut();
+                }
+            });
+        });
+    });
+</script>
 @endsection

@@ -44,6 +44,7 @@ use App\Http\Controllers\CreditNoteController;
 use App\Http\Controllers\JobCardEntryController;
 use App\Http\Controllers\ProductionController;
 use App\Http\Controllers\SwatchController;
+use App\Http\Controllers\SwatchSeasonController;
 use App\Http\Controllers\BillingController;
 use App\Http\Controllers\PaymentController;
 use App\Http\Controllers\TaskManagementController;
@@ -458,11 +459,20 @@ Route::middleware(['auth.admin', 'auth.session', 'role.active', 'employee.active
     /* Swatch Management (Under Purchase) */
     Route::get('swatches', [SwatchController::class, 'index'])->name('swatches.index');
     Route::match(['GET', 'POST'], 'swatches/add/{id?}', [SwatchController::class, 'add'])->name('swatches.add');
+    Route::get('swatches/get-art-price', [SwatchController::class, 'getArtPrice'])->name('swatches.getArtPrice');
     Route::get('swatches/view/{id}', [SwatchController::class, 'show'])->name('swatches.view');
+    Route::get('swatches/delete/{id}', [SwatchController::class, 'destroy'])->name('swatches.delete');
+    Route::post('swatches/status/{id}', [SwatchController::class, 'updateStatus'])->name('swatches.status');
     Route::match(['GET', 'POST'], 'swatches/issue/{id?}', [SwatchController::class, 'issue'])->name('swatches.issue');
     Route::match(['GET', 'POST'], 'swatches/scan', [SwatchController::class, 'scan'])->name('swatches.scan');
     Route::match(['GET', 'POST'], 'swatches/return/{id?}', [SwatchController::class, 'returnSwatch'])->name('swatches.return');
     Route::get('swatches/exceptions', [SwatchController::class, 'exceptions'])->name('swatches.exceptions');
+
+    /* Swatch Seasons (Master) */
+    Route::get('swatch_seasons', [SwatchSeasonController::class, 'index'])->name('swatch_seasons.index');
+    Route::match(['GET', 'POST'], 'swatch_seasons/add/{id?}', [SwatchSeasonController::class, 'add'])->name('swatch_seasons.add');
+    Route::get('swatch_seasons/delete/{id}', [SwatchSeasonController::class, 'destroy'])->name('swatch_seasons.delete');
+    Route::post('swatch_seasons/status/{id}', [SwatchSeasonController::class, 'updateStatus'])->name('swatch_seasons.status');
 
     /* Raw Material Category */
     Route::get('store_categories', [StoreCategoryController::class, 'index']);

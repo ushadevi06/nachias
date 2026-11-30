@@ -112,7 +112,7 @@ $isSuper = $user->id == 1;
                                 <!-- Master -->
                                 @if($user && ($isSuper || $user->can('view states') || $user->can('view cities') || $user->can('view service-points') || $user->can('view uoms') || $user->can('view leave-types') || $user->can('view colors') || $user->can('view operation-stages') || $user->can('view zones') || $user->can('view size-ratio') || $user->can('view fabric-type') || $user->can('view fabric-sizes') || $user->can('view charges') || $user->can('view store-location') || $user->can('view departments') || $user->can('view taxes') || $user->can('view styles') || $user->can('view stores') || $user->can('view shipping-methods') || $user->can('view transport-mode') || $user->can('view drivers') || $user->can('view fits') || $user->can('view patti-types') || $user->can('view collar-types') || $user->can('view cuff-types') || $user->can('view pocket-types') || $user->can('view bottom-cuts') || $user->can('view shifts') || $user->can('view production-services') || $user->can('view warehouses') ||  $user->can('view customers') || $user->can('view suppliers') || $user->can('view service-providers') || $user->can('view sales-agents') || $user->can('view purchase-commission-agent') || $user->can('view store-categories') || $user->can('view raw-materials') || $user->can('view brand-categories') || $user->can('view brands') || $user->can('view items') || $user->can('view process-groups') || $user->can('view seasons') || $user->can('view retailers') || $user->can('view devices')))
                                     <li
-                                        class="menu-item master-dropdown {{ (request()->is('states*') || request()->is('cities*') || request()->is('places*') || request()->is('uoms*') || request()->is('leave_types*') || request()->is('leave-types*') || request()->is('colors*') || request()->is('operation_stages*') || request()->is('zones*') || request()->is('size_ratio*') || request()->is('fabric_type*') || request()->is('fabric-sizes*') || request()->is('charges*') || request()->is('store_location*') || request()->is('departments*') || request()->is('taxes*') || request()->is('stores*') || request()->is('styles*') || request()->is('fits*') || request()->is('patti_types*') || request()->is('collar_types*') || request()->is('cuff_types*') || request()->is('pocket_types*') || request()->is('bottom_cuts*') || request()->is('shifts*') || request()->is('production_services*') || request()->is('warehouses*') || request()->is('customers*') || request()->is('suppliers*') || request()->is('service_providers*') || request()->is('sales_agents*') || request()->is('purchase_commission_agent*') || request()->is('store_categories*') || request()->is('raw_materials*') || request()->is('brand_categories*') || request()->is('brands*') || request()->is('items*') || request()->is('item_prices*') || request()->is('fg-min-stocks*') || request()->is('standard_consumptions*') || request()->is('process_groups*') || request()->is('seasons*') || request()->is('shipping_methods*') || request()->is('transport_modes*') || request()->is('drivers*') || request()->is('retailers*') || (request()->is('devices*'))) ? 'active' : '' }}">
+                                        class="menu-item master-dropdown {{ (request()->is('states*') || request()->is('cities*') || request()->is('places*') || request()->is('uoms*') || request()->is('leave_types*') || request()->is('leave-types*') || request()->is('colors*') || request()->is('operation_stages*') || request()->is('zones*') || request()->is('size_ratio*') || request()->is('fabric_type*') || request()->is('fabric-sizes*') || request()->is('charges*') || request()->is('store_location*') || request()->is('departments*') || request()->is('taxes*') || request()->is('stores*') || request()->is('styles*') || request()->is('fits*') || request()->is('patti_types*') || request()->is('collar_types*') || request()->is('cuff_types*') || request()->is('pocket_types*') || request()->is('bottom_cuts*') || request()->is('shifts*') || request()->is('production_services*') || request()->is('warehouses*') || request()->is('customers*') || request()->is('suppliers*') || request()->is('service_providers*') || request()->is('sales_agents*') || request()->is('purchase_commission_agent*') || request()->is('store_categories*') || request()->is('raw_materials*') || request()->is('brand_categories*') || request()->is('brands*') || request()->is('items*') || request()->is('item_prices*') || request()->is('fg-min-stocks*') || request()->is('standard_consumptions*') || request()->is('process_groups*') || request()->is('seasons*') || request()->is('swatch_seasons*') || request()->is('shipping_methods*') || request()->is('transport_modes*') || request()->is('drivers*') || request()->is('retailers*') || (request()->is('devices*'))) ? 'active' : '' }}">
                                         <a href="javascript:void(0)" class="menu-link menu-toggle">
                                             <i class="menu-icon icon-base ri ri-layout-2-line"></i>
                                             <div>Master</div>
@@ -298,7 +298,7 @@ $isSuper = $user->id == 1;
                                             <!-- Tailoring Specification -->
                                             @if($isSuper || $user->can('view fits') || $user->can('view patti-types') || $user->can('view collar-types') || $user->can('view cuff-types') || $user->can('view pocket-types') || $user->can('view bottom-cuts') || $user->can('view process-groups') || $user->can('view seasons'))
                                                 <li
-                                                    class="menu-item {{ (request()->is('fits*') || request()->is('patti_types*') || request()->is('collar_types*') || request()->is('cuff_types*') || request()->is('pocket_types*') || request()->is('bottom_cuts*') || request()->is('process_groups*') || request()->is('seasons*')) ? 'active' : '' }}">
+                                                    class="menu-item {{ (request()->is('fits*') || request()->is('patti_types*') || request()->is('collar_types*') || request()->is('cuff_types*') || request()->is('pocket_types*') || request()->is('bottom_cuts*') || request()->is('process_groups*') || request()->is('seasons*') || request()->is('swatch_seasons*')) ? 'active' : '' }}">
                                                     <a href="javascript:void(0)" class="menu-link menu-toggle">
                                                         <div>Tailoring Specification</div>
                                                     </a>
@@ -369,6 +369,14 @@ $isSuper = $user->id == 1;
                                                             <li class="menu-item {{ request()->is('seasons*') ? 'active' : '' }}">
                                                                 <a href="{{ url('seasons') }}" class="menu-link">
                                                                     <div>Seasons</div>
+                                                                </a>
+                                                            </li>
+                                                        @endif
+
+                                                        @if($isSuper || $user->can('view swatch-seasons') || $user->can('view seasons') || $user->can('view swatches'))
+                                                            <li class="menu-item {{ request()->is('swatch_seasons*') ? 'active' : '' }}">
+                                                                <a href="{{ url('swatch_seasons') }}" class="menu-link">
+                                                                    <div>Swatch Seasons</div>
                                                                 </a>
                                                             </li>
                                                         @endif
@@ -599,7 +607,7 @@ $isSuper = $user->id == 1;
                                 <!-- Purchase -->
                                 @if($user && ($isSuper || $user->can('view purchase-order') || $user->can('view purchase-invoice')))
                                     <li
-                                        class="menu-item {{ (request()->is('purchase_orders*') || request()->is('purchase_invoices*') || request()->is('swatches*')) ? 'active' : '' }}">
+                                        class="menu-item {{ (request()->is('purchase_orders*') || request()->is('purchase_invoices*')) ? 'active' : '' }}">
                                         <a href="javascript:void(0)" class="menu-link menu-toggle">
                                             <i class="menu-icon icon-base ri ri-file-list-3-line"></i>
                                             <div>Purchase</div>
@@ -621,11 +629,6 @@ $isSuper = $user->id == 1;
                                                 </li>
                                             @endif
 
-                                            <li class="menu-item {{ request()->is('swatches*') ? 'active' : '' }}">
-                                                <a href="{{ url('swatches') }}" class="menu-link">
-                                                    <div>Swatch Management</div>
-                                                </a>
-                                            </li>
                                         </ul>
                                     </li>
                                 @endif
@@ -633,7 +636,7 @@ $isSuper = $user->id == 1;
                                 <!-- Store -->
                                 @if($user && ($isSuper || $user->can('view grn-entry') || $user->can('view stock-entry-raw-materials') || $user->can('view stock-entry-finished-goods') || $user->can('view debit-notes') || $user->can('view stock-consumable-return')))
                                     <li
-                                        class="menu-item {{ (request()->is('grn_entries*') || request()->is('stock_entries*') || request()->is('fg_stock_taking*') || request()->is('debit_notes*') || request()->is('stock_consumables_returns*')) ? 'active' : '' }}">
+                                        class="menu-item {{ (request()->is('grn_entries*') || request()->is('stock_entries*') || request()->is('fg_stock_taking*') || request()->is('debit_notes*') || request()->is('stock_consumables_returns*')  || request()->is('swatches*')) ? 'active' : '' }}">
                                         <a href="javascript:void(0)" class="menu-link menu-toggle">
                                             <i class="menu-icon icon-base ri ri-shopping-bag-line"></i>
                                             <div>Store</div>
@@ -672,6 +675,12 @@ $isSuper = $user->id == 1;
                                                     </a>
                                                 </li>
                                             @endif
+                                            
+                                            <li class="menu-item {{ request()->is('swatches*') ? 'active' : '' }}">
+                                                <a href="{{ url('swatches') }}" class="menu-link">
+                                                    <div>Swatch Management</div>
+                                                </a>
+                                            </li>
                                         </ul>
                                     </li>
                                 @endif

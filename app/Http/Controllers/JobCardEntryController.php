@@ -1203,6 +1203,77 @@ class JobCardEntryController extends Controller
         return ['artMaterialMap' => $artMaterialMap, 'artCategoryMap' => $artCategoryMap];
     }
 
+    private function getJobCardMrpMap($jobCard)
+    {
+        $artMrpMap = [];
+        $allArtNos = [];
+        foreach ($jobCard->fabricDetails as $fd) {
+            if ($fd->art_no) $allArtNos[] = trim($fd->art_no);
+            if ($fd->fg_art_no) $allArtNos[] = trim($fd->fg_art_no);
+        }
+        $allArtNos = array_values(array_unique(array_filter($allArtNos)));
+
+        if (!empty($allArtNos)) {
+            $prices = \App\Models\ItemPrice::where('status', 'Active')
+                ->where(function($q) use ($allArtNos) {
+                    $q->whereIn('art_no', $allArtNos);
+                    foreach ($allArtNos as $art) {
+                        $clean = str_replace([' ', '-'], '', $art);
+                        $q->orWhereRaw("REPLACE(REPLACE(art_no, ' ', ''), '-', '') = ?", [$clean]);
+                    }
+                })
+                ->orderByRaw("CASE WHEN size = '38' THEN 0 WHEN size IS NULL THEN 1 ELSE 2 END")
+                ->orderBy('effective_from', 'desc')
+                ->get();
+
+            $formatPrice = function($rec) use ($jobCard) {
+                if ($rec) {
+                    $val = (float)($rec->selling_price > 0 ? $rec->selling_price : ($rec->mrp ?? 0));
+                    if ($val > 0) {
+                        return (fmod($val, 1) == 0) ? (string)(int)$val : number_format($val, 2);
+                    }
+                }
+                if (!empty($jobCard->mrp) && (float)$jobCard->mrp > 0) {
+                    $val = (float)$jobCard->mrp;
+                    return (fmod($val, 1) == 0) ? (string)(int)$val : number_format($val, 2);
+                }
+                return '-';
+            };
+
+            foreach ($allArtNos as $art) {
+                $cleanArt = str_replace([' ', '-'], '', $art);
+                $artPrices = $prices->filter(function($p) use ($art, $cleanArt) {
+                    return trim($p->art_no) === $art || str_replace([' ', '-'], '', $p->art_no) === $cleanArt;
+                });
+
+                // FS Price (prefer -FS or -F/S, else neutral code, size 38 first)
+                $fsPriceRecord = $artPrices->first(function($p) {
+                    $code = strtoupper($p->finished_item_code ?? '');
+                    return str_ends_with($code, '-FS') || str_ends_with($code, 'FS') || str_ends_with($code, '-F/S') || str_ends_with($code, 'F/S');
+                }) ?: $artPrices->first(function($p) {
+                    $code = strtoupper($p->finished_item_code ?? '');
+                    return !str_ends_with($code, '-HS') && !str_ends_with($code, 'HS') && !str_ends_with($code, '-H/S') && !str_ends_with($code, 'H/S');
+                });
+
+                // HS Price (prefer -HS or -H/S, else neutral code, size 38 first)
+                $hsPriceRecord = $artPrices->first(function($p) {
+                    $code = strtoupper($p->finished_item_code ?? '');
+                    return str_ends_with($code, '-HS') || str_ends_with($code, 'HS') || str_ends_with($code, '-H/S') || str_ends_with($code, 'H/S');
+                }) ?: $artPrices->first(function($p) {
+                    $code = strtoupper($p->finished_item_code ?? '');
+                    return !str_ends_with($code, '-FS') && !str_ends_with($code, 'FS') && !str_ends_with($code, '-F/S') && !str_ends_with($code, 'F/S');
+                });
+
+                $artMrpMap[$art] = [
+                    'fs' => $formatPrice($fsPriceRecord),
+                    'hs' => $formatPrice($hsPriceRecord),
+                ];
+            }
+        }
+
+        return $artMrpMap;
+    }
+
     public function view_jc_item($id)
     {
         if (auth()->id() != 1 && !auth()->user()->can('issue-item job-card')) {
@@ -1489,16 +1560,21 @@ class JobCardEntryController extends Controller
                         $costPerPc = ($producedQty > 0) ? ($totalCost / $producedQty) : 0;
 
                         $matrixFgArtNo = !empty($matrix->fg_art_no) ? trim((string)$matrix->fg_art_no) : '';
-                        $effectiveArtNo = preg_replace('/^([A-Za-z]+)-(\d)/', '$1$2', ($matrixFgArtNo !== '' && $matrixFgArtNo !== 'null' && $matrixFgArtNo !== 'NULL') ? $matrixFgArtNo : $artNo);
+                        $effectiveArtNo = ($matrixFgArtNo !== '' && $matrixFgArtNo !== 'null' && $matrixFgArtNo !== 'NULL') ? $matrixFgArtNo : $artNo;
 
                         $isStringArtNo = false;
                         $cleanedArtNo = '';
                         if ($effectiveArtNo) {
-                            $hasAlpha = preg_match('/[a-zA-Z]/', $effectiveArtNo);
-                            $matchesExistingPattern = preg_match('/^([a-zA-Z]*)(\d+)(?:-(\d+))?$/', $effectiveArtNo);
-                            if ($hasAlpha && !$matchesExistingPattern) {
+                            if (preg_match('/^([a-zA-Z\s]+)(?:-|_\s*)?(\d{1,2})$/', trim($effectiveArtNo), $m)) {
                                 $isStringArtNo = true;
-                                $cleanedArtNo = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $effectiveArtNo));
+                                $cleanedArtNo = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $m[1])) . str_pad((string)(int)$m[2], 2, '0', STR_PAD_LEFT);
+                            } else {
+                                $hasAlpha = preg_match('/[a-zA-Z]/', $effectiveArtNo);
+                                $matchesExistingPattern = preg_match('/^([a-zA-Z]*)(\d+)(?:-(\d+))?$/', $effectiveArtNo);
+                                if ($hasAlpha && !$matchesExistingPattern) {
+                                    $isStringArtNo = true;
+                                    $cleanedArtNo = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $effectiveArtNo));
+                                }
                             }
                         }
 
@@ -1627,11 +1703,13 @@ class JobCardEntryController extends Controller
                                 $itemNameFS = trim(($brand->brand_name ?? '') . ' ' . ($style->style_name ?? '') . ' F/S');
                                 
                                 $cleanEffectiveArtNo = trim($effectiveArtNo);
+                                $cleanNoHyphenFS = str_replace([' ', '-'], '', $cleanEffectiveArtNo);
                                 $priceExistsFS = \App\Models\ItemPrice::where('status', 'Active')
                                     ->where('finished_item_code', $itemCodeFS)
-                                    ->where(function($q) use ($cleanEffectiveArtNo) {
+                                    ->where(function($q) use ($cleanEffectiveArtNo, $cleanNoHyphenFS) {
                                         $q->where('art_no', $cleanEffectiveArtNo)
-                                          ->orWhereRaw("REPLACE(art_no, ' ', '') = ?", [str_replace(' ', '', $cleanEffectiveArtNo)]);
+                                          ->orWhereRaw("REPLACE(art_no, ' ', '') = ?", [str_replace(' ', '', $cleanEffectiveArtNo)])
+                                          ->orWhereRaw("REPLACE(REPLACE(art_no, ' ', ''), '-', '') = ?", [$cleanNoHyphenFS]);
                                     })
                                     ->where(function($q) use ($mq) {
                                         $q->where('size', $mq->size)->orWhereNull('size')->orWhere('size', '');
@@ -1674,11 +1752,13 @@ class JobCardEntryController extends Controller
                                 $itemNameHS = trim(($brand->brand_name ?? '') . ' ' . ($style->style_name ?? '') . ' H/S');
 
                                 $cleanEffectiveArtNo = trim($effectiveArtNo);
+                                $cleanNoHyphenHS = str_replace([' ', '-'], '', $cleanEffectiveArtNo);
                                 $priceExistsHS = \App\Models\ItemPrice::where('status', 'Active')
                                     ->where('finished_item_code', $itemCodeHS)
-                                    ->where(function($q) use ($cleanEffectiveArtNo) {
+                                    ->where(function($q) use ($cleanEffectiveArtNo, $cleanNoHyphenHS) {
                                         $q->where('art_no', $cleanEffectiveArtNo)
-                                          ->orWhereRaw("REPLACE(art_no, ' ', '') = ?", [str_replace(' ', '', $cleanEffectiveArtNo)]);
+                                          ->orWhereRaw("REPLACE(art_no, ' ', '') = ?", [str_replace(' ', '', $cleanEffectiveArtNo)])
+                                          ->orWhereRaw("REPLACE(REPLACE(art_no, ' ', ''), '-', '') = ?", [$cleanNoHyphenHS]);
                                     })
                                     ->where(function($q) use ($mq) {
                                         $q->where('size', $mq->size)->orWhereNull('size')->orWhere('size', '');
@@ -4400,17 +4480,22 @@ class JobCardEntryController extends Controller
             $artNo = trim($issueItem->rawMaterial->code);
         }
 
-        $artNo = preg_replace('/^([A-Za-z]+)-(\d)/', '$1$2', $isValidArt($artNo) ? $artNo : '-');
+        $artNo = $isValidArt($artNo) ? $artNo : '-';
         $isStringArtNo = false;
         $cleanedArtNo = '';
         if ($artNo && $artNo !== '-') {
-            $hasAlpha = preg_match('/[a-zA-Z]/', $artNo);
-            $matchesExistingPattern = preg_match('/^([a-zA-Z]*)(\d+)(?:-(\d+))?$/', $artNo);
-            if ($hasAlpha && !$matchesExistingPattern) {
-                $cleanedCandidate = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $artNo));
-                if (!in_array(strtolower($cleanedCandidate), ['null', 'undefined', 'nan', ''])) {
-                    $isStringArtNo = true;
-                    $cleanedArtNo = $cleanedCandidate;
+            if (preg_match('/^([a-zA-Z\s]+)(?:-|_\s*)?(\d{1,2})$/', trim($artNo), $m)) {
+                $isStringArtNo = true;
+                $cleanedArtNo = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $m[1])) . str_pad((string)(int)$m[2], 2, '0', STR_PAD_LEFT);
+            } else {
+                $hasAlpha = preg_match('/[a-zA-Z]/', $artNo);
+                $matchesExistingPattern = preg_match('/^([a-zA-Z]*)(\d+)(?:-(\d+))?$/', $artNo);
+                if ($hasAlpha && !$matchesExistingPattern) {
+                    $cleanedCandidate = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $artNo));
+                    if (!in_array(strtolower($cleanedCandidate), ['null', 'undefined', 'nan', ''])) {
+                        $isStringArtNo = true;
+                        $cleanedArtNo = $cleanedCandidate;
+                    }
                 }
             }
         }
@@ -4692,7 +4777,7 @@ class JobCardEntryController extends Controller
             $artNo = trim($issueItem->rawMaterial->code);
         }
 
-        $artNo = preg_replace('/^([A-Za-z]+)-(\d)/', '$1$2', $isValidArt($artNo) ? $artNo : '-');
+        $artNo = $isValidArt($artNo) ? $artNo : '-';
 
         $priceRecord = null;
         if ($artNo && $artNo !== '-') {
@@ -5006,16 +5091,23 @@ class JobCardEntryController extends Controller
                 if ($existingBm && !empty($existingBm->barcode_no)) {
                     $barcodeNo = $existingBm->barcode_no;
                 } else {
-                    $artNoCleaned = preg_replace('/^([A-Za-z]+)-(\d)/', '$1$2', $artNo);
+                    $artNoCleaned = $artNo;
                     $hasAlpha = preg_match('/[a-zA-Z]/', $artNoCleaned);
                     $matchesExistingPattern = preg_match('/^([a-zA-Z]*)(\d+)(?:-(\d+))?$/', $artNoCleaned);
                     $isStringArtNo = false;
                     $cleanedArtNo = '';
-                    if ($hasAlpha && !$matchesExistingPattern) {
-                        $cleanedCandidate = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $artNoCleaned));
-                        if (!in_array(strtolower($cleanedCandidate), ['null', 'undefined', 'nan', ''])) {
-                            $isStringArtNo = true;
-                            $cleanedArtNo = $cleanedCandidate;
+                    if (preg_match('/^([a-zA-Z\s]+)(?:-|_\s*)?(\d{1,2})$/', trim($artNoCleaned), $m)) {
+                        $isStringArtNo = true;
+                        $cleanedArtNo = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $m[1])) . str_pad((string)(int)$m[2], 2, '0', STR_PAD_LEFT);
+                    } else {
+                        $hasAlpha = preg_match('/[a-zA-Z]/', $artNoCleaned);
+                        $matchesExistingPattern = preg_match('/^([a-zA-Z]*)(\d+)(?:-(\d+))?$/', $artNoCleaned);
+                        if ($hasAlpha && !$matchesExistingPattern) {
+                            $cleanedCandidate = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $artNoCleaned));
+                            if (!in_array(strtolower($cleanedCandidate), ['null', 'undefined', 'nan', ''])) {
+                                $isStringArtNo = true;
+                                $cleanedArtNo = $cleanedCandidate;
+                            }
                         }
                     }
 

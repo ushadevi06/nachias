@@ -181,7 +181,7 @@
         
         .sticker-qr {
             position: absolute;
-            right: 24mm;
+            right: 25mm;
             top: 6mm;
             text-align:center;
         }
