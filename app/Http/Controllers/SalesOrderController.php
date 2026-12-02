@@ -1384,22 +1384,36 @@ class SalesOrderController extends Controller
                 DB::raw('SUM(stock_entry_items.qty_in - stock_entry_items.qty_out) as balance')
             )->groupBy('stock_entry_items.finished_item_code', 'stock_entry_items.sku', 'items.name', 'brands.brand_name', 'stock_entry_items.art_no', 'stock_entry_items.size', 'stock_entry_items.sleeve_type')->limit(20)->get();
 
+        $normalizeSleeve = static function ($slv): string {
+            $u = strtoupper(trim((string) $slv));
+            if ($u === 'F/S' || $u === 'FULL' || $u === 'FULL SLEEVE') {
+                return 'Full';
+            }
+            if ($u === 'H/S' || $u === 'HALF' || $u === 'HALF SLEEVE') {
+                return 'Half';
+            }
+            return trim((string) $slv);
+        };
+
         $mergedResults = [];
         foreach ($results as $item) {
             $brandIdForResolution = $item->brand_id ?? $brandId;
+            $normSleeve = $normalizeSleeve($item->sleeve_type);
             $masterBarcode = \App\Http\Controllers\FgStockTakingController::resolveMasterBarcode(
                 $item->art_no,
                 (string)$item->size,
-                $item->sleeve_type,
+                $normSleeve ?: $item->sleeve_type,
                 $brandIdForResolution ? (int)$brandIdForResolution : null
             );
             $finalSku = !empty($masterBarcode) ? $masterBarcode : $item->sku;
-            $groupKey = ($item->finished_item_code ?: $finalSku) . '_' . ($item->art_no ?? '') . '_' . ($item->size ?? '') . '_' . ($item->sleeve_type ?? '');
+            $groupKey = ($item->finished_item_code ?: $finalSku) . '_' . ($item->art_no ?? '') . '_' . ($item->size ?? '') . '_' . $normSleeve;
 
             if (!isset($mergedResults[$groupKey])) {
+                $item->sleeve_type = $normSleeve ?: $item->sleeve_type;
                 $mergedResults[$groupKey] = [
                     'item' => $item,
                     'finalSku' => $finalSku,
+                    'normSleeve' => $normSleeve,
                     'balance' => (float)$item->balance
                 ];
             } else {
@@ -1410,19 +1424,30 @@ class SalesOrderController extends Controller
         // Recalculate true balance across all batches for each merged item
         foreach ($mergedResults as $k => &$entry) {
             $it = $entry['item'];
+            $ns = $entry['normSleeve'];
             if (!empty($it->art_no) && !empty($it->size)) {
-                $trueBal = DB::table('stock_entry_items')
-                    ->where('stock_type', 'finished_goods')
-                    ->whereNull('deleted_at')
-                    ->where('art_no', $it->art_no)
-                    ->where('size', $it->size)
-                    ->when(!empty($it->sleeve_type), function($q) use ($it) {
-                        $q->where('sleeve_type', $it->sleeve_type);
+                $trueBal = DB::table('stock_entry_items as sei')
+                    ->leftJoin('stock_entries as se', 'se.id', '=', 'sei.stock_entry_id')
+                    ->where('sei.stock_type', 'finished_goods')
+                    ->whereNull('sei.deleted_at')
+                    ->where(function ($q) {
+                        $q->whereNull('sei.stock_entry_id')->orWhereNull('se.deleted_at');
+                    })
+                    ->where('sei.art_no', $it->art_no)
+                    ->where('sei.size', $it->size)
+                    ->when($ns !== '', function($q) use ($ns) {
+                        if ($ns === 'Full') {
+                            $q->whereIn(DB::raw("UPPER(TRIM(COALESCE(sei.sleeve_type,'')))"), ['FULL', 'F/S', 'FULL SLEEVE']);
+                        } elseif ($ns === 'Half') {
+                            $q->whereIn(DB::raw("UPPER(TRIM(COALESCE(sei.sleeve_type,'')))"), ['HALF', 'H/S', 'HALF SLEEVE']);
+                        } else {
+                            $q->where('sei.sleeve_type', $ns);
+                        }
                     })
                     ->when(!empty($it->finished_item_code), function($q) use ($it) {
-                        $q->where('finished_item_code', $it->finished_item_code);
+                        $q->where('sei.finished_item_code', $it->finished_item_code);
                     })
-                    ->sum(DB::raw('qty_in - qty_out'));
+                    ->sum(DB::raw('COALESCE(sei.qty_in, 0) - COALESCE(sei.qty_out, 0)'));
                 $entry['balance'] = (float)$trueBal;
             }
         }

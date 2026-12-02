@@ -1600,8 +1600,9 @@ class ProductionReceiptController extends Controller
                     }
                     $sleeveCode = str_replace('/', '', $sleeve);
                     $fallbackCode = implode('-', array_filter([trim($brandCode), trim($styleCode), $sleeveCode], function($v) { return $v !== ''; }));
-                    $itemCode = str_replace('/', '', $barcodeMaster && $barcodeMaster->item_code ? $barcodeMaster->item_code : $fallbackCode);
-                    $itemName = $barcodeMaster && $barcodeMaster->item_name ? $barcodeMaster->item_name : null;
+                    $useBmCode = $barcodeMaster && $barcodeMaster->item_code && ($barcodeMaster->style_id || empty($styleCode));
+                    $itemCode = str_replace('/', '', $useBmCode ? $barcodeMaster->item_code : $fallbackCode);
+                    $itemName = ($useBmCode && $barcodeMaster->item_name) ? $barcodeMaster->item_name : null;
                     if (!$itemName && isset($anyBm) && $anyBm && !empty($anyBm->item_name)) {
                         $baseName = trim(preg_replace('/\b(F\/S|H\/S|Full|Half)\b/i', '', $anyBm->item_name));
                         $itemName = trim($baseName . ($sleeve ? ' ' . $sleeve : ''));

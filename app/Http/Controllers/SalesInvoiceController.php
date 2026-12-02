@@ -3425,7 +3425,9 @@ class SalesInvoiceController extends Controller
             $stockQuery = StockEntryItem::where('stock_type', 'finished_goods')
                 ->whereNull('deleted_at')
                 ->where(function($sq) use ($targetStoreId) {
-                    if ($targetStoreId) {
+                    if ($targetStoreId === 3) {
+                        $sq->whereIn('store_type_id', [3, 12])->orWhereNull('store_type_id');
+                    } elseif ($targetStoreId) {
                         $sq->where('store_type_id', $targetStoreId)->orWhereNull('store_type_id');
                     } else {
                         $sq->whereNull('store_type_id')->orWhereNotIn('store_type_id', [6, 14]);
@@ -3741,7 +3743,9 @@ class SalesInvoiceController extends Controller
         $stockQuery = StockEntryItem::where('stock_type', 'finished_goods')
             ->whereNull('deleted_at')
             ->where(function($sq) use ($targetStoreId) {
-                if ($targetStoreId) {
+                if ($targetStoreId === 3) {
+                    $sq->whereIn('store_type_id', [3, 12])->orWhereNull('store_type_id');
+                } elseif ($targetStoreId) {
                     $sq->where('store_type_id', $targetStoreId)->orWhereNull('store_type_id');
                 } else {
                     $sq->whereNull('store_type_id')->orWhereNotIn('store_type_id', [6, 14]);
@@ -3802,6 +3806,9 @@ class SalesInvoiceController extends Controller
         }
 
         $stockQuery->orderByRaw('CASE WHEN id = ' . (int)($item->stock_entry_item_id ?: 0) . ' THEN 0 ELSE 1 END');
+        if ($targetStoreId === 3) {
+            $stockQuery->orderByRaw('CASE WHEN store_type_id = 3 THEN 0 WHEN store_type_id IS NULL THEN 1 ELSE 2 END');
+        }
         $availableItems = $stockQuery->orderByRaw('(qty_in - qty_out) DESC')->orderBy('id', 'asc')->get();
         $remaining = (float)$quantityToDeduct;
 

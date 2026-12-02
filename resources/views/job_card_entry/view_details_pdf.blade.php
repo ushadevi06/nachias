@@ -405,7 +405,7 @@
             <table class="table table-bordered" style="margin-top: -0.5pt;">
                 <tr>
                     <td class="fw-bold" style="width: 8%; font-size: 8px;">CUTTING NO</td>
-                    <td style="width: 12%; font-size: 11px;" class="fw-bold">{{ $jobCard->job_card_no }}</td>
+                    <td style="width: 12%; font-size: 14px;" class="fw-bold">{{ $jobCard->job_card_no }}</td>
                     <td class="bg-light fw-bold" style="width: 5%; font-size: 8px;">FIT</td>
                     <td class="text-center fw-bold" style="width: 15%; font-size: 9px;">{{ strtoupper($jobCard->fit->fit_name ?? 'CROSS') }}</td>
                     <td class="bg-light fw-bold" style="width: 6%; font-size: 8px;">CUFF</td>
@@ -630,9 +630,34 @@
                 </tr>
                 <tr>
                     <td class="bg-light fw-bold" style="font-size:8px;">ART NO</td>
+                    @php
+                        $formatArtDisplay = function ($val) {
+                            $str = trim((string) $val);
+                            if (str_starts_with($str, '{')) {
+                                $decoded = json_decode($str, true);
+                                if (is_array($decoded) && !empty($decoded)) {
+                                    $cleaned = [];
+                                    foreach ($decoded as $sz => $txt) {
+                                        $t = preg_replace('/^\s*' . preg_quote((string) $sz, '/') . '\s+/i', '', trim((string) $txt));
+                                        $cleaned[] = $t !== '' ? $t : trim((string) $txt);
+                                    }
+                                    $unique = array_values(array_unique($cleaned));
+                                    if (count($unique) === 1) {
+                                        return $unique[0];
+                                    }
+                                    $parts = [];
+                                    foreach ($decoded as $sz => $txt) {
+                                        $parts[] = $sz . ': ' . trim((string) $txt);
+                                    }
+                                    return implode(', ', $parts);
+                                }
+                            }
+                            return $str;
+                        };
+                    @endphp
                     @foreach($chunk as $detail)
-                        <td class="text-center fw-bold" style="font-size:8px;">
-                            {{ !empty($detail->fg_art_no) ? $detail->fg_art_no : $detail->art_no }}
+                        <td class="text-center fw-bold" style="font-size: 12px;">
+                            {{ $formatArtDisplay(!empty($detail->fg_art_no) ? $detail->fg_art_no : $detail->art_no) }}
                         </td>
                     @endforeach
                     @for($i = $chunk->count(); $i < 6; $i++) <td></td> @endfor
@@ -714,8 +739,8 @@
                             $hsMrp = $mrpInfo['hs'] ?? '';
                         @endphp
                         <tr class="text-center">
-                            <td class="fw-bold" style="text-align: left; padding-left: 4px;">
-                                {{ !empty($detail->fg_art_no) ? $detail->fg_art_no : $detail->art_no }}
+                            <td class="fw-bold" style="text-align: left; padding-left: 4px; font-size: 11px;">
+                                {{ $formatArtDisplay(!empty($detail->fg_art_no) ? $detail->fg_art_no : $detail->art_no) }}
                             </td>
                             @if($isCanvas)
                             <td class="fw-bold">{{ $fsMrp !== '' ? $fsMrp : ($hsMrp !== '' ? $hsMrp : '') }}</td>
@@ -735,6 +760,7 @@
                             @endif
                             <td class="fw-bold">{{ (int) $rowTotal }}</td>
                         </tr>
+
                     @endforeach
                     @for($i = $chunk->count(); $i < 6; $i++)
                         <tr class="text-center">
@@ -813,7 +839,7 @@
                         <td class="bg-light fw-bold" style="width: 14%;">INCHARGE SIGN</td>
                         <td class="bg-light fw-bold" style="width: 8%;">DATE</td>
                         <!-- Remarks Grid Cell -->
-                        <td rowspan="8" class="p-0" style="vertical-align: top; width: 16%;"></td>
+                        <td rowspan="8" class="text-start" style="vertical-align: top; width: 16%; padding: 3px 4px; word-wrap: break-word; white-space: pre-wrap;">{{ $jobCard->remarks ?? '' }}</td>
                     </tr>
                     <tr class="text-center">
                         <td class="text-start">PURCHASE</td><td></td><td rowspan="2" class="fw-bold">{{ $pDates['d1'] }}</td>

@@ -219,6 +219,12 @@
                         <div class="card-header-box">
                             <h4>Items</h4>
                         </div>
+                        <div class="d-flex justify-content-end mb-3">
+                            <div class="form-floating form-floating-outline" style="width: 300px; max-width: 100%;">
+                                <input type="text" id="item_search" class="form-control" placeholder="Search Item, Art No, Color, Size" autocomplete="off">
+                                <label for="item_search">Search Item / Art No / Color / Size</label>
+                            </div>
+                        </div>
                         <div class="table-responsive text-nowrap">
                             <table class="table table-bordered table-hover">
                                 <thead>
@@ -359,6 +365,7 @@
 
         function populateItemsGrid(items, isCanvas) {
             itemDataStore = items || [];
+            $('#item_search').val('');
             var tbody = $('#items-tbody');
             tbody.empty();
             
@@ -397,6 +404,60 @@
 
             $('#items-section').show();
         }
+
+        function filterItemRows() {
+            var term = ($('#item_search').val() || '').trim().toLowerCase();
+            var isFiltering = term.length > 0;
+            var $itemRows = $('#items-tbody tr.item-row');
+            var visibleCount = 0;
+
+            $itemRows.each(function() {
+                var $row = $(this);
+                var itemName = String($row.find('input[name*="[item_name]"]').val() || '').toLowerCase();
+                var itemCode = String($row.find('input[name*="[item_code]"]').val() || '').toLowerCase();
+                var artNo = String($row.find('input[name*="[art_no]"]').val() || '').toLowerCase();
+                var description = String($row.find('input[name*="[description]"]').val() || '').toLowerCase();
+                var color = String($row.find('td').eq(3).text() || '').toLowerCase();
+                var size = String($row.find('input[name*="[size_variant]"]').val() || $row.find('input[name*="[size]"]').val() || '').toLowerCase();
+
+                var matches = !isFiltering ||
+                    itemName.includes(term) ||
+                    itemCode.includes(term) ||
+                    artNo.includes(term) ||
+                    description.includes(term) ||
+                    color.includes(term) ||
+                    size.includes(term);
+
+                $row.toggle(matches);
+                if (matches) {
+                    visibleCount++;
+                }
+            });
+
+            var $emptyRow = $('#items-tbody tr.item-search-empty-row');
+            if (isFiltering && visibleCount === 0 && $itemRows.length > 0) {
+                var colSpan = $('.col-art-no').is(':hidden') ? 10 : 12;
+                if (!$emptyRow.length) {
+                    $emptyRow = $('<tr class="item-search-empty-row"><td colspan="' + colSpan + '" class="text-center text-muted py-3"></td></tr>');
+                    $('#items-tbody').append($emptyRow);
+                } else {
+                    $emptyRow.find('td').attr('colspan', colSpan);
+                }
+                $emptyRow.find('td').text('No matching items found for "' + ($('#item_search').val() || '').trim() + '"');
+            } else {
+                $emptyRow.remove();
+            }
+        }
+
+        $(document).on('input', '#item_search', function() {
+            filterItemRows();
+        });
+
+        $(document).on('keydown', '#item_search', function(e) {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+            }
+        });
 
         $(document).on('click', '.btn-show-consumption', function() {
             var index = $(this).data('index');
@@ -787,6 +848,10 @@
                     confirmButtonColor: '#8c57ff',
                 });
                 if (missingLocationRow) {
+                    if (missingLocationRow.is(':hidden')) {
+                        $('#item_search').val('');
+                        filterItemRows();
+                    }
                     missingLocationRow.find('.store-location-select').focus();
                 }
                 return false;

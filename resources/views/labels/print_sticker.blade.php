@@ -163,14 +163,17 @@
         .details-table td {
             padding: 3px 0;
             vertical-align: middle;
-            font-size: 8px;
+            font-size: 10px;
             line-height: 1.20;
             font-weight: 600;
             color: #000000;
         }
-        .td-lbl { width: 15mm; white-space: nowrap; }
+        .td-lbl {
+            width: 12mm;
+            white-space: nowrap;
+        }
         .td-col { width: 3px; text-align: center; }
-        .td-val { white-space: nowrap; }
+        .details-table td.td-val { white-space: nowrap; padding-left: 2mm; }
         
         .art-no-box {
             margin-top: 0mm;
@@ -182,8 +185,8 @@
         .sticker-qr {
             position: absolute;
             right: 25mm;
-            top: 6mm;
-            text-align:center;
+            top: 8mm;
+            text-align: center;
         }
         .qrcode-text {
             font-size: 7px;
@@ -192,8 +195,8 @@
             font-weight: 600;
         }
         .sticker-qr img, .sticker-qr svg {
-            width: 38px;
-            height: 38px;
+            width: 55px;
+            height: 55px;
         }
         
         .size-wrapper {
@@ -305,10 +308,10 @@
                                 <tr><td class="td-lbl">Fit</td><td class="td-col">:</td><td class="td-val">{{ $labelData['fit'] ?? 'Tailor Fit' }}</td></tr>
                                 <tr><td class="td-lbl">Colour</td><td class="td-col">:</td><td class="td-val">{{ ucwords(strtolower($labelData['color'] ?? '-')) }}</td></tr>
                                 <tr><td class="td-lbl">Fabric</td><td class="td-col">:</td><td class="td-val">{{ ucwords(strtolower($labelData['fabric'] ?? 'Cotton')) }}</td></tr>
-                                <tr><td class="td-lbl">Net Quantity</td><td class="td-col">:</td><td class="td-val">{{ $labelData['quantity'] ?? '1 Number' }}</td></tr>
+                                <tr><td class="td-lbl">Net Qty</td><td class="td-col">:</td><td class="td-val">{{ $labelData['quantity'] ?? '1 Number' }}</td></tr>
                             </table>
                             <div class="sticker-qr">
-                                {!! QrCode::size(50)->generate($qrString) !!}
+                                {!! QrCode::size(55)->generate($qrString) !!}
                                 <p class="qrcode-text">{{ $qrString }}</p>
                             </div>
                         </div>
@@ -331,9 +334,9 @@
                             <span class="fw-bold" style="font-size: 7.5pt; color: #000;">Sleeve: <span style="font-size: 11pt;">{{ $sText }}</span></span>
                         </div>
                         <div class="mrp-section" style="margin-top: 0mm;  padding-right: 7px;">
-                            <div class="fw-bold" style="font-size: 5px; color: #000000; font-weight:bold;">MRP <span class="fw-bold" style="font-size: 5px;">(inclusive of all taxes)</span></div>
+                            <div class="fw-bold" style="font-size: 5.5px; color: #000000; font-weight: bold; white-space: nowrap; -webkit-text-stroke: 0.25px #000000;">MRP <span class="fw-bold" style="font-size: 5.5px;">(inclusive of all taxes)</span></div>
                             <div class="fw-bold" style="font-size: 11pt; line-height: 1; color: #000000; margin: 1mm 0;">₹ {{ $labelData['price'] ?? '0.00' }}</div>
-                            <div class="fw-bold" style="color: #000000; margin-top: 0.5mm; font-size: 5px;">MADE IN INDIA WITH PRIDE</div>
+                            <div class="fw-bold" style="color: #000000; margin-top: 0.5mm; font-size: 5.5px; white-space: nowrap; -webkit-text-stroke: 0.25px #000000;">MADE IN INDIA WITH PRIDE</div>
                         </div>
                     </div>
                 </div>

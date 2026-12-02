@@ -877,7 +877,7 @@ $(document).ready(function() {
                 } else {
                     showScanAlert('alert-danger', `<i class="ri ri-close-circle-line me-1"></i> <strong>${escapeHtml(res.message)}</strong>`);
                 }
-                scheduleTableReload(500);
+                scheduleTableReload(1800);
                 refocusScanner();
             },
             error: function(xhr) {
@@ -891,7 +891,7 @@ $(document).ready(function() {
                         `<i class="ri ri-spam-2-line me-1"></i> <strong>${escapeHtml(json.message)}</strong>
                          <button type="button" class="btn btn-sm btn-warning ms-2 fw-bold btn-override-dup" data-code="${encodedCode}">Count +1 Anyway</button>`
                     );
-                    scheduleTableReload(500);
+                    scheduleTableReload(1800);
                     refocusScanner();
                     return;
                 }

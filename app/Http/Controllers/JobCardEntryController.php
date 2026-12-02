@@ -5057,6 +5057,52 @@ class JobCardEntryController extends Controller
             return trim($b->art_no) . '_' . trim($b->size) . '_' . trim($b->sleeve_type);
         });
 
+        $artStyleMap = [];
+        if (!empty($artNos)) {
+            $checkedStyle = Style::where('code', 'CKD')->orWhere('style_name', 'CHECKED')->first();
+            $normalizeStyle = function ($stObj) use ($checkedStyle) {
+                if (!$stObj) return null;
+                if ($checkedStyle && (strtoupper(trim($stObj->code ?? '')) === 'STD' || stripos($stObj->style_name ?? '', 'STRIPED') !== false || ($stObj->id ?? 0) == 4)) {
+                    return $checkedStyle;
+                }
+                return $stObj;
+            };
+
+            $seiStyles = DB::table('stock_entry_items as sei')
+                ->join('styles as s', 's.id', '=', 'sei.style_id')
+                ->whereIn('sei.art_no', $artNos)
+                ->whereNull('sei.deleted_at')
+                ->whereNotNull('sei.style_id')
+                ->orderByDesc('sei.id')
+                ->select('sei.art_no', 's.id', 's.code', 's.style_name')
+                ->get();
+            foreach ($seiStyles as $ss) {
+                $k = trim($ss->art_no);
+                if (!isset($artStyleMap[$k])) {
+                    $artStyleMap[$k] = $normalizeStyle($ss);
+                }
+            }
+
+            $missingStyleArts = array_values(array_diff($artNos, array_keys($artStyleMap)));
+            if (!empty($missingStyleArts)) {
+                $grnStyles = DB::table('grn_entry_items as gei')
+                    ->join('purchase_invoice_items as pii', 'pii.id', '=', 'gei.purchase_invoice_item_id')
+                    ->join('purchase_order_items as poi', 'poi.id', '=', 'pii.purchase_order_item_id')
+                    ->join('styles as s', 's.id', '=', 'poi.style_id')
+                    ->whereIn('gei.art_no', $missingStyleArts)
+                    ->whereNotNull('poi.style_id')
+                    ->orderByDesc('gei.id')
+                    ->select('gei.art_no', 's.id', 's.code', 's.style_name')
+                    ->get();
+                foreach ($grnStyles as $gs) {
+                    $k = trim($gs->art_no);
+                    if (!isset($artStyleMap[$k])) {
+                        $artStyleMap[$k] = $normalizeStyle($gs);
+                    }
+                }
+            }
+        }
+
         $labels = [];
         $barcodeMastersToUpsert = [];
 
@@ -5136,9 +5182,17 @@ class JobCardEntryController extends Controller
 
                 $mrpPrice = $priceRecord ? ($priceRecord->mrp > 0 ? $priceRecord->mrp : $priceRecord->selling_price) : ($jobCard->mrp > 0 ? $jobCard->mrp : 0);
 
-                $customItemName = trim("$brandName $styleName $slvType");
+                $rowStyle = $artStyleMap[$artNo] ?? $style;
+                if (!$rowStyle && $existingBm && $existingBm->style_id) {
+                    $rowStyle = Style::find($existingBm->style_id);
+                }
+                $rowStyleId = $rowStyle->id ?? ($existingBm->style_id ?? null);
+                $rowStyleName = $rowStyle->style_name ?? $styleName;
+                $rowStyleCode = $rowStyle->code ?? $styleCode;
+
+                $customItemName = trim("$brandName $rowStyleName $slvType");
                 $sleeveCodeClean = str_replace('/', '', $slvType);
-                $customItemCode = implode('-', array_filter([$brandCode, $styleCode, $sleeveCodeClean]));
+                $customItemCode = implode('-', array_filter([$brandCode, $rowStyleCode, $sleeveCodeClean]));
 
                 $labelData = [
                     'company_name' => $settings->company_name ?? 'NACHIAS',
@@ -5184,7 +5238,7 @@ class JobCardEntryController extends Controller
                     'size' => $mq->size,
                     'quantity' => $slvQty,
                     'brand_id' => $jobCard->brand_id,
-                    'style_id' => $style->id ?? null,
+                    'style_id' => $rowStyleId,
                     'lot_no' => $jobCard->job_card_no,
                     'color_id' => null,
                     'fabric_type_id' => $jobCard->fabric_type_id,

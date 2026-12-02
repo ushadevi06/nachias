@@ -132,7 +132,7 @@ class CustomerController extends Controller
                 'contact_email' => 'nullable|email:rfc,dns|max:128',
                 'tax_type_id' => 'nullable|exists:taxes,id',
                 'gst_no' => [
-                    'required',
+                    'nullable',
                     'string',
                     'regex:/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/',
                 ],

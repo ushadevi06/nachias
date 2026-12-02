@@ -319,7 +319,7 @@
                                     <div class="form-floating form-floating-outline">
                                         <input type="text" class="form-control @error('gst_no') is-invalid @enderror" id="gst_no" placeholder="Enter GST No" name="gst_no"
                                             value="{{ old('gst_no', $customer->gst_no ?? '') }}">
-                                        <label for="gst_no">GST No <span class="text-danger">*</span></label>
+                                        <label for="gst_no">GST No</label>
                                     </div>
                                     @error('gst_no')
                                         <div class="text-danger mt-1">{{ $message }}</div>

@@ -117,8 +117,8 @@
                                 <button type="button" class="btn btn-secondary text-uppercase" id="btn_ose_duplicate_last" title="Copy last row to quickly add next size">
                                     <i class="ri ri-file-copy-line me-1"></i> Duplicate Last Row
                                 </button>
-                                <button type="button" class="btn btn-primary text-uppercase" id="btn_ose_add_row">
-                                    <i class="ri ri-add-line me-1"></i> Add More
+                                <button type="button" class="btn btn-primary text-uppercase" id="btn_ose_add_row" title="Add new row (Alt+A)">
+                                    <i class="ri ri-add-line me-1"></i> Add More <span class="badge bg-white text-primary ms-1">Alt+A</span>
                                 </button>
                             </div>
                         </div>
@@ -291,6 +291,12 @@ $(document).ready(function() {
         });
     }
 
+    function getOseLocationName(locId) {
+        if (!locId) return '';
+        const found = OSE_LOCATIONS.find(l => String(l.id) === String(locId));
+        return found ? String(found.store_location || '') : '';
+    }
+
     function initSelect2($container) {
         if (!$.fn.select2) return;
         const $target = $container ? $container.find('.select2') : $('#ose_items_table .select2');
@@ -299,11 +305,39 @@ $(document).ready(function() {
             if ($this.hasClass('select2-hidden-accessible')) {
                 $this.select2('destroy');
             }
-            $this.select2({
-                width: '100%',
-                placeholder: $this.data('placeholder') || 'Select',
-                dropdownParent: $('body')
-            });
+            if ($this.hasClass('ose-location')) {
+                $this.select2({
+                    width: '100%',
+                    placeholder: $this.data('placeholder') || 'Select Location',
+                    allowClear: true,
+                    dropdownParent: $('body'),
+                    ajax: {
+                        transport: function(params, success) {
+                            const term = String((params.data && params.data.term) || '').trim().toLowerCase();
+                            const page = (params.data && params.data.page) || 1;
+                            const pageSize = 50;
+                            const filtered = term === ''
+                                ? OSE_LOCATIONS
+                                : OSE_LOCATIONS.filter(l => String(l.store_location || '').toLowerCase().includes(term));
+                            const start = (page - 1) * pageSize;
+                            const slice = filtered.slice(start, start + pageSize).map(l => ({
+                                id: String(l.id),
+                                text: String(l.store_location || '')
+                            }));
+                            success({
+                                results: slice,
+                                pagination: { more: (start + pageSize) < filtered.length }
+                            });
+                        }
+                    }
+                });
+            } else {
+                $this.select2({
+                    width: '100%',
+                    placeholder: $this.data('placeholder') || 'Select',
+                    dropdownParent: $('body')
+                });
+            }
         });
     }
 
@@ -396,9 +430,10 @@ $(document).ready(function() {
             `<option value="${c.id}" ${colorId == c.id ? 'selected' : ''}>${escapeHtml(c.color_name)}</option>`
         ).join('');
 
-        const locOptionsHtml = '<option value="">Select Location</option>' + OSE_LOCATIONS.map(l =>
-            `<option value="${l.id}" ${locId == l.id ? 'selected' : ''}>${escapeHtml(l.store_location)}</option>`
-        ).join('');
+        const locName = getOseLocationName(locId);
+        const locOptionsHtml = (locId && locName)
+            ? `<option value="">Select Location</option><option value="${locId}" selected>${escapeHtml(locName)}</option>`
+            : '<option value="">Select Location</option>';
 
         const uomOptionsHtml = OSE_UOMS.map(u => {
             const isPcs = (u.uom_code === 'PCS' || u.uom_name === 'PIECES');
@@ -1069,12 +1104,24 @@ $(document).ready(function() {
     $('#ose_default_location_id').on('change', function() {
         const newLoc = $(this).val();
         if (!newLoc) return;
+        const locName = getOseLocationName(newLoc);
         $('#ose_items_tbody tr').each(function() {
             const $loc = $(this).find('.ose-location');
             if (!$loc.val()) {
+                if (locName && !$loc.find(`option[value="${newLoc}"]`).length) {
+                    $loc.append(new Option(locName, newLoc, true, true));
+                }
                 $loc.val(newLoc).trigger('change');
             }
         });
+    });
+
+    $(document).on('keydown', function(e) {
+        if (e.altKey && !e.ctrlKey && !e.shiftKey && (e.key === 'a' || e.key === 'A')) {
+            e.preventDefault();
+            addOseRow();
+            $('#ose_items_tbody tr').last().find('.ose-product-name').focus();
+        }
     });
 });
 </script>

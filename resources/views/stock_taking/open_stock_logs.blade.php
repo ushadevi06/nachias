@@ -12,9 +12,9 @@
             <div class="table-header-box d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
                 <h4 class="mb-0">Open Stock Entry Logs</h4>
                 <div class="d-flex gap-2 flex-wrap">
-                    <button type="button" class="btn btn-primary shadow-sm" data-bs-toggle="modal" data-bs-target="#modal_import_white_stock">
+                    {{-- <button type="button" class="btn btn-primary shadow-sm" data-bs-toggle="modal" data-bs-target="#modal_import_white_stock">
                         <i class="ri ri-file-upload-line me-1"></i> Import Stock Excel (White / Dhoti)
-                    </button>
+                    </button> --}}
                     <a href="{{ url('fg_stock_taking/open-stock-entry') }}" class="btn btn-outline-success">
                         <i class="ri ri-inbox-archive-line me-1"></i> Add Open Stock Entry
                     </a>
@@ -217,6 +217,18 @@ $(function () {
         });
     }
 
+    @if(session('success'))
+    if (typeof Swal !== 'undefined') {
+        Swal.fire({
+            icon: 'success',
+            title: 'Success!',
+            text: @json(session('success')),
+            timer: 2500,
+            showConfirmButton: false
+        });
+    }
+    @endif
+
     const table = $('.open-stock-logs-table').DataTable({
         responsive: false,
         paging: true,
@@ -227,7 +239,7 @@ $(function () {
         lengthChange: true,
         processing: true,
         serverSide: true,
-        order: [[1, 'desc']],
+        order: [[0, 'desc']],
         ajax: {
             url: "{{ url('fg_stock_taking/open-stock-logs') }}",
             data: function (d) {
