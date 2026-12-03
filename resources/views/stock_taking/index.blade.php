@@ -951,6 +951,7 @@ $(document).ready(function() {
             $.post(baseUrl + '/session/' + currentSessionId + '/finalize', {
                 _token: csrfToken
             }, function(res) {
+                $btn.html(originalBtnHtml);
                 applySessionMeta(res.session);
                 setSessionEnabled(true, true);
                 updateStats(res.stats);

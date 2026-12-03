@@ -104,12 +104,22 @@ class FgStockTakingController extends Controller
             })
             ->where('sei.brand_id', $brandId);
 
-        $rows = $query->select(
+        $sub = $query->select(
             DB::raw("COALESCE(sei.store_type_id, se.store_type_id, pr.store_type_id, {$defaultFgStoreId}) as store_type_id"),
-            DB::raw('SUM(COALESCE(sei.qty_in, 0) - COALESCE(sei.qty_out, 0)) as total_qty')
+            DB::raw('SUM(COALESCE(sei.qty_in, 0) - COALESCE(sei.qty_out, 0)) as sku_qty')
         )
-            ->groupBy(DB::raw("COALESCE(sei.store_type_id, se.store_type_id, pr.store_type_id, {$defaultFgStoreId})"))
-            ->havingRaw('SUM(COALESCE(sei.qty_in, 0) - COALESCE(sei.qty_out, 0)) > 0.0001')
+            ->groupBy(
+                DB::raw("COALESCE(sei.store_type_id, se.store_type_id, pr.store_type_id, {$defaultFgStoreId})"),
+                'sei.art_no',
+                'sei.size',
+                'sei.sleeve_type'
+            )
+            ->havingRaw('SUM(COALESCE(sei.qty_in, 0) - COALESCE(sei.qty_out, 0)) > 0.0001');
+
+        $rows = DB::query()
+            ->fromSub($sub, 's')
+            ->select('s.store_type_id', DB::raw('SUM(s.sku_qty) as total_qty'))
+            ->groupBy('s.store_type_id')
             ->get();
 
         $counts = [];
@@ -589,14 +599,29 @@ class FgStockTakingController extends Controller
 
             $subQuery->select(
                 DB::raw("{$effectiveSku} as effective_sku"),
+                DB::raw("COALESCE(sei.art_no, '') as art_no"),
+                DB::raw("COALESCE(sei.size, '') as size"),
+                DB::raw("COALESCE(sei.sleeve_type, '') as sleeve_type"),
                 DB::raw('(COALESCE(sei.qty_in, 0) - COALESCE(sei.qty_out, 0)) as net_delta')
             );
 
-            $rows = DB::query()->fromSub($subQuery, 'mv')->select('mv.effective_sku', DB::raw('SUM(mv.net_delta) as net_move'))->groupBy('mv.effective_sku')->get();
+            $rows = DB::query()
+                ->fromSub($subQuery, 'mv')
+                ->select('mv.effective_sku', 'mv.art_no', 'mv.size', 'mv.sleeve_type', DB::raw('SUM(mv.net_delta) as net_move'))
+                ->groupBy('mv.effective_sku', 'mv.art_no', 'mv.size', 'mv.sleeve_type')
+                ->get();
 
             $liveMap = [];
             foreach ($rows as $row) {
-                $liveMap[(string) $row->effective_sku] = round(floatval($row->net_move), 2);
+                $rawSleeve = strtoupper(trim((string) ($row->sleeve_type ?? '')));
+                $normSleeve = $row->sleeve_type ?: null;
+                if ($rawSleeve === 'F/S' || $rawSleeve === 'FULL' || $rawSleeve === 'FULL SLEEVE') {
+                    $normSleeve = 'Full';
+                } elseif ($rawSleeve === 'H/S' || $rawSleeve === 'HALF' || $rawSleeve === 'HALF SLEEVE') {
+                    $normSleeve = 'Half';
+                }
+                $masterSku = self::resolveMasterBarcode($row->art_no, $row->size, $normSleeve, (int) $session->brand_id) ?: (string) $row->effective_sku;
+                $liveMap[$masterSku] = round(($liveMap[$masterSku] ?? 0.0) + floatval($row->net_move), 2);
             }
 
             if (!$isLiveSession) {
@@ -1060,10 +1085,6 @@ class FgStockTakingController extends Controller
         return $res;
     }
 
-    /**
-     * Sync newly inwarded Finished Goods SKUs (e.g. Production Receipts posted after session start)
-     * into an In Progress session with system_qty = 0 so getSessionMovementMap() surfaces them.
-     */
     public static function syncSessionNewMovementItems(StockTakingSession $session): void
     {
         if ($session->status !== 'In Progress' || !$session->started_at || !$session->brand_id) {
@@ -2798,6 +2819,41 @@ class FgStockTakingController extends Controller
                 }
             }
 
+            $targetWarehouseId = $session->warehouse_id ? (int) $session->warehouse_id : null;
+            $targetStoreTypeId = $session->store_type_id ?: (StoreType::where('store_type_name', 'like', '%finished%')->value('id') ?: (StoreType::value('id') ?: 1));
+
+            $liveBalanceMap = [];
+            if (!empty($consolidated) && $session->brand_id) {
+                $effSql = self::effectiveSkuSql();
+                $balSub = self::baseFgQuery($targetWarehouseId, $targetStoreTypeId)
+                    ->where('sei.brand_id', (int) $session->brand_id)
+                    ->select(
+                        DB::raw("{$effSql} as effective_sku"),
+                        DB::raw("COALESCE(sei.art_no, '') as art_no"),
+                        DB::raw("COALESCE(sei.size, '') as size"),
+                        DB::raw("COALESCE(sei.sleeve_type, '') as sleeve_type"),
+                        DB::raw('(COALESCE(sei.qty_in, 0) - COALESCE(sei.qty_out, 0)) as net_delta')
+                    );
+
+                $balRows = DB::query()
+                    ->fromSub($balSub, 'b')
+                    ->select('b.effective_sku', 'b.art_no', 'b.size', 'b.sleeve_type', DB::raw('SUM(b.net_delta) as net_qty'))
+                    ->groupBy('b.effective_sku', 'b.art_no', 'b.size', 'b.sleeve_type')
+                    ->get();
+
+                foreach ($balRows as $br) {
+                    $rawSl = strtoupper(trim((string) ($br->sleeve_type ?? '')));
+                    $normSl = $br->sleeve_type ?: null;
+                    if ($rawSl === 'F/S' || $rawSl === 'FULL' || $rawSl === 'FULL SLEEVE') {
+                        $normSl = 'Full';
+                    } elseif ($rawSl === 'H/S' || $rawSl === 'HALF' || $rawSl === 'HALF SLEEVE') {
+                        $normSl = 'Half';
+                    }
+                    $mSku = self::resolveMasterBarcode($br->art_no, $br->size, $normSl, (int) $session->brand_id) ?: (string) $br->effective_sku;
+                    $liveBalanceMap[$mSku] = ($liveBalanceMap[$mSku] ?? 0.0) + floatval($br->net_qty);
+                }
+            }
+
             $finalAdjustments = [];
             foreach ($consolidated as $cAdj) {
                 $net = $cAdj['qty_in'] - $cAdj['qty_out'];
@@ -2808,11 +2864,17 @@ class FgStockTakingController extends Controller
                     $cAdj['shortage_qty'] = 0.0;
                     $finalAdjustments[] = $cAdj;
                 } elseif ($net < -0.0001) {
-                    $cAdj['qty_in'] = 0.0;
-                    $cAdj['qty_out'] = round(abs($net), 2);
-                    $cAdj['excess_qty'] = 0.0;
-                    $cAdj['shortage_qty'] = round(abs($net), 2);
-                    $finalAdjustments[] = $cAdj;
+                    $skuKey = (string) $cAdj['sku'];
+                    $avail = max(0.0, floatval($liveBalanceMap[$skuKey] ?? 0.0));
+                    $cappedOut = min(round(abs($net), 2), round($avail, 2));
+                    if ($cappedOut > 0.0001) {
+                        $liveBalanceMap[$skuKey] = max(0.0, $avail - $cappedOut);
+                        $cAdj['qty_in'] = 0.0;
+                        $cAdj['qty_out'] = $cappedOut;
+                        $cAdj['excess_qty'] = 0.0;
+                        $cAdj['shortage_qty'] = $cappedOut;
+                        $finalAdjustments[] = $cAdj;
+                    }
                 }
             }
 
@@ -2891,6 +2953,28 @@ class FgStockTakingController extends Controller
             $session->completed_by = auth()->id();
             $session->completed_at = now();
             $session->save();
+
+            if ($session->brand_id) {
+                $staleQuery = StockTakingSession::where('id', '!=', $session->id)
+                    ->where('brand_id', (int) $session->brand_id)
+                    ->where('status', 'In Progress')
+                    ->where(function ($q) {
+                        $q->whereNull('total_scanned_qty')
+                          ->orWhere('total_scanned_qty', '<=', 0);
+                    });
+
+                if ($session->store_type_id) {
+                    $staleQuery->where('store_type_id', (int) $session->store_type_id);
+                }
+
+                $staleIds = $staleQuery->pluck('id')->all();
+                if (!empty($staleIds)) {
+                    StockTakingScanLog::whereIn('session_id', $staleIds)->delete();
+                    StockTakingItem::whereIn('session_id', $staleIds)->delete();
+                    StockTakingSession::whereIn('id', $staleIds)->forceDelete();
+                }
+            }
+
             $session->load(['brand', 'storeType', 'warehouse', 'starter', 'completer']);
 
             return [
@@ -4923,6 +5007,15 @@ class FgStockTakingController extends Controller
             }
         }
 
+        if ($extraLessQty > 0 || $extraLessSkus > 0) {
+            $state['stats']['total_skus'] = (int) ($state['stats']['total_skus'] ?? 0) + $extraLessSkus;
+            $state['stats']['total_snapshot_qty'] = round(floatval($state['stats']['total_snapshot_qty'] ?? 0) + $extraLessQty, 2);
+            $state['stats']['total_snapshot_value'] = round(floatval($state['stats']['total_snapshot_value'] ?? 0) + $extraLessVal, 2);
+            $state['stats']['total_raw_system_qty'] = round(floatval($state['stats']['total_raw_system_qty'] ?? 0) + $extraLessQty, 2);
+            $state['stats']['total_system_qty'] = round(floatval($state['stats']['total_system_qty'] ?? 0) + $extraLessQty, 2);
+            $state['stats']['total_system_value'] = round(floatval($state['stats']['total_system_value'] ?? 0) + $extraLessVal, 2);
+        }
+
         $state['stats']['total_scanned_qty'] = round($sumScan + $extraAddQty, 2);
         $state['stats']['total_scanned_value'] = round($sumScanVal + $extraAddVal, 2);
         $state['stats']['touched_skus'] = $touched + $extraAddSkus;
@@ -4936,6 +5029,8 @@ class FgStockTakingController extends Controller
         $state['stats']['excess_skus'] = $excSkus + $extraAddSkus;
         $state['stats']['excess_qty'] = round($excQty + $extraAddQty, 2);
         $state['stats']['excess_value'] = round($excVal + $extraAddVal, 2);
+        $state['stats']['variance_qty'] = round($state['stats']['total_scanned_qty'] - floatval($state['stats']['total_system_qty'] ?? 0), 2);
+        $state['stats']['variance_value'] = round($state['stats']['total_scanned_value'] - floatval($state['stats']['total_system_value'] ?? 0), 2);
 
         return $state;
     }
