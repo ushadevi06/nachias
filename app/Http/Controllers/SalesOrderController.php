@@ -231,7 +231,7 @@ class SalesOrderController extends Controller
         $salesOrder = null;
         $charges = collect();
         if ($id) {
-            $salesOrder = SalesOrder::with(['items', 'charges'])->findOrFail($id);
+            $salesOrder = SalesOrder::with(['items.stockEntryItem', 'items.item', 'charges'])->findOrFail($id);
             if ($salesOrder->status !== 'Draft' && $salesOrder->status !== 'Pending') {
                 return redirect('sales_orders')->with('error', 'Only Draft or Pending Sales Orders can be edited.');
             }
@@ -668,21 +668,73 @@ class SalesOrderController extends Controller
             ];
         }
 
+        $itemAvailableStockMap = [];
         if ($id && $salesOrder) {
+            $existingCodes = [];
+            foreach ($stockItems as $si) {
+                if (isset($si['finished_item_code'])) {
+                    $existingCodes[$si['finished_item_code']] = true;
+                }
+            }
+
+            $allSkus = [];
+            $allFinishedCodes = [];
             foreach ($salesOrder->items as $soItem) {
                 $finishedCode = $soItem->stockEntryItem ? $soItem->stockEntryItem->finished_item_code : ($soItem->item->code ?? '');
-                $found = false;
-                foreach ($stockItems as $si) {
-                    if ($si['finished_item_code'] == $finishedCode) {
-                        $found = true;
-                        break;
-                    }
-                }
-                if (!$found) {
+                if ($finishedCode && !isset($existingCodes[$finishedCode])) {
+                    $existingCodes[$finishedCode] = true;
                     $stockItems[] = [
                         'finished_item_code' => $finishedCode,
                         'balance' => 0
                     ];
+                }
+                if (!empty($soItem->sku)) {
+                    $allSkus[] = $soItem->sku;
+                } elseif (!empty($finishedCode)) {
+                    $allFinishedCodes[] = $finishedCode;
+                }
+            }
+
+            $allSkus = array_values(array_unique($allSkus));
+            $allFinishedCodes = array_values(array_unique($allFinishedCodes));
+            $soStoreId = (int)($salesOrder->store_id ?? 0);
+
+            if (!empty($allSkus) || !empty($allFinishedCodes)) {
+                $bulkQuery = DB::table('stock_entry_items')
+                    ->where('stock_type', 'finished_goods')
+                    ->whereNull('deleted_at');
+                $this->applyStoreStockFilter($bulkQuery, $soStoreId, 'store_type_id');
+                $bulkQuery->where(function ($q) use ($allSkus, $allFinishedCodes) {
+                    if (!empty($allSkus)) {
+                        $q->whereIn('sku', $allSkus)->orWhereIn('barcode', $allSkus);
+                    }
+                    if (!empty($allFinishedCodes)) {
+                        $q->orWhereIn('finished_item_code', $allFinishedCodes);
+                    }
+                });
+                $rows = $bulkQuery->select(
+                    'sku',
+                    'barcode',
+                    'finished_item_code',
+                    'size',
+                    DB::raw('SUM(qty_in - COALESCE(qty_out, 0)) as balance')
+                )->groupBy('sku', 'barcode', 'finished_item_code', 'size')->get();
+
+                foreach ($rows as $r) {
+                    $bal = (float)$r->balance;
+                    $sz = (string)($r->size ?? '');
+                    if (!empty($r->sku)) {
+                        $itemAvailableStockMap['sku:' . $r->sku . '|' . $sz] = ($itemAvailableStockMap['sku:' . $r->sku . '|' . $sz] ?? 0) + $bal;
+                        $itemAvailableStockMap['sku:' . $r->sku . '|'] = ($itemAvailableStockMap['sku:' . $r->sku . '|'] ?? 0) + $bal;
+                    }
+                    if (!empty($r->barcode) && $r->barcode !== $r->sku) {
+                        $itemAvailableStockMap['sku:' . $r->barcode . '|' . $sz] = ($itemAvailableStockMap['sku:' . $r->barcode . '|' . $sz] ?? 0) + $bal;
+                        $itemAvailableStockMap['sku:' . $r->barcode . '|'] = ($itemAvailableStockMap['sku:' . $r->barcode . '|'] ?? 0) + $bal;
+                    }
+                    if (!empty($r->finished_item_code)) {
+                        $itemAvailableStockMap['code:' . $r->finished_item_code . '|' . $sz] = ($itemAvailableStockMap['code:' . $r->finished_item_code . '|' . $sz] ?? 0) + $bal;
+                        $itemAvailableStockMap['code:' . $r->finished_item_code . '|'] = ($itemAvailableStockMap['code:' . $r->finished_item_code . '|'] ?? 0) + $bal;
+                    }
                 }
             }
         }
@@ -702,7 +754,7 @@ class SalesOrderController extends Controller
         $transportModes = TransportMode::where('status', 'Active')->orderBy('id','desc')->get();
         $serviceProviders = ServiceProvider::where('status', 'Active')->orderBy('id','desc')->get();
 
-        return view('sales_order.add', compact('salesOrder', 'seasons', 'customers', 'stores', 'sales_agent', 'brands', 'stockItems', 'colors', 'uoms', 'sizes', 'dynamicSizes', 'nextSoNumber', 'zones', 'shippingMethods', 'transportModes', 'serviceProviders', 'charges'));
+        return view('sales_order.add', compact('salesOrder', 'seasons', 'customers', 'stores', 'sales_agent', 'brands', 'stockItems', 'colors', 'uoms', 'sizes', 'dynamicSizes', 'nextSoNumber', 'zones', 'shippingMethods', 'transportModes', 'serviceProviders', 'charges', 'itemAvailableStockMap'));
 
     }
 
@@ -711,8 +763,11 @@ class SalesOrderController extends Controller
         if (auth()->id() != 1 && !auth()->user()->can('view_details sales-order')) {
             return unauthorizedRedirect();
         }
-        $salesOrder = SalesOrder::with(['customer', 'salesAgent', 'store', 'season', 'brand', 'items.brandCategory', 'items.item.brand', 'items.item.style', 'items.color', 'items.uom', 'shippingMethod', 'transportMode', 'dispatchFrom', 'items.stockEntryItem'])->findOrFail($id);
-        return view('sales_order.view_details', compact('salesOrder'));
+        $salesOrder = SalesOrder::with(['customer', 'salesAgent', 'store', 'season', 'brand', 'items.brandCategory', 'items.item.brand', 'items.item.style', 'items.color', 'items.size', 'items.uom', 'shippingMethod', 'transportMode', 'dispatchFrom', 'items.stockEntryItem'])->findOrFail($id);
+        $allBrands = \App\Models\Brand::all();
+        $brandsByCode = $allBrands->keyBy(fn($b) => trim((string)$b->code));
+        $stylesByCode = \App\Models\Style::all()->keyBy(fn($s) => trim((string)$s->code));
+        return view('sales_order.view_details', compact('salesOrder', 'allBrands', 'brandsByCode', 'stylesByCode'));
     }
 
     public function destroy($id)
@@ -1059,6 +1114,7 @@ class SalesOrderController extends Controller
         $size = $request->size;
 		$artNo = $request->art_no;
 		$brandId = $request->brand_id;
+        $storeId = (int)($request->store_id ?? 0);
 		
         $candidateCodes = array_filter([$code]);
         if (\Illuminate\Support\Facades\Schema::hasTable('barcode_aliases')) {
@@ -1079,6 +1135,7 @@ class SalesOrderController extends Controller
             })
             ->where('stock_type', 'finished_goods')
             ->whereNull('deleted_at');
+        $this->applyStoreStockFilter($exactMatchQuery, $storeId, 'store_type_id');
         if ($brandId) {
             $exactMatchQuery->where(function($q) use ($brandId) {
                 $q->where('stock_entry_items.brand_id', $brandId)
@@ -1102,7 +1159,7 @@ class SalesOrderController extends Controller
         }
         $exactMatch = $exactMatchQuery->first();
         if (!$exactMatch && $artNo && $size) {
-            $exactMatch = DB::table('stock_entry_items')
+            $fallbackQuery = DB::table('stock_entry_items')
                 ->where('art_no', $artNo)
                 ->where('size', $size)
                 ->when($sleeveType, function($q) use ($sleeveType) {
@@ -1112,8 +1169,9 @@ class SalesOrderController extends Controller
                     $q->where('finished_item_code', $itemCode);
                 })
                 ->where('stock_type', 'finished_goods')
-                ->whereNull('deleted_at')
-                ->first();
+                ->whereNull('deleted_at');
+            $this->applyStoreStockFilter($fallbackQuery, $storeId, 'store_type_id');
+            $exactMatch = $fallbackQuery->first();
         }
 
         $query = DB::table('stock_entry_items')
@@ -1128,6 +1186,7 @@ class SalesOrderController extends Controller
             ->whereNull('stock_entry_items.deleted_at')
             ->whereNotNull('stock_entry_items.sku')
             ->where('stock_entry_items.sku', '!=', '');
+        $this->applyStoreStockFilter($query, $storeId);
 
         if ($brandId) {
             $query->where(function($q) use ($brandId) {
@@ -1332,10 +1391,24 @@ class SalesOrderController extends Controller
         return response()->json(['success' => false, 'message' => 'Item not found or out of stock.']);
     }
 
+    private function applyStoreStockFilter($query, int $storeId, string $column = 'stock_entry_items.store_type_id'): void
+    {
+        $query->where(function ($sq) use ($storeId, $column) {
+            if ($storeId === 3) {
+                $sq->where($column, 3)->orWhereNull($column);
+            } elseif ($storeId > 0) {
+                $sq->where($column, $storeId);
+            } else {
+                $sq->whereNull($column)->orWhereNotIn($column, [6, 12, 14]);
+            }
+        });
+    }
+
     public function searchStockItems(Request $request)
     {
         $term = $request->term;
         $brandId = $request->brand_id;
+        $storeId = (int)($request->store_id ?? 0);
 
         $searchTerms = [$term];
         if (\Illuminate\Support\Facades\Schema::hasTable('barcode_aliases')) {
@@ -1355,6 +1428,8 @@ class SalesOrderController extends Controller
             ->whereNull('stock_entry_items.deleted_at')
             ->whereNotNull('stock_entry_items.sku')
             ->where('stock_entry_items.sku', '!=', '');
+
+        $this->applyStoreStockFilter($query, $storeId);
 
         if (!empty($brandId)) {
             $query->where(function($q) use ($brandId) {
@@ -1513,10 +1588,17 @@ class SalesOrderController extends Controller
 
         $limit = $request->query('limit', 1000);
         $result = $orderaxeService->syncOrders($limit);
+        $missingCustomers = $result['missing_customers'] ?? [];
+        $missingMsg = !empty($missingCustomers) ? 'Customer not found: ' . implode(', ', $missingCustomers) : null;
 
         if (($result['created'] ?? 0) > 0) {
             $msg = "OrderAxe Synced Successfully: {$result['created']} new orders synced.";
-            return redirect('sales_orders')->with('success', $msg);
+            $redirect = redirect('sales_orders')->with('success', $msg);
+            return $missingMsg ? $redirect->with('warning', $missingMsg) : $redirect;
+        }
+
+        if ($missingMsg) {
+            return redirect('sales_orders')->with('error', $missingMsg);
         }
 
         return redirect('sales_orders')->with('info', "No new orders found to sync.");
@@ -1553,10 +1635,15 @@ class SalesOrderController extends Controller
             $limit = $request->query('limit', 1000);
             $rewindDays = $request->query('rewind') ?? $request->query('rewind_days') ?? ($request->has('reset') ? 7 : null);
             $result = $service->syncOrders((int)$limit, $rewindDays);
-            
+            $missingCustomers = $result['missing_customers'] ?? [];
+            $missingMsg = !empty($missingCustomers) ? 'Customer not found: ' . implode(', ', $missingCustomers) : null;
+
             if (($result['created'] ?? 0) > 0) {
                 $msg = "OrderAxe Synced Successfully: {$result['created']} new orders synced.";
-                return redirect('sales_orders')->with('success', $msg);
+                $redirect = redirect('sales_orders')->with('success', $msg);
+                return $missingMsg ? $redirect->with('warning', $missingMsg) : $redirect;
+            } elseif ($missingMsg) {
+                return redirect('sales_orders')->with('error', $missingMsg);
             } else {
                 return redirect('sales_orders')->with('info', 'No new orders found to sync from Orderaxe.');
             }

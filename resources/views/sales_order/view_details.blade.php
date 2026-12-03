@@ -248,8 +248,8 @@
                                                         $brandCode = trim($parts[0]);
                                                         $styleCode = trim($parts[1]);
                                                         
-                                                        $dbBrand = \App\Models\Brand::where('code', $brandCode)->first();
-                                                        $dbStyle = \App\Models\Style::where('code', $styleCode)->first();
+                                                        $dbBrand = $brandsByCode[$brandCode] ?? null;
+                                                        $dbStyle = $stylesByCode[$styleCode] ?? null;
                                                         
                                                         if ($dbBrand && $dbStyle) {
                                                             $brandName = $dbBrand->brand_name;
@@ -274,7 +274,6 @@
                                                         $mainCode = trim($parts[0]);
                                                         $dbBrand = null;
                                                         $brandCode = '';
-                                                        $allBrands = \App\Models\Brand::all();
                                                         foreach ($allBrands as $brand) {
                                                             $bCode = trim($brand->code);
                                                             if (!empty($bCode) && stripos($mainCode, $bCode) === 0) {
@@ -285,8 +284,8 @@
                                                         }
                                                         
                                                         if ($dbBrand) {
-                                                            $styleCode = substr($mainCode, strlen($brandCode));
-                                                            $dbStyle = \App\Models\Style::where('code', $styleCode)->first();
+                                                            $styleCode = trim(substr($mainCode, strlen($brandCode)));
+                                                            $dbStyle = $stylesByCode[$styleCode] ?? null;
                                                             if ($dbStyle) {
                                                                 $brandName = $dbBrand->brand_name;
                                                                 $styleName = $dbStyle->style_name;

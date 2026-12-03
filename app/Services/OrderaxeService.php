@@ -18,6 +18,7 @@ class OrderaxeService
     protected $baseUrl;
     protected $clientId;
     protected $clientSecret;
+    protected array $missingCustomers = [];
 
     public function __construct()
     {
@@ -84,6 +85,7 @@ class OrderaxeService
         $skipCount = 0;
         $failCount = 0;
         $totalProcessed = 0;
+        $this->missingCustomers = [];
 
         while ($totalProcessed < $limit) {
             $orders = $this->fetchOrders($currentTimestamp, 100);
@@ -147,7 +149,8 @@ class OrderaxeService
             'created' => $createdCount,
             'updated' => $updatedCount,
             'skipped' => $skipCount,
-            'failed' => $failCount
+            'failed' => $failCount,
+            'missing_customers' => array_values(array_unique($this->missingCustomers)),
         ];
     }
 
@@ -202,61 +205,28 @@ class OrderaxeService
 
             $customerData = $orderData['retailer'] ?? [];
             $referenceId = trim($customerData['reference_id'] ?? '');
-            $customerName = $customerData['alias']['name'] ?? ($customerData['org']['name'] ?? '');
+            $customerName = trim($customerData['alias']['name'] ?? ($customerData['org']['name'] ?? ''));
             $cityName = trim($customerData['alias']['address']['city'] ?? '');
-            $gstTin = trim($customerData['gst_tin'] ?? ($customerData['org']['gst_tin'] ?? ''));
             $customer = null;
 
-            if (!empty($referenceId)) {
-                $customer = Customer::where('code', $referenceId)->first();
-            }
-
-            if (!$customer && !empty($customerName)) {
+            if (!empty($customerName)) {
                 $cleanedCustomerName = trim(preg_replace('/\s*\(.*\)/', '', $customerName));
-                
-                if (!empty($cityName)) {
-                    $trimmedCity = preg_replace('/(thram|tram)$/i', '', $cityName);
-                    $customer = Customer::where(function($q) use ($cleanedCustomerName) {
-                        $q->whereRaw('LOWER(name) LIKE ?', ['%' . strtolower($cleanedCustomerName) . '%']);
-                    })->where(function($q) use ($cityName, $trimmedCity) {
-                        $q->whereRaw('LOWER(name) LIKE ?', ['%' . strtolower($cityName) . '%'])
-                          ->orWhereRaw('LOWER(name) LIKE ?', ['%' . strtolower($trimmedCity) . '%'])
-                          ->orWhereHas('city', function($cq) use ($cityName, $trimmedCity) {
-                              $cq->whereRaw('LOWER(city_name) LIKE ?', ['%' . strtolower($cityName) . '%'])
-                                ->orWhereRaw('LOWER(city_name) LIKE ?', ['%' . strtolower($trimmedCity) . '%']);
-                          });
-                    })->first();
-                }
+                $normalizedName = mb_strtolower(preg_replace('/\s*-\s*/', '-', preg_replace('/\s+/', ' ', $cleanedCustomerName)));
 
-                if (!$customer && !empty($gstTin)) {
-                    if (!empty($cityName)) {
-                        $trimmedCity = preg_replace('/(thram|tram)$/i', '', $cityName);
-                        $customer = Customer::where('gst_no', $gstTin)
-                            ->where(function($q) use ($cityName, $trimmedCity) {
-                                $q->whereRaw('LOWER(name) LIKE ?', ['%' . strtolower($cityName) . '%'])
-                                  ->orWhereRaw('LOWER(name) LIKE ?', ['%' . strtolower($trimmedCity) . '%'])
-                                  ->orWhereHas('city', function($cq) use ($cityName, $trimmedCity) {
-                                      $cq->whereRaw('LOWER(city_name) LIKE ?', ['%' . strtolower($cityName) . '%'])
-                                        ->orWhereRaw('LOWER(city_name) LIKE ?', ['%' . strtolower($trimmedCity) . '%']);
-                                  });
-                            })->first();
-                    }
-                    if (!$customer) {
-                        $customer = Customer::where('gst_no', $gstTin)->first();
-                    }
-                }
+                // Strict customer name match (case-insensitive, ignoring extra spaces around hyphens)
+                $customer = Customer::whereRaw('LOWER(TRIM(name)) = ?', [mb_strtolower($cleanedCustomerName)])->first();
 
                 if (!$customer) {
-                    $customer = Customer::whereRaw('LOWER(name) = ?', [strtolower($cleanedCustomerName)])->first();
-                }
-
-                if (!$customer) {
-                    $customer = Customer::whereRaw('LOWER(name) LIKE ?', ['%' . strtolower($cleanedCustomerName) . '%'])->first();
+                    $customer = Customer::whereRaw(
+                        "REPLACE(REPLACE(LOWER(TRIM(name)), ' - ', '-'), '  ', ' ') = ?",
+                        [$normalizedName]
+                    )->first();
                 }
             }
 
             if (!$customer) {
                 $displayName = $customerName ?: 'Unknown Orderaxe Customer';
+                $this->missingCustomers[] = "{$displayName} (Order #{$orderNo})";
                 Log::warning('Orderaxe Sync: Customer not found. Skipping order.', [
                     'customer_name' => $displayName,
                     'reference_id' => $referenceId,

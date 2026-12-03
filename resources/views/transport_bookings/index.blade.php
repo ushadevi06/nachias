@@ -688,6 +688,11 @@ $(function() {
             },
             error: function(xhr) {
                 btn.prop('disabled', false).html(originalHtml);
+                if (xhr.status === 419) {
+                    $('#modal_error_msg').html('<div class="alert alert-warning py-1 mt-2">Session expired. Refreshing page...</div>');
+                    setTimeout(function() { location.reload(); }, 1500);
+                    return;
+                }
                 let errMsg = 'Failed to save LR details.';
                 if (xhr.responseJSON && xhr.responseJSON.message) {
                     errMsg = xhr.responseJSON.message;

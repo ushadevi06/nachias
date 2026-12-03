@@ -104,7 +104,7 @@
                                 <div class="col-md-6 col-xl-3" id="store_container">
                                     <div class="form-floating form-floating-outline">
                                         <select id="store_id" name="store_id" class="select2 form-select @error('store_id') is-invalid @enderror"
-                                            data-placeholder="Select Store" {{ isset($invoice) ? 'disabled' : '' }}>
+                                            data-placeholder="Select Store">
                                             <option value="">Select Store</option>
                                             @foreach ($stores as $store)
                                                 <option value="{{ $store->id }}"
@@ -112,9 +112,6 @@
                                                     {{ $store->store_type_name }}</option>
                                             @endforeach
                                         </select>
-                                        @if (isset($invoice))
-                                            <input type="hidden" name="store_id" value="{{ $invoice->store_id }}">
-                                        @endif
                                         <label for="store_id">Store <span class="text-danger">*</span></label>
                                         @error('store_id')
                                             <div class="text-danger small mt-1">{{ $message }}</div>
@@ -1853,6 +1850,7 @@
             window.loadCustomerSalesOrders = function(keepSelected = false) {
                 var customerId = $('#customer_id').val();
                 var brandId = $('#brand_id').val();
+                var storeId = $('#store_id').val();
                 var soSelect = $('#so_ids');
 
                 if (!customerId) {
@@ -1872,6 +1870,7 @@
                     data: {
                         customer_id: customerId,
                         brand_id: brandId,
+                        store_id: storeId,
                         invoice_id: "{{ isset($invoice) ? $invoice->id : '' }}"
                     },
                     success: function(response) {
@@ -3359,7 +3358,8 @@
                         codeToSearch = codeToSearch.split('|')[0].trim();
                     }
                     $.getJSON("{{ url('sales_orders/search-stock-items') }}", {
-                        term: codeToSearch
+                        term: codeToSearch,
+                        store_id: $('#store_id').val()
                     }, function(data) {
                         const results = Array.isArray(data) ? data : [];
                         if (request.term && results.length === 0) {
@@ -3408,8 +3408,10 @@
                         let sizeParam = ui.item.size ? `&size=${encodeURIComponent(ui.item.size)}` : '';
                         let itemCodeParam = ui.item.id ? `&item_code=${encodeURIComponent(ui.item.id)}` : '';
                         let artNoParam = ui.item.art_no ? `&art_no=${encodeURIComponent(ui.item.art_no)}` : '';
+                        let storeIdVal = $('#store_id').val();
+                        let storeParam = storeIdVal ? `&store_id=${encodeURIComponent(storeIdVal)}` : '';
                         $.ajax({
-                            url: `{{ url('get-finished-item-stock') }}?code=${encodeURIComponent(ui.item.value)}${sleeveParam}${sizeParam}${itemCodeParam}${artNoParam}`,
+                            url: `{{ url('get-finished-item-stock') }}?code=${encodeURIComponent(ui.item.value)}${sleeveParam}${sizeParam}${itemCodeParam}${artNoParam}${storeParam}`,
                             type: 'GET',
                             success: function(res) {
                                 if (res.success) {
@@ -3491,8 +3493,10 @@
                     }
 
                     let codeToSearch = val.split('|')[0].trim();
+                    let storeIdVal = $('#store_id').val();
+                    let storeParam = storeIdVal ? `&store_id=${encodeURIComponent(storeIdVal)}` : '';
                     $.ajax({
-                        url: `{{ url('get-finished-item-stock') }}?code=${encodeURIComponent(codeToSearch)}`,
+                        url: `{{ url('get-finished-item-stock') }}?code=${encodeURIComponent(codeToSearch)}${storeParam}`,
                         type: 'GET',
                         success: function(res) {
                             if (res.success) {
@@ -4127,23 +4131,37 @@
             }
         }
 
-        $('#store_id').on('change', function() {
-            // Reset items table & inputs when switching stores
-            $('#item-rows').empty();
-            $('#open-order-item-rows tbody').empty();
-            $('#store_stock_search_input').val('');
-            $('#barcode_scanner').val('');
-            $('#rm_item_details_total_qty').text('0.00');
-            $('#item_details_total_qty').text('0.00');
+        let previousStoreIsRM = (function() {
+            let sId = $('#store_id').val();
+            let sText = ($('#store_id option:selected').text() || '').toUpperCase();
+            return (sText.includes('FABRIC') || sText.includes('ACCESSORIES') || sText.includes('SCRAP') || sId == '1' || sId == '2');
+        })();
 
+        $('#store_id').on('change', function() {
             let newStoreId = $(this).val();
             let storeText = ($(this).find('option:selected').text() || '').toUpperCase();
             let isRM = (storeText.includes('FABRIC') || storeText.includes('ACCESSORIES') || storeText.includes('SCRAP') || newStoreId == '1' || newStoreId == '2');
-            if (isRM) {
-                $('#brand_id').val('').trigger('change.select2');
-                $('#so_ids').val([]).trigger('change.select2');
-                $('#agent_id').val('').trigger('change.select2');
+
+            // Only clear items when switching to/from Raw Material / Scrap stores; keep FG/Assorted/Damaged items intact
+            if (isRM || previousStoreIsRM) {
+                $('#item-rows').empty();
+                $('#open-order-item-rows tbody').empty();
+                $('#store_stock_search_input').val('');
+                $('#barcode_scanner').val('');
+                $('#rm_item_details_total_qty').text('0.00');
+                $('#item_details_total_qty').text('0.00');
+                if (isRM) {
+                    $('#brand_id').val('').trigger('change.select2');
+                    $('#so_ids').val([]).trigger('change.select2');
+                    $('#agent_id').val('').trigger('change.select2');
+                }
             }
+
+            if (!isRM && typeof window.loadCustomerSalesOrders === 'function') {
+                window.loadCustomerSalesOrders(true);
+            }
+
+            previousStoreIsRM = isRM;
 
             if (typeof calculateTotals === 'function') {
                 calculateTotals();

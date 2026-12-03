@@ -260,6 +260,21 @@
                                 <span>{{ $message }}</span>
                             </div>
                         @enderror
+                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2" id="so_items_toolbar">
+                            <div class="d-flex align-items-center gap-2">
+                                <label class="small text-muted mb-0">Show</label>
+                                <select id="so_items_page_size" class="form-select form-select-sm" style="width: 85px;">
+                                    <option value="50" selected>50</option>
+                                    <option value="100">100</option>
+                                    <option value="250">250</option>
+                                    <option value="0">All</option>
+                                </select>
+                                <span class="small text-muted" id="so_items_count_info"></span>
+                            </div>
+                            <div class="d-flex align-items-center gap-2">
+                                <input type="text" id="so_items_search" class="form-control form-control-sm" style="width: 240px;" placeholder="Filter Art No / SKU / Size...">
+                            </div>
+                        </div>
                         <div class="table-responsive text-nowrap">
                             <table class="table table-bordered align-middle" id="item-rows">
                                 <thead class="table-light">
@@ -425,19 +440,11 @@
                                                     <div class="form-floating form-floating-outline">
                                                         @php
                                                             $availableStock = 0;
-                                                            if (!empty($item->sku) || !empty($itemFinishedCode)) {
-                                                                $sQuery = \App\Models\StockEntryItem::where('stock_type', 'finished_goods')->whereNull('deleted_at');
-                                                                if (!empty($item->sku)) {
-                                                                    $sQuery->where(function($q) use ($item) {
-                                                                        $q->where('sku', $item->sku)->orWhere('barcode', $item->sku);
-                                                                    });
-                                                                } else {
-                                                                    $sQuery->where('finished_item_code', $itemFinishedCode);
-                                                                }
-                                                                if (!empty($item->size_id)) {
-                                                                    $sQuery->where('size', $item->size_id);
-                                                                }
-                                                                $availableStock = $sQuery->sum('qty_in') - $sQuery->sum('qty_out');
+                                                            $szKey = (string)($item->size_id ?? '');
+                                                            if (!empty($item->sku)) {
+                                                                $availableStock = $itemAvailableStockMap['sku:' . $item->sku . '|' . $szKey] ?? 0;
+                                                            } elseif (!empty($itemFinishedCode)) {
+                                                                $availableStock = $itemAvailableStockMap['code:' . $itemFinishedCode . '|' . $szKey] ?? 0;
                                                             }
                                                         @endphp
                                                         <input type="number" name="items[{{ $index }}][qty]" class="form-control qty-input" value="{{ $item->qty }}" min="0">
@@ -554,6 +561,14 @@
                                 </tbody>
                             </table>
                             <input type="hidden" id="itemIndex" value="{{ (old('items') ? count(old('items')) : (isset($salesOrder) ? $salesOrder->items->count() : 1)) }}">
+                        </div>
+                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-2" id="so_items_pagination_footer">
+                            <div class="small text-muted" id="so_items_page_info"></div>
+                            <div class="btn-group btn-group-sm" id="so_items_page_buttons">
+                                <button type="button" class="btn btn-outline-secondary" id="so_items_prev_btn">Prev</button>
+                                <span class="btn btn-outline-secondary disabled" id="so_items_page_badge">1 / 1</span>
+                                <button type="button" class="btn btn-outline-secondary" id="so_items_next_btn">Next</button>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -1171,6 +1186,9 @@ $(document).ready(function () {
         });
 
         itemIndex++;
+        if (typeof window.renderItemTablePage === 'function') {
+            window.renderItemTablePage($('#item-rows tbody tr.item-row').last()[0]);
+        }
     }
 
     function initStockItemAutocomplete($el) {
@@ -1178,6 +1196,20 @@ $(document).ready(function () {
 
         $el.autocomplete({
             source: function(request, response) {
+                const currentStoreId = $('#store_id').val();
+                if (!currentStoreId) {
+                    if (isGlobalSearch) {
+                        response([{
+                            label: 'Please select Store first in header',
+                            value: '',
+                            noResult: true
+                        }]);
+                    } else {
+                        response([]);
+                    }
+                    return;
+                }
+
                 const currentBrandId = $('#brand_id').val();
                 if (!currentBrandId) {
                     if (isGlobalSearch) {
@@ -1198,7 +1230,8 @@ $(document).ready(function () {
                 }
                 $.getJSON("{{ url('sales_orders/search-stock-items') }}", {
                     term: codeToSearch,
-                    brand_id: currentBrandId
+                    brand_id: currentBrandId,
+                    store_id: $('#store_id').val()
                 }, function(data) {
                     const results = Array.isArray(data) ? data : [];
 
@@ -1238,12 +1271,14 @@ $(document).ready(function () {
                 
                 if (ui.item) {
                     let currentBrandId = $('#brand_id').val();
+                    let currentStoreId = $('#store_id').val();
 					let sleeveParam = ui.item.sleeve_type ? `&sleeve_type=${encodeURIComponent(ui.item.sleeve_type)}` : '';
 					let sizeParam = ui.item.size ? `&size=${encodeURIComponent(ui.item.size)}` : '';
 					let itemCodeParam = ui.item.id ? `&item_code=${encodeURIComponent(ui.item.id)}` : '';
 					let artNoParam = ui.item.art_no ? `&art_no=${encodeURIComponent(ui.item.art_no)}` : '';
                     let brandParam = currentBrandId ? `&brand_id=${encodeURIComponent(currentBrandId)}` : '';
-                    let ajaxUrl = `{{ url('get-finished-item-stock') }}?code=${encodeURIComponent(ui.item.value)}${sleeveParam}${sizeParam}${itemCodeParam}${artNoParam}&so_id={{ $salesOrder->id ?? '' }}${brandParam}`;
+                    let storeParam = currentStoreId ? `&store_id=${encodeURIComponent(currentStoreId)}` : '';
+                    let ajaxUrl = `{{ url('get-finished-item-stock') }}?code=${encodeURIComponent(ui.item.value)}${sleeveParam}${sizeParam}${itemCodeParam}${artNoParam}&so_id={{ $salesOrder->id ?? '' }}${brandParam}${storeParam}`;
                     if ($row.length) {
                         $this.val(ui.item.label);
 						$.ajax({
@@ -1312,9 +1347,23 @@ $(document).ready(function () {
                 let $this = $(this);
                 let val = $this.val();
                 if (val && $this.attr('id') !== 'global_item_search') {
+                    let currentStoreId = $('#store_id').val();
+                    if (!currentStoreId) {
+                        Swal.fire({
+                            icon: 'warning',
+                            title: 'Select Store First',
+                            text: 'Please select a Store in the header before scanning or typing barcodes.',
+                            confirmButtonText: 'OK'
+                        }).then(() => {
+                            $('#store_id').select2('open');
+                        });
+                        $this.val('');
+                        return false;
+                    }
                     let codeToSearch = val.split('|')[0].trim();
+                    let storeParam = `&store_id=${encodeURIComponent(currentStoreId)}`;
                     $.ajax({
-                        url: `{{ url('get-finished-item-stock') }}?code=${encodeURIComponent(codeToSearch)}&so_id={{ $salesOrder->id ?? '' }}`,
+                        url: `{{ url('get-finished-item-stock') }}?code=${encodeURIComponent(codeToSearch)}&so_id={{ $salesOrder->id ?? '' }}${storeParam}`,
                         type: 'GET',
                         success: function(res) {
                             if (res.success) {
@@ -1333,6 +1382,20 @@ $(document).ready(function () {
     $('#global_item_search').on('keydown', function(e) {
         if (e.which === 13) {
             e.preventDefault();
+            let currentStoreId = $('#store_id').val();
+            if (!currentStoreId) {
+                Swal.fire({
+                    icon: 'warning',
+                    title: 'Select Store First',
+                    text: 'Please select a Store in the header before scanning or typing barcodes.',
+                    confirmButtonText: 'OK'
+                }).then(() => {
+                    $('#store_id').select2('open');
+                });
+                $(this).val('');
+                return false;
+            }
+
             let currentBrandId = $('#brand_id').val();
             if (!currentBrandId) {
                 Swal.fire({
@@ -1351,8 +1414,10 @@ $(document).ready(function () {
             if (val) {
                 let codeToSearch = val.split('|')[0].trim();
                 let brandParam = `&brand_id=${encodeURIComponent(currentBrandId)}`;
+                let currentStoreId = $('#store_id').val();
+                let storeParam = currentStoreId ? `&store_id=${encodeURIComponent(currentStoreId)}` : '';
                 $.ajax({
-                    url: `{{ url('get-finished-item-stock') }}?code=${encodeURIComponent(codeToSearch)}&so_id={{ $salesOrder->id ?? '' }}${brandParam}`,
+                    url: `{{ url('get-finished-item-stock') }}?code=${encodeURIComponent(codeToSearch)}&so_id={{ $salesOrder->id ?? '' }}${brandParam}${storeParam}`,
                     type: 'GET',
                     success: function(res) {
                         if (res.success) {
@@ -1428,6 +1493,9 @@ $(document).ready(function () {
             } else {
                 $qty.val(newQty).trigger('input');
             }
+            if (typeof window.renderItemTablePage === 'function') {
+                window.renderItemTablePage($existing[0]);
+            }
             $('#global_item_search').val('').focus();
             return;
         }
@@ -1438,6 +1506,9 @@ $(document).ready(function () {
 
         if (!$target.length) { createRow(); $target = $('.item-row').last(); }
         populateRowData($target, res);
+        if (typeof window.renderItemTablePage === 'function') {
+            window.renderItemTablePage($target[0]);
+        }
         $('#global_item_search').focus();
     }
 
@@ -1569,18 +1640,121 @@ $(document).ready(function () {
         if ($('.item-row').length > 1) {
             $(this).closest('.item-row').remove();
             calculateTotals();
+            if (typeof window.renderItemTablePage === 'function') {
+                window.renderItemTablePage();
+            }
         } else {
             alert("At least one item is required.");
         }
     });
+
+    (function() {
+        let currentPage = 1;
+
+        window.renderItemTablePage = function(targetRow = null) {
+            const tbody = document.querySelector('#item-rows tbody');
+            if (!tbody) return;
+
+            const allRows = Array.from(tbody.querySelectorAll('tr.item-row'));
+            const pageSize = parseInt(document.getElementById('so_items_page_size')?.value || '50', 10);
+            const term = (document.getElementById('so_items_search')?.value || '').trim().toLowerCase();
+
+            const matchedRows = term ? allRows.filter(function(row) {
+                const itemName = row.querySelector('.stock-item-autocomplete')?.value || '';
+                const sku = row.querySelector('.sku-input')?.value || '';
+                const artNo = row.querySelector('.art-no-input')?.value || '';
+                const size = row.querySelector('.size-input')?.value || '';
+                const color = row.querySelector('.color-input')?.value || '';
+                const hay = (itemName + ' ' + sku + ' ' + artNo + ' ' + size + ' ' + color).toLowerCase();
+                return hay.includes(term);
+            }) : allRows;
+
+            const totalMatched = matchedRows.length;
+            const totalPages = (pageSize > 0 && totalMatched > 0) ? Math.ceil(totalMatched / pageSize) : 1;
+
+            if (targetRow) {
+                const targetIdx = matchedRows.indexOf(targetRow);
+                if (targetIdx !== -1 && pageSize > 0) {
+                    currentPage = Math.floor(targetIdx / pageSize) + 1;
+                }
+            }
+
+            if (currentPage > totalPages) currentPage = totalPages;
+            if (currentPage < 1) currentPage = 1;
+
+            const startIdx = (pageSize > 0) ? (currentPage - 1) * pageSize : 0;
+            const endIdx = (pageSize > 0) ? Math.min(startIdx + pageSize, totalMatched) : totalMatched;
+
+            const matchedSet = new Set(matchedRows);
+            const visibleSet = new Set(matchedRows.slice(startIdx, endIdx));
+
+            allRows.forEach(function(row) {
+                row.style.display = visibleSet.has(row) ? '' : 'none';
+            });
+
+            const countInfo = document.getElementById('so_items_count_info');
+            if (countInfo) {
+                countInfo.textContent = `(${allRows.length} total items)`;
+            }
+
+            const pageInfo = document.getElementById('so_items_page_info');
+            if (pageInfo) {
+                pageInfo.textContent = totalMatched > 0
+                    ? `Showing ${startIdx + 1}–${endIdx} of ${totalMatched} items`
+                    : 'No matching items';
+            }
+
+            const pageBadge = document.getElementById('so_items_page_badge');
+            if (pageBadge) {
+                pageBadge.textContent = `${currentPage} / ${totalPages}`;
+            }
+
+            const prevBtn = document.getElementById('so_items_prev_btn');
+            const nextBtn = document.getElementById('so_items_next_btn');
+            const btnGroup = document.getElementById('so_items_page_buttons');
+            if (btnGroup) {
+                btnGroup.style.display = (totalPages > 1) ? '' : 'none';
+            }
+            if (prevBtn) prevBtn.disabled = (currentPage <= 1);
+            if (nextBtn) nextBtn.disabled = (currentPage >= totalPages);
+        };
+
+        $('#so_items_page_size').on('change', function() {
+            currentPage = 1;
+            window.renderItemTablePage();
+        });
+
+        $('#so_items_search').on('input', function() {
+            currentPage = 1;
+            window.renderItemTablePage();
+        });
+
+        $('#so_items_prev_btn').on('click', function() {
+            if (currentPage > 1) {
+                currentPage--;
+                window.renderItemTablePage();
+            }
+        });
+
+        $('#so_items_next_btn').on('click', function() {
+            currentPage++;
+            window.renderItemTablePage();
+        });
+
+        $(function() {
+            window.renderItemTablePage();
+        });
+    })();
 
     $(document).on('change', '.stock-item-select', function() {
         let code = $(this).val();
         let $row = $(this).closest('.item-row');
         
         if (code) {
+            let currentStoreId = $('#store_id').val();
+            let storeParam = currentStoreId ? `&store_id=${encodeURIComponent(currentStoreId)}` : '';
             $.ajax({
-                url: `{{ url('get-finished-item-stock') }}?code=${encodeURIComponent(code)}&so_id={{ $salesOrder->id ?? '' }}`,
+                url: `{{ url('get-finished-item-stock') }}?code=${encodeURIComponent(code)}&so_id={{ $salesOrder->id ?? '' }}${storeParam}`,
                 type: 'GET',
                 success: function(res) {
                     if (res.success) {

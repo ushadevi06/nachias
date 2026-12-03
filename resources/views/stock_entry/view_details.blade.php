@@ -23,8 +23,9 @@
 
                                 $totalQtyIn = $stockEntry->stockEntryItems->sum('qty_in');
                                 $totalQtyOut = $stockEntry->stockEntryItems->sum('qty_out');
-                                $isRawMaterial = ($stockEntry->entry_type === 'Raw Material');
-                                $isFinishedGoods = ($stockEntry->entry_type === 'Finished Goods');
+                                $entryTypeNorm = strtolower(trim((string)$stockEntry->entry_type));
+                                $isRawMaterial = in_array($entryTypeNorm, ['raw material', 'raw_material']);
+                                $isFinishedGoods = in_array($entryTypeNorm, ['finished goods', 'finished_goods']);
                             @endphp
 
                             @if($isRawMaterial)

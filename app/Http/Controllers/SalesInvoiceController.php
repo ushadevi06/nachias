@@ -388,20 +388,21 @@ class SalesInvoiceController extends Controller
         }
 
         $customers = Customer::select('id', 'name', 'code')->orderBy('name')->get();
-        $storeNames = ['FINISHED GOODS', 'FABRIC', 'ACCESSORIES', 'DAMAGE GOODS STORE', 'SCRAP STORE'];
+        $storeNames = ['FINISHED GOODS', 'SINGLE STORE (ASSORTED)', 'FABRIC', 'ACCESSORIES', 'DAMAGE GOODS STORE', 'SCRAP STORE'];
         $stores = StoreType::active()
             ->where(function ($q) use ($storeNames) {
                 $q->whereIn(DB::raw('UPPER(TRIM(store_type_name))'), $storeNames)
                   ->orWhere('store_type_name', 'like', '%DAMAGE%GOOD%')
-                  ->orWhereIn('id', [1, 2, 3, 6, 15]);
+                  ->orWhereIn('id', [1, 2, 3, 6, 12, 15]);
             })
             ->orderByRaw("CASE 
                 WHEN UPPER(store_type_name) LIKE '%FINISHED GOODS%' THEN 1
-                WHEN UPPER(store_type_name) LIKE '%FABRIC%' THEN 2
-                WHEN UPPER(store_type_name) LIKE '%ACCESSORIES%' THEN 3
-                WHEN UPPER(store_type_name) LIKE '%DAMAGE%' THEN 4
-                WHEN UPPER(store_type_name) LIKE '%SCRAP%' THEN 5
-                ELSE 6 END")
+                WHEN UPPER(store_type_name) LIKE '%ASSORTED%' THEN 2
+                WHEN UPPER(store_type_name) LIKE '%FABRIC%' THEN 3
+                WHEN UPPER(store_type_name) LIKE '%ACCESSORIES%' THEN 4
+                WHEN UPPER(store_type_name) LIKE '%DAMAGE%' THEN 5
+                WHEN UPPER(store_type_name) LIKE '%SCRAP%' THEN 6
+                ELSE 7 END")
             ->get();
         return view('sales_invoice.view', compact('customers', 'stores'));
     }
@@ -883,10 +884,19 @@ class SalesInvoiceController extends Controller
                 $invoiceData['grand_total'] = $calculatedGrandTotal;
                
                 $oldQuantities = [];
+                $storeChanged = false;
                 if ($id) {
                     $invoice = SalesInvoice::with('items')->findOrFail($id);
-                    foreach($invoice->items as $oItem) {
-                        $oldQuantities[$oItem->id] = ['quantity' => $oItem->quantity, 'inv_no' => $invoice->inv_no, 'stock_entry_item_id' => $oItem->stock_entry_item_id];
+                    $storeChanged = ((int)$invoice->store_id !== (int)$request->store_id);
+                    if ($storeChanged) {
+                        foreach ($invoice->items as $oItem) {
+                            $this->sequentialStockRevert($oItem, $oItem->quantity);
+                            $oItem->update(['stock_entry_item_id' => null, 'stock_allocations' => null]);
+                        }
+                    } else {
+                        foreach($invoice->items as $oItem) {
+                            $oldQuantities[$oItem->id] = ['quantity' => $oItem->quantity, 'inv_no' => $invoice->inv_no, 'stock_entry_item_id' => $oItem->stock_entry_item_id];
+                        }
                     }
                     
                     $activeStatuses = ['Paid', 'Partially Paid', 'Unpaid/Credit'];
@@ -899,8 +909,10 @@ class SalesInvoiceController extends Controller
                     
                     $itemIds = collect($submittedItems)->pluck('id')->filter()->toArray();
                     $deletedItems = $invoice->items()->whereNotIn('id', $itemIds)->get();
-                    foreach ($deletedItems as $dItem) {
-                        $this->sequentialStockRevert($dItem, $dItem->quantity);
+                    if (!$storeChanged) {
+                        foreach ($deletedItems as $dItem) {
+                            $this->sequentialStockRevert($dItem, $dItem->quantity);
+                        }
                     }
                     
                     $invoice->items()->whereNotIn('id', $itemIds)->forceDelete();
@@ -929,7 +941,7 @@ class SalesInvoiceController extends Controller
                         $apiColor = 'A';
                     }
 
-                    $stockEntryItemId = !empty($item['stock_entry_item_id']) ? $item['stock_entry_item_id'] : null;
+                    $stockEntryItemId = (!$storeChanged && !empty($item['stock_entry_item_id'])) ? $item['stock_entry_item_id'] : null;
                     if (empty($stockEntryItemId) && !empty($item['sku'])) {
                         $itemSkuCandidates = array_filter([$item['sku']]);
                         if (\Illuminate\Support\Facades\Schema::hasTable('barcode_aliases')) {
@@ -937,14 +949,19 @@ class SalesInvoiceController extends Controller
                             $aliasNew = DB::table('barcode_aliases')->where('old_barcode', $item['sku'])->pluck('new_barcode')->toArray();
                             $itemSkuCandidates = array_unique(array_merge($itemSkuCandidates, $aliasOld, $aliasNew));
                         }
-                        $seItem = \App\Models\StockEntryItem::where(function($q) use ($itemSkuCandidates, $item) {
+                        $seQuery = \App\Models\StockEntryItem::where(function($q) use ($itemSkuCandidates, $item) {
                             $q->whereIn('sku', $itemSkuCandidates)->orWhereIn('barcode', $itemSkuCandidates);
                             if (!empty($item['art_no']) && !empty($item['size'])) {
                                 $q->orWhere(function($sub) use ($item) {
                                     $sub->where('art_no', $item['art_no'])->where('size', $item['size']);
                                 });
                             }
-                        })->whereNull('deleted_at')->whereRaw('(qty_in - COALESCE(qty_out, 0)) > 0')->orderBy('id', 'asc')->first();
+                        })->whereNull('deleted_at')->whereRaw('(qty_in - COALESCE(qty_out, 0)) > 0');
+                        if (!$isRawMaterialStore) {
+                            $seQuery->where('stock_type', 'finished_goods');
+                            $this->applyFgStoreStockFilter($seQuery, (int)$request->store_id);
+                        }
+                        $seItem = $seQuery->orderBy('id', 'asc')->first();
                         if ($seItem) {
                             $stockEntryItemId = $seItem->id;
                         }
@@ -1064,23 +1081,24 @@ class SalesInvoiceController extends Controller
         $customers = [];
         $brandCategories = BrandCategory::active()->get();
         $uoms = Uom::active()->get();
-        $storeNames = ['FINISHED GOODS', 'FABRIC', 'ACCESSORIES', 'DAMAGE GOODS STORE', 'SCRAP STORE'];
+        $storeNames = ['FINISHED GOODS', 'SINGLE STORE (ASSORTED)', 'FABRIC', 'ACCESSORIES', 'DAMAGE GOODS STORE', 'SCRAP STORE'];
         $stores = StoreType::active()
             ->where(function ($q) use ($storeNames, $invoice) {
                 $q->whereIn(DB::raw('UPPER(TRIM(store_type_name))'), $storeNames)
                   ->orWhere('store_type_name', 'like', '%DAMAGE%GOOD%')
-                  ->orWhereIn('id', [1, 2, 3, 6, 15]);
+                  ->orWhereIn('id', [1, 2, 3, 6, 12, 15]);
                 if ($invoice && $invoice->store_id) {
                     $q->orWhere('id', (int)$invoice->store_id);
                 }
             })
             ->orderByRaw("CASE 
                 WHEN UPPER(store_type_name) LIKE '%FINISHED GOODS%' THEN 1
-                WHEN UPPER(store_type_name) LIKE '%FABRIC%' THEN 2
-                WHEN UPPER(store_type_name) LIKE '%ACCESSORIES%' THEN 3
-                WHEN UPPER(store_type_name) LIKE '%DAMAGE%' THEN 4
-                WHEN UPPER(store_type_name) LIKE '%SCRAP%' THEN 5
-                ELSE 6 END")
+                WHEN UPPER(store_type_name) LIKE '%ASSORTED%' THEN 2
+                WHEN UPPER(store_type_name) LIKE '%FABRIC%' THEN 3
+                WHEN UPPER(store_type_name) LIKE '%ACCESSORIES%' THEN 4
+                WHEN UPPER(store_type_name) LIKE '%DAMAGE%' THEN 5
+                WHEN UPPER(store_type_name) LIKE '%SCRAP%' THEN 6
+                ELSE 7 END")
             ->get();
         $sales_agent = SalesAgent::where('status', 'Active')->orderBy('id', 'desc')->get();
 
@@ -1297,11 +1315,21 @@ class SalesInvoiceController extends Controller
         $customerId = $request->customer_id;
         $currentInvoiceId = $request->invoice_id ?? null;
         $brandId = $request->brand_id ?? null;
+        $storeId = $request->store_id ? (int)$request->store_id : null;
         if (!$customerId) {
             return response()->json(['success' => false, 'message' => 'Customer ID required']);
         }
 
         $query = SalesOrder::with(['items'])->where('customer_id', $customerId)->whereIn('status', ['Approved', 'Dispatched']);
+        if ($storeId) {
+            if ($storeId === 3) {
+                $query->where(function ($q) {
+                    $q->where('store_id', 3)->orWhereNull('store_id');
+                });
+            } else {
+                $query->where('store_id', $storeId);
+            }
+        }
         if (!empty($brandId)) {
             $brandIds = self::getCompatibleBrandIds($brandId);
             $query->where(function($q) use ($brandIds) {
@@ -1498,10 +1526,8 @@ class SalesInvoiceController extends Controller
 
                         $stockQtyQuery = DB::table('stock_entry_items')
                             ->where('stock_type', 'finished_goods')
-                            ->where(function($sq) {
-                                $sq->whereNull('store_type_id')->orWhereNotIn('store_type_id', [6, 14]);
-                            })
                             ->whereNull('deleted_at');
+                        $this->applyFgStoreStockFilter($stockQtyQuery, (int)($so->store_id ?: 3));
 
                         $stockQtyQuery->where(function($q) use ($itemMatchingSkus, $artNo, $item, $sleeveType) {
                             $q->whereIn('sku', $itemMatchingSkus)
@@ -1805,10 +1831,8 @@ class SalesInvoiceController extends Controller
 
                 $stockQtyQuery = DB::table('stock_entry_items')
                     ->where('stock_type', 'finished_goods')
-                    ->where(function($sq) {
-                        $sq->whereNull('store_type_id')->orWhereNotIn('store_type_id', [6, 14]);
-                    })
                     ->whereNull('deleted_at');
+                $this->applyFgStoreStockFilter($stockQtyQuery, (int)($so->store_id ?: 3));
 
                 $stockQtyQuery->where(function($q) use ($itemMatchingSkus, $artNo, $item, $sleeveType) {
                     $q->whereIn('sku', $itemMatchingSkus)
@@ -3131,6 +3155,7 @@ class SalesInvoiceController extends Controller
     public function getFinishedGoodsStock(Request $request)
     {
         $search = $request->get('q');
+        $storeId = (int)($request->get('store_id') ?: 0);
         
         $query = \App\Models\StockEntryItem::select(
             'stock_entry_items.id', 
@@ -3148,6 +3173,8 @@ class SalesInvoiceController extends Controller
         ->where('stock_entry_items.stock_type', 'finished_goods')
         ->whereNull('stock_entry_items.deleted_at')
         ->having('available_qty', '>', 0);
+
+        $this->applyFgStoreStockFilter($query, $storeId, 'stock_entry_items.store_type_id');
         
         if ($search) {
             $searchTerms = [$search];
@@ -3205,10 +3232,14 @@ class SalesInvoiceController extends Controller
     private function validateStockAvailability($items, $invoiceId = null)
     {
         $existingInvoiceItems = [];
+        $targetStoreId = (int)(request()->input('store_id') ?: ($invoiceId ? SalesInvoice::where('id', $invoiceId)->value('store_id') : 3));
+        $storeChanged = false;
         if ($invoiceId) {
+            $originalStoreId = (int)SalesInvoice::where('id', $invoiceId)->value('store_id');
+            $storeChanged = ($originalStoreId !== $targetStoreId);
             $existingInvoiceItems = SalesInvoiceItem::where('sales_invoice_id', $invoiceId)->get();
             
-            $stockFieldsChanged = false;
+            $stockFieldsChanged = $storeChanged;
             $reqItemsMap = [];
             foreach ($items as $reqItem) {
                 if (!empty($reqItem['id'])) {
@@ -3251,7 +3282,6 @@ class SalesInvoiceController extends Controller
             }
         }
 
-        $targetStoreId = (int)(request()->input('store_id') ?: ($invoiceId ? SalesInvoice::where('id', $invoiceId)->value('store_id') : 3));
         $requiredQuantities = [];
         foreach ($items as $item) {
             $sku = $item['sku'] ?? null;
@@ -3308,14 +3338,8 @@ class SalesInvoiceController extends Controller
             
             if (!$stockEntryItemId) {
                 $stockQuery = clone StockEntryItem::where('stock_type', 'finished_goods')
-                    ->whereNull('deleted_at')
-                    ->where(function($sq) use ($targetStoreId) {
-                        if ($targetStoreId) {
-                            $sq->where('store_type_id', $targetStoreId)->orWhereNull('store_type_id');
-                        } else {
-                            $sq->whereNull('store_type_id')->orWhereNotIn('store_type_id', [6, 14]);
-                        }
-                    });
+                    ->whereNull('deleted_at');
+                $this->applyFgStoreStockFilter($stockQuery, $targetStoreId);
                 $loopSkuCandidates = array_filter([$item['sku'] ?? null]);
                 if (\Illuminate\Support\Facades\Schema::hasTable('barcode_aliases') && !empty($item['sku'])) {
                     $aliasOld = DB::table('barcode_aliases')->where('new_barcode', $item['sku'])->pluck('old_barcode')->toArray();
@@ -3423,17 +3447,9 @@ class SalesInvoiceController extends Controller
             }
 
             $stockQuery = StockEntryItem::where('stock_type', 'finished_goods')
-                ->whereNull('deleted_at')
-                ->where(function($sq) use ($targetStoreId) {
-                    if ($targetStoreId === 3) {
-                        $sq->whereIn('store_type_id', [3, 12])->orWhereNull('store_type_id');
-                    } elseif ($targetStoreId) {
-                        $sq->where('store_type_id', $targetStoreId)->orWhereNull('store_type_id');
-                    } else {
-                        $sq->whereNull('store_type_id')->orWhereNotIn('store_type_id', [6, 14]);
-                    }
-                })
-                ->where(function ($q) use ($req, $skuCandidates) {
+                ->whereNull('deleted_at');
+            $this->applyFgStoreStockFilter($stockQuery, $targetStoreId);
+            $stockQuery->where(function ($q) use ($req, $skuCandidates) {
                     $q->whereIn('sku', $skuCandidates)
                       ->orWhereIn('barcode', $skuCandidates);
                     if (!empty($req['art_no']) && !empty($req['size'])) {
@@ -3449,7 +3465,7 @@ class SalesInvoiceController extends Controller
             if ($req['art_no']) {
                 $stockQuery->where('art_no', $req['art_no']);
             }
-            if ($req['finished_item_code']) {
+            if (empty($req['sku']) && $req['finished_item_code']) {
                 $stockQuery->where(function($q) use ($req) {
                     $q->where('finished_item_code', $req['finished_item_code'])
                       ->orWhereNull('finished_item_code')
@@ -3475,7 +3491,26 @@ class SalesInvoiceController extends Controller
             if ($invoiceId) {
                 foreach ($existingInvoiceItems as $ei) {
                     if ((in_array($ei->sku, $skuCandidates) || $ei->sku === $req['sku']) && $ei->size == $req['size']) {
-                        $alreadyDeducted += $ei->quantity;
+                        if (!$storeChanged) {
+                            $alreadyDeducted += $ei->quantity;
+                        } else {
+                            $allocs = !empty($ei->stock_allocations) && is_array($ei->stock_allocations)
+                                ? $ei->stock_allocations
+                                : ($ei->stock_entry_item_id ? [['stock_entry_item_id' => $ei->stock_entry_item_id, 'qty' => $ei->quantity]] : []);
+                            foreach ($allocs as $alloc) {
+                                $allocId = $alloc['stock_entry_item_id'] ?? null;
+                                $allocQty = (float)($alloc['qty'] ?? 0);
+                                if ($allocId && $allocQty > 0) {
+                                    $stStoreTypeId = StockEntryItem::where('id', $allocId)->value('store_type_id');
+                                    $matchesTarget = ($targetStoreId === 3)
+                                        ? ($stStoreTypeId === null || (int)$stStoreTypeId === 3)
+                                        : ((int)$stStoreTypeId === $targetStoreId);
+                                    if ($matchesTarget) {
+                                        $alreadyDeducted += $allocQty;
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -3546,15 +3581,9 @@ class SalesInvoiceController extends Controller
                     }
 
                     $stockQuery = StockEntryItem::where('stock_type', 'finished_goods')
-                        ->whereNull('deleted_at')
-                        ->where(function($sq) use ($targetStoreId) {
-                            if ($targetStoreId) {
-                                $sq->where('store_type_id', $targetStoreId)->orWhereNull('store_type_id');
-                            } else {
-                                $sq->whereNull('store_type_id')->orWhereNotIn('store_type_id', [6, 14]);
-                            }
-                        })
-                        ->where(function ($q) use ($itemSkuCandidates, $item) {
+                        ->whereNull('deleted_at');
+                    $this->applyFgStoreStockFilter($stockQuery, $targetStoreId);
+                    $stockQuery->where(function ($q) use ($itemSkuCandidates, $item) {
                             $q->whereIn('sku', $itemSkuCandidates)
                               ->orWhereIn('barcode', $itemSkuCandidates);
                             if (!empty($item->art_no) && !empty($item->size)) {
@@ -3591,15 +3620,9 @@ class SalesInvoiceController extends Controller
                     $finishedItemCode = $item->item_name ?? $item->art_no;
                     if ($finishedItemCode) {
                         $stockQuery3 = StockEntryItem::where('stock_type', 'finished_goods')
-                            ->whereNull('deleted_at')
-                            ->where(function($sq) use ($targetStoreId) {
-                                if ($targetStoreId) {
-                                    $sq->where('store_type_id', $targetStoreId)->orWhereNull('store_type_id');
-                                } else {
-                                    $sq->whereNull('store_type_id')->orWhereNotIn('store_type_id', [6, 14]);
-                                }
-                            })
-                            ->where(function ($q) use ($finishedItemCode) {
+                            ->whereNull('deleted_at');
+                        $this->applyFgStoreStockFilter($stockQuery3, $targetStoreId);
+                        $stockQuery3->where(function ($q) use ($finishedItemCode) {
                                 $q->where('finished_item_code', $finishedItemCode)
                                   ->orWhere('art_no', $finishedItemCode);
                             });
@@ -3741,17 +3764,9 @@ class SalesInvoiceController extends Controller
         $targetStoreId = (int)($salesInvoice?->store_id ?: 3);
 
         $stockQuery = StockEntryItem::where('stock_type', 'finished_goods')
-            ->whereNull('deleted_at')
-            ->where(function($sq) use ($targetStoreId) {
-                if ($targetStoreId === 3) {
-                    $sq->whereIn('store_type_id', [3, 12])->orWhereNull('store_type_id');
-                } elseif ($targetStoreId) {
-                    $sq->where('store_type_id', $targetStoreId)->orWhereNull('store_type_id');
-                } else {
-                    $sq->whereNull('store_type_id')->orWhereNotIn('store_type_id', [6, 14]);
-                }
-            })
-            ->where(function ($q) use ($item) {
+            ->whereNull('deleted_at');
+        $this->applyFgStoreStockFilter($stockQuery, $targetStoreId);
+        $stockQuery->where(function ($q) use ($item) {
                 if (!empty($item->sku)) {
                     $itemSkuCandidates = array_filter([$item->sku]);
                     if (\Illuminate\Support\Facades\Schema::hasTable('barcode_aliases')) {
@@ -3774,7 +3789,7 @@ class SalesInvoiceController extends Controller
                 }
             });
 
-        if ($item->stock_entry_item_id) {
+        if (empty($item->sku) && $item->stock_entry_item_id) {
             $finishedItemCode = \App\Models\StockEntryItem::where('id', $item->stock_entry_item_id)->value('finished_item_code');
             if ($finishedItemCode) {
                 $stockQuery->where(function($q) use ($finishedItemCode) {
@@ -3855,8 +3870,9 @@ class SalesInvoiceController extends Controller
         $item->update($updates);
 
         if ($remaining > 0) {
+            $itemLabel = $item->sku ?: ($item->art_no ?: 'item');
             throw \Illuminate\Validation\ValidationException::withMessages([
-                'stock' => 'Insufficient stock. You are trying to invoice ' . $quantityToDeduct . ' items, but there is not enough available in the warehouse.'
+                'stock' => "Insufficient stock for {$itemLabel}. You are trying to invoice {$quantityToDeduct} items, but there is not enough available in the warehouse."
             ]);
         }
     }
@@ -4128,6 +4144,22 @@ class SalesInvoiceController extends Controller
         $filters = $request->only(['customer_id', 'brand_id', 'inv_date_range', 'inv_no']);
         return Excel::download(new SalesInvoiceItemsExport($filters), 'Sales_Invoice_Items.xlsx');
     }
+    /**
+     * Restrict FG stock queries strictly to the selected store (FG=3 includes NULL, Assorted=12 & Damaged=6 are strict).
+     */
+    private function applyFgStoreStockFilter($query, int $targetStoreId, string $column = 'store_type_id'): void
+    {
+        $query->where(function ($sq) use ($targetStoreId, $column) {
+            if ($targetStoreId === 3) {
+                $sq->where($column, 3)->orWhereNull($column);
+            } elseif ($targetStoreId > 0) {
+                $sq->where($column, $targetStoreId);
+            } else {
+                $sq->whereNull($column)->orWhereNotIn($column, [6, 12, 14]);
+            }
+        });
+    }
+
     private function generateInvoiceNumber($brandId, $date, $ignoreId = null)
     {
         $brand = \App\Models\Brand::find($brandId);
