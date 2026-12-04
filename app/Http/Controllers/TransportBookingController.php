@@ -406,11 +406,13 @@ class TransportBookingController extends Controller
             return response()->json(['success' => false, 'message' => 'Unauthorized action. You do not have permission to record LR details.'], 403);
         }
 
+        $isDirect = strtoupper(trim((string) $request->input('preferred_transport', ''))) === 'DIRECT';
+
         $validated = $request->validate([
-            'lr_no' => 'required|string',
+            'lr_no' => ($isDirect ? 'nullable' : 'required') . '|string',
             'lr_image' => 'nullable|image|mimes:jpeg,jpg,png,gif,webp|max:5120',
             'lr_price' => 'nullable|numeric|min:0',
-            'transport_charge' => 'required|numeric|min:0',
+            'transport_charge' => ($isDirect ? 'nullable' : 'required') . '|numeric|min:0',
             'loading_unloading_amount' => 'nullable|numeric|min:0',
             'preferred_transport' => 'nullable|string',
             'delivery_agent_id' => 'nullable|string',
@@ -495,7 +497,9 @@ class TransportBookingController extends Controller
             if (!$request->filled('lr_price') && $masterDriver) {
                 $validated['lr_price'] = (float) $masterDriver->loading_unloading_amount;
             }
-            $validated['transport_charge'] = round((float) $validated['transport_charge'], 2);
+            $validated['transport_charge'] = isset($validated['transport_charge']) && $validated['transport_charge'] !== ''
+                ? round((float) $validated['transport_charge'], 2)
+                : 0;
             $validated['status'] = 'Booked';
 
             $booking = $this->bookingService->recordLrBooking($id, $validated);
@@ -540,9 +544,11 @@ class TransportBookingController extends Controller
                 $mailMsg = " (Email status: {$emailResult['reason']}).";
             }
 
+            $savedLabel = !empty($booking->lr_no) ? 'LR ' . $booking->lr_no : 'Direct Delivery';
+
             return response()->json([
                 'success' => true,
-                'message' => 'LR ' . $booking->lr_no . ' saved successfully! Status updated to Booked' . $mailMsg,
+                'message' => $savedLabel . ' saved successfully! Status updated to Booked' . $mailMsg,
                 'lr_image_url' => !empty($booking->lr_image) ? asset('uploads/transport_bookings/lr_images/' . $booking->lr_image) : null,
                 'booking' => $booking
             ]);

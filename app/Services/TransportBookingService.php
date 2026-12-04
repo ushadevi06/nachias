@@ -183,21 +183,23 @@ class TransportBookingService
 
         $oldBookingDate = $booking->booking_date ? Carbon::parse($booking->booking_date)->format('Y-m-d') : null;
 
-        $lrNo = trim($data['lr_no'] ?? '');
+        $lrNo = trim((string)($data['lr_no'] ?? ''));
+        $transportName = strtoupper(trim((string)($data['preferred_transport'] ?? $booking->preferred_transport ?? '')));
+        $isDirect = ($transportName === 'DIRECT');
 
-        if (empty($lrNo) && ($data['status'] ?? '') === 'Booked') {
+        if (!$isDirect && empty($lrNo) && ($data['status'] ?? '') === 'Booked') {
             throw ValidationException::withMessages([
                 'lr_no' => ['MANDATORY POLICY: NO LR NUMBER = NO PAYMENT CLEARANCE. An LR Number is strictly required to mark this parcel as Booked.']
             ]);
         }
 
-        if ((!array_key_exists('transport_charge', $data) || $data['transport_charge'] === null || $data['transport_charge'] === '' || !is_numeric($data['transport_charge']) || (float)$data['transport_charge'] < 0) && ($data['status'] ?? 'Booked') === 'Booked') {
+        if (!$isDirect && (!array_key_exists('transport_charge', $data) || $data['transport_charge'] === null || $data['transport_charge'] === '' || !is_numeric($data['transport_charge']) || (float)$data['transport_charge'] < 0) && ($data['status'] ?? 'Booked') === 'Booked') {
             throw ValidationException::withMessages([
                 'transport_charge' => ['Transport Charge is required.']
             ]);
         }
 
-        $booking->lr_no = $lrNo;
+        $booking->lr_no = $lrNo !== '' ? $lrNo : null;
         if (array_key_exists('lr_image', $data) && !empty($data['lr_image'])) {
             $booking->lr_image = $data['lr_image'];
         }

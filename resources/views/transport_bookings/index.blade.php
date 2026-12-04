@@ -207,7 +207,7 @@
                     </div>
 
                     <div class="col-12">
-                        <label class="form-label fw-semibold text-danger">LR Number * (Mandatory)</label>
+                        <label class="form-label fw-semibold text-danger" id="lr_no_label">LR Number * (Mandatory)</label>
                         <input type="text" id="modal_lr_no" class="form-control font-monospace" placeholder="Enter Physical LR Receipt No">
                         <div class="invalid-feedback fw-semibold mt-1" id="lr_error_text" style="display: none;">
                             LR Number is required. (NO LR NUMBER = NO PAYMENT CLEARANCE)
@@ -221,7 +221,7 @@
                     </div>
 
                     <div class="col-md-6">
-                        <label class="form-label fw-semibold text-danger">Transport Charge (₹) * (Mandatory)</label>
+                        <label class="form-label fw-semibold text-danger" id="transport_charge_label">Transport Charge (₹) * (Mandatory)</label>
                         <input type="number" step="0.01" min="0" id="modal_transport_charge" class="form-control text-end" placeholder="0.00" required>
                         <div class="invalid-feedback fw-semibold mt-1" id="transport_charge_error_text" style="display: none;">
                             Transport Charge is required.
@@ -494,7 +494,7 @@ $(function() {
         $('#modal_lr_no').val(lr || '').removeClass('is-invalid');
         $('#modal_box_number').val(box || '');
         $('#lr_error_text').hide();
-        $('#lr_policy_hint').show();
+        updateLrRequiredState();
         let bDate = btn.data('booking-date') || "{{ date('d-m-Y') }}";
         $('#modal_booking_date').val(bDate);
         $('#modal_error_msg').html('');
@@ -606,6 +606,29 @@ $(function() {
         }
     });
 
+    function updateLrRequiredState() {
+        let isDirect = $('#modal_transport_name').val().trim().toUpperCase() === 'DIRECT';
+
+        if (isDirect) {
+            $('#lr_no_label').removeClass('text-danger').text('LR Number (Optional for Direct)');
+            $('#modal_lr_no').removeClass('is-invalid');
+            $('#lr_error_text').hide();
+            $('#lr_policy_hint').hide();
+
+            $('#transport_charge_label').removeClass('text-danger').text('Transport Charge (₹) (Optional for Direct)');
+            $('#modal_transport_charge').prop('required', false).removeClass('is-invalid');
+            $('#transport_charge_error_text').hide();
+        } else {
+            $('#lr_no_label').addClass('text-danger').text('LR Number * (Mandatory)');
+            $('#lr_policy_hint').show();
+
+            $('#transport_charge_label').addClass('text-danger').text('Transport Charge (₹) * (Mandatory)');
+            $('#modal_transport_charge').prop('required', true);
+        }
+    }
+
+    $('#modal_transport_name').on('input', updateLrRequiredState);
+
     // Save LR Details
     $('#btnSaveLr').click(function() {
         let id = $('#modal_booking_id').val();
@@ -613,22 +636,29 @@ $(function() {
         let lrPrice = $('#modal_lr_price').val().trim();
         let transportCharge = $('#modal_transport_charge').val().trim();
         let transport = $('#modal_transport_name').val().trim();
+        let isDirect = transport.toUpperCase() === 'DIRECT';
         let rawDriver = $('#modal_driver_id').val();
         let driverId = rawDriver ? rawDriver.replace(/\s*\(New Outside Driver\)$/i, '').trim() : '';
         let bookingDate = $('#modal_booking_date').val();
         let boxNumber = $('#modal_box_number').val().trim();
         let customerEmail = $('#modal_customer_email').val().trim();
 
-        if (!lrNo) {
+        if (!isDirect && !lrNo) {
             $('#modal_lr_no').addClass('is-invalid').focus();
             $('#lr_error_text').text('LR Number is required. (NO LR NUMBER = NO PAYMENT CLEARANCE)').show();
             $('#lr_policy_hint').hide();
             return;
         }
 
-        if (transportCharge === '' || isNaN(parseFloat(transportCharge)) || parseFloat(transportCharge) < 0) {
+        if (!isDirect && (transportCharge === '' || isNaN(parseFloat(transportCharge)) || parseFloat(transportCharge) < 0)) {
             $('#modal_transport_charge').addClass('is-invalid').focus();
             $('#transport_charge_error_text').text('Transport Charge is required.').show();
+            return;
+        }
+
+        if (isDirect && transportCharge !== '' && (isNaN(parseFloat(transportCharge)) || parseFloat(transportCharge) < 0)) {
+            $('#modal_transport_charge').addClass('is-invalid').focus();
+            $('#transport_charge_error_text').text('Transport Charge must be a valid non-negative amount.').show();
             return;
         }
 
