@@ -240,6 +240,12 @@ class SalesOrderController extends Controller
 
         if (request()->isMethod('post')) {
             $request = request();
+            if ($request->filled('items_json')) {
+                $decodedItems = json_decode($request->input('items_json'), true);
+                if (is_array($decodedItems)) {
+                    $request->merge(['items' => $decodedItems]);
+                }
+            }
             $rawItems = $request->input('items', []);
             $validItems = array_filter($rawItems, function ($item) {
                 return !empty($item['stock_item_key']) || !empty($item['sku']) || !empty($item['item_id']) || !empty($item['stock_entry_item_id']);
@@ -489,22 +495,49 @@ class SalesOrderController extends Controller
 
                 $salesOrder->update(['attachment' => !empty($attachments) ? implode(',', $attachments) : null]);
 
+                $seIdsToLoad = [];
+                $skusToLoad = [];
+                foreach ($request->items as $it) {
+                    if (!empty($it['stock_entry_item_id'])) {
+                        $seIdsToLoad[] = (int)$it['stock_entry_item_id'];
+                    }
+                    if (!empty($it['sku'])) {
+                        $skusToLoad[] = $it['sku'];
+                    }
+                }
+                $seById = !empty($seIdsToLoad)
+                    ? \App\Models\StockEntryItem::whereIn('id', array_values(array_unique($seIdsToLoad)))->get()->keyBy('id')
+                    : collect();
+                $seBySku = collect();
+                $seByBarcode = collect();
+                if (!empty($skusToLoad)) {
+                    $uniqueSkus = array_values(array_unique($skusToLoad));
+                    $skuMatches = \App\Models\StockEntryItem::whereIn('sku', $uniqueSkus)
+                        ->orWhereIn('barcode', $uniqueSkus)
+                        ->get();
+                    foreach ($skuMatches as $sm) {
+                        if (!empty($sm->sku) && !$seBySku->has($sm->sku)) {
+                            $seBySku->put($sm->sku, $sm);
+                        }
+                        if (!empty($sm->barcode) && !$seByBarcode->has($sm->barcode)) {
+                            $seByBarcode->put($sm->barcode, $sm);
+                        }
+                    }
+                }
+                $stylesMap = \App\Models\Style::all()->keyBy('id');
+                $now = now();
+                $bulkInsertRows = [];
+
                 foreach ($request->items as $item) {
-                    $itemName = null;
+                    $seItem = null;
                     if (!empty($item['stock_entry_item_id'])) {
-                        $seItem = \App\Models\StockEntryItem::find($item['stock_entry_item_id']);
-                        if ($seItem) {
-                            $itemName = $seItem->finished_item_code;
-                        }
+                        $seItem = $seById->get((int)$item['stock_entry_item_id']);
                     }
-                    if (empty($itemName) && !empty($item['sku'])) {
-                        $seItem = \App\Models\StockEntryItem::where('sku', $item['sku'])
-                            ->orWhere('barcode', $item['sku'])
-                            ->first();
-                        if ($seItem) {
-                            $itemName = $seItem->finished_item_code;
-                        }
+                    if (!$seItem && !empty($item['sku'])) {
+                        $seItem = $seBySku->get($item['sku']) ?? $seByBarcode->get($item['sku']);
                     }
+
+                    $itemName = $seItem ? $seItem->finished_item_code : null;
                     if (empty($itemName)) {
                         $itemName = $item['stock_item_key'] ?? $item['sku'] ?? null;
                         if ($itemName && strpos($itemName, ' - ') !== false) {
@@ -512,24 +545,16 @@ class SalesOrderController extends Controller
                         }
                     }
 
-                    $seItem = null;
-                    if (!empty($item['stock_entry_item_id'])) {
-                        $seItem = \App\Models\StockEntryItem::find($item['stock_entry_item_id']);
-                    }
-                    if (!$seItem && !empty($item['sku'])) {
-                        $seItem = \App\Models\StockEntryItem::where('sku', $item['sku'])->orWhere('barcode', $item['sku'])->first();
-                    }
                     $styleId = $seItem ? $seItem->style_id : null;
-            
                     $categoryName = null;
                     $categoriesPathVal = null;
 
                     if ($styleId) {
-                        $styleModel = \App\Models\Style::find($styleId);
+                        $styleModel = $stylesMap->get($styleId);
                         if ($styleModel) {
                             $baseCategory = $styleModel->style_name;
                             $sleeveSuffix = '';
-                            $itemNameUpper = strtoupper($itemName);
+                            $itemNameUpper = strtoupper((string)$itemName);
                             if (str_ends_with($itemNameUpper, 'F/S') || str_ends_with($itemNameUpper, ' FS') || str_ends_with($itemNameUpper, ' FULL')) {
                                 $sleeveSuffix = ' F/s';
                             } elseif (str_ends_with($itemNameUpper, 'H/S') || str_ends_with($itemNameUpper, ' HS') || str_ends_with($itemNameUpper, ' HALF')) {
@@ -577,28 +602,39 @@ class SalesOrderController extends Controller
                             }
                         }
                     }
-                    SalesOrderItem::create([
+                    $sleeveArr = isset($item['sleeve']) ? (is_array($item['sleeve']) ? $item['sleeve'] : [$item['sleeve']]) : null;
+                    $qtyNum = (float)$item['qty'];
+                    $rateNum = (float)($item['rate'] ?? 0);
+                    $mrpNum = (float)($item['mrp'] ?? 0);
+
+                    $bulkInsertRows[] = [
                         'sale_order_id' => $salesOrder->id,
-                        'brand_cat_id' => $item['brand_cat_id'] ?? null,
+                        'brand_cat_id' => !empty($item['brand_cat_id']) ? $item['brand_cat_id'] : null,
                         'category_name' => $categoryName,
                         'categories_path_val' => $categoriesPathVal,
-                        'item_id' => $item['item_id'],
-                        'color_id' => $item['color_id'] ?? null,
+                        'item_id' => !empty($item['item_id']) ? $item['item_id'] : null,
+                        'color_id' => !empty($item['color_id']) ? $item['color_id'] : null,
                         'api_color' => $apiColor,
                         'art_no' => $item['art_no'] ?? null,
                         'item_name' => $itemName,
                         'uom_id' => $item['uom_id'],
                         'size_id' => $item['size_id'] ?? null,
-                        'qty' => $item['qty'],
-                        'rate' => $item['rate'] ?? 0,
-                        'mrp' => $item['mrp'] ?? 0,
+                        'qty' => round($qtyNum, 2),
+                        'rate' => round($rateNum, 2),
+                        'mrp' => round($mrpNum, 2),
                         'commission_percent' => $agentCommValue,
-                        'commission_amount'  => ($item['qty'] * $agentCommValue),
-                        'amount' => $item['qty'] * ($item['rate'] ?? $item['mrp'] ?? 0),
-                        'sleeve' => isset($item['sleeve']) ? (is_array($item['sleeve']) ? $item['sleeve'] : [$item['sleeve']]) : null,
+                        'commission_amount' => round($qtyNum * $agentCommValue, 2),
+                        'amount' => round($qtyNum * ($item['rate'] ?? $item['mrp'] ?? 0), 2),
+                        'sleeve' => $sleeveArr !== null ? json_encode($sleeveArr) : null,
                         'stock_entry_item_id' => !empty($item['stock_entry_item_id']) ? (int)$item['stock_entry_item_id'] : null,
                         'sku' => $item['sku'] ?? null,
-                    ]);
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ];
+                }
+
+                foreach (array_chunk($bulkInsertRows, 500) as $chunk) {
+                    SalesOrderItem::insert($chunk);
                 }
 
                 if ($request->has('charges') && isset($request->charges['charge_id'])) {
@@ -637,57 +673,14 @@ class SalesOrderController extends Controller
         $sales_agent = SalesAgent::where('status', 'Active')->orderBy('id', 'desc')->get();
         $brands = Brand::whereNull('deleted_at')->where('status', 'Active')->finishedGoods()->orderBy('brand_name', 'asc')->get();
 
-        $availableStockItems = DB::table('stock_entry_items')
-            ->leftJoin('items', 'stock_entry_items.item_id', '=', 'items.id')
-            ->leftJoin('brands', 'items.brand_id', '=', 'brands.id')
-            ->leftJoin('styles', 'items.style_id', '=', 'styles.id')
-            ->leftJoin('brand_categories', 'items.brand_category_id', '=', 'brand_categories.id')
-            ->where('stock_entry_items.stock_type', 'finished_goods')
-            ->whereNull('stock_entry_items.deleted_at')
-            ->whereNotNull('stock_entry_items.sku')
-            ->where('stock_entry_items.sku', '!=', '')
-            ->select(
-                'stock_entry_items.finished_item_code', 
-                'brands.brand_name', 
-                'brand_categories.name as category_name',
-                'styles.style_name',
-                'items.name as item_name',
-                'stock_entry_items.sleeve_type',
-                DB::raw('SUM(stock_entry_items.qty_in - stock_entry_items.qty_out) as balance')
-            )
-            ->groupBy('stock_entry_items.finished_item_code', 'brands.brand_name', 'brand_categories.name', 'styles.style_name', 'items.name', 'stock_entry_items.sleeve_type')
-            ->having('balance', '>', 0)
-            ->get();
-
         $stockItems = [];
-        foreach ($availableStockItems as $si) {
-            $stockItems[] = [
-                'finished_item_code' => $si->finished_item_code,
-                'display_name' => $si->finished_item_code,
-                'balance' => $si->balance
-            ];
-        }
 
         $itemAvailableStockMap = [];
         if ($id && $salesOrder) {
-            $existingCodes = [];
-            foreach ($stockItems as $si) {
-                if (isset($si['finished_item_code'])) {
-                    $existingCodes[$si['finished_item_code']] = true;
-                }
-            }
-
             $allSkus = [];
             $allFinishedCodes = [];
             foreach ($salesOrder->items as $soItem) {
                 $finishedCode = $soItem->stockEntryItem ? $soItem->stockEntryItem->finished_item_code : ($soItem->item->code ?? '');
-                if ($finishedCode && !isset($existingCodes[$finishedCode])) {
-                    $existingCodes[$finishedCode] = true;
-                    $stockItems[] = [
-                        'finished_item_code' => $finishedCode,
-                        'balance' => 0
-                    ];
-                }
                 if (!empty($soItem->sku)) {
                     $allSkus[] = $soItem->sku;
                 } elseif (!empty($finishedCode)) {
@@ -742,7 +735,7 @@ class SalesOrderController extends Controller
         $colors = Color::where('status', 'Active')->orderBy('id', 'desc')->get();
         $uoms = Uom::where('status', 'Active')->orderBy('id', 'desc')->get();
         $sizes = SizeRatio::where('status', 'Active')->orderBy('id', 'desc')->get();
-        $dynamicSizes = DB::table('stock_entry_items')->join('stock_entries', 'stock_entry_items.stock_entry_id', '=', 'stock_entries.id')->where('stock_entries.entry_type', 'Finished Goods')->whereNotNull('stock_entry_items.size')->where('stock_entry_items.size', '!=', '')->whereNull('stock_entry_items.deleted_at')->distinct()->pluck('stock_entry_items.size')->toArray();
+        $dynamicSizes = [];
 
         $nextSoNumber = '';
         if (!$id) {
@@ -754,7 +747,46 @@ class SalesOrderController extends Controller
         $transportModes = TransportMode::where('status', 'Active')->orderBy('id','desc')->get();
         $serviceProviders = ServiceProvider::where('status', 'Active')->orderBy('id','desc')->get();
 
-        return view('sales_order.add', compact('salesOrder', 'seasons', 'customers', 'stores', 'sales_agent', 'brands', 'stockItems', 'colors', 'uoms', 'sizes', 'dynamicSizes', 'nextSoNumber', 'zones', 'shippingMethods', 'transportModes', 'serviceProviders', 'charges', 'itemAvailableStockMap'));
+        $soItemsJson = [];
+        if ($id && $salesOrder && $salesOrder->items->count() > 50 && !old('items')) {
+            foreach ($salesOrder->items as $soItem) {
+                if ($soItem->stockEntryItem) {
+                    $itemFinishedCode = $soItem->stockEntryItem->finished_item_code;
+                } elseif (!empty($soItem->item_name)) {
+                    $itemFinishedCode = formatStockItemName($soItem->item_name);
+                } else {
+                    $itemFinishedCode = $soItem->item->code ?? '';
+                }
+                $szKey = (string)($soItem->size_id ?? '');
+                $availStock = 0;
+                if (!empty($soItem->sku)) {
+                    $availStock = $itemAvailableStockMap['sku:' . $soItem->sku . '|' . $szKey] ?? 0;
+                } elseif (!empty($itemFinishedCode)) {
+                    $availStock = $itemAvailableStockMap['code:' . $itemFinishedCode . '|' . $szKey] ?? 0;
+                }
+                $qtyVal = (float)($soItem->qty ?? 0);
+                $rateVal = (float)($soItem->rate ?? 0);
+                $soItemsJson[] = [
+                    'finished_code' => (string)$itemFinishedCode,
+                    'stock_item_key' => (string)($soItem->sku ?: $itemFinishedCode),
+                    'item_id' => $soItem->item_id,
+                    'brand_cat_id' => $soItem->brand_cat_id,
+                    'stock_entry_item_id' => $soItem->stock_entry_item_id,
+                    'sku' => (string)($soItem->sku ?? ''),
+                    'api_color' => (string)($soItem->api_color ?? ''),
+                    'sleeve' => is_array($soItem->sleeve) ? implode(', ', $soItem->sleeve) : (string)($soItem->sleeve ?? ''),
+                    'art_no' => (string)($soItem->art_no ?? ''),
+                    'size_id' => (string)($soItem->size_id ?? ''),
+                    'qty' => $qtyVal,
+                    'available_stock' => (float)$availStock,
+                    'mrp' => (float)($soItem->mrp ?? 0),
+                    'rate' => $rateVal,
+                    'amount' => number_format($qtyVal * $rateVal, 2, '.', ''),
+                ];
+            }
+        }
+
+        return view('sales_order.add', compact('salesOrder', 'seasons', 'customers', 'stores', 'sales_agent', 'brands', 'stockItems', 'colors', 'uoms', 'sizes', 'dynamicSizes', 'nextSoNumber', 'zones', 'shippingMethods', 'transportModes', 'serviceProviders', 'charges', 'itemAvailableStockMap', 'soItemsJson'));
 
     }
 

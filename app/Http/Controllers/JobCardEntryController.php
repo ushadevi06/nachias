@@ -4512,14 +4512,33 @@ class JobCardEntryController extends Controller
         }
 
         $style = $issueItem->stockEntryItem->style ?? ($issueItem->stockEntryItem->grnEntryItem->purchaseInvoiceItem->purchaseOrderItem->style ?? null);
+        $rawArtNo = ($matrix && !empty($matrix->art_no)) ? trim((string) $matrix->art_no) : null;
+        if (!$style && $matrix && !empty($matrix->stock_entry_id) && $rawArtNo) {
+            $rmStock = StockEntryItem::with('style')
+                ->where('stock_entry_id', $matrix->stock_entry_id)
+                ->where('art_no', $rawArtNo)
+                ->whereNotNull('style_id')
+                ->whereNull('deleted_at')
+                ->first();
+            $style = $rmStock->style ?? null;
+        }
+        if (!$style && $rawArtNo) {
+            $rmStock2 = StockEntryItem::with('style')
+                ->where('art_no', $rawArtNo)
+                ->whereNotNull('style_id')
+                ->whereNull('deleted_at')
+                ->first();
+            $style = $rmStock2->style ?? null;
+        }
         if (!$style && $artNo) {
-            $otherStockItem = StockEntryItem::with('style')->where('art_no', $artNo)->whereNotNull('style_id')->first();
+            $otherStockItem = StockEntryItem::with('style')->where('art_no', $artNo)->whereNotNull('style_id')->whereNull('deleted_at')->first();
             $style = $otherStockItem->style ?? null;
         }
         if (!$style) {
             $allPOItems = $jobCard->purchaseOrder?->items;
-            if (!$allPOItems && $artNo) {
-                $grnItem = \App\Models\GrnEntryItem::where('art_no', $artNo)->whereHas('purchaseInvoiceItem.purchaseOrderItem')->first();
+            $lookupArt = $rawArtNo ?: $artNo;
+            if (!$allPOItems && $lookupArt) {
+                $grnItem = \App\Models\GrnEntryItem::where('art_no', $lookupArt)->whereHas('purchaseInvoiceItem.purchaseOrderItem')->first();
                 $allPOItems = $grnItem?->purchaseInvoiceItem?->purchaseOrderItem?->purchaseOrder?->items;
             }
             $matchingPOItem = $allPOItems ? (
@@ -4709,18 +4728,23 @@ class JobCardEntryController extends Controller
                 'quantity' => '1 ' . ($record['size'] !== 'Bulk' ? 'Number' : ($issueItem->rawMaterial->uom->uom_code ?? ''))
             ];
 
+            $existingBm = !$style ? BarcodeMaster::where('barcode_no', $barcodeNo)->first() : null;
+            if (!$style && (!$existingBm || empty($existingBm->style_id))) {
+                throw new \Exception("Style is missing for Art No '{$artNo}'. Please set Style in Raw Material Stock or Item Master before printing barcode.");
+            }
+
             BarcodeMaster::updateOrCreate(
                 ['barcode_no' => $barcodeNo],
                 [
                     'job_card_entry_id' => $jobCard->id,
-                    'item_code' => $customItemCode,
+                    'item_code' => $style ? $customItemCode : ($existingBm->item_code ?? $customItemCode),
                     'art_no' => $artNo,
-                    'item_name' => $customItemName,
+                    'item_name' => $style ? $customItemName : ($existingBm->item_name ?? $customItemName),
                     'sleeve_type' => $sleeveText,
                     'size' => $selectedSize,
                     'quantity' => $record['qty'],
                     'brand_id' => $jobCard->brand_id,
-                    'style_id' => $style->id ?? null,
+                    'style_id' => $style->id ?? $existingBm->style_id,
                     'lot_no' => $jobCard->job_card_no,
                     'color_id' => $issueItem->stockEntryItem->grnEntryItem->color_id ?? null,
                     'fabric_type_id' => $jobCard->fabric_type_id

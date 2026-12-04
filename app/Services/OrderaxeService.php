@@ -222,6 +222,14 @@ class OrderaxeService
                         [$normalizedName]
                     )->first();
                 }
+
+                if (!$customer && !empty($cityName)) {
+                    $normalizedWithCity = mb_strtolower(preg_replace('/\s*-\s*/', '-', preg_replace('/\s+/', ' ', $cleanedCustomerName . '-' . $cityName)));
+                    $customer = Customer::whereRaw(
+                        "REPLACE(REPLACE(LOWER(TRIM(name)), ' - ', '-'), '  ', ' ') = ?",
+                        [$normalizedWithCity]
+                    )->first();
+                }
             }
 
             if (!$customer) {

@@ -104,7 +104,8 @@
                                 <div class="col-md-6 col-xl-3" id="store_container">
                                     <div class="form-floating form-floating-outline">
                                         <select id="store_id" name="store_id" class="select2 form-select @error('store_id') is-invalid @enderror"
-                                            data-placeholder="Select Store">
+                                            data-placeholder="Select Store"
+                                            {{ isset($invoice) ? 'disabled' : '' }}>
                                             <option value="">Select Store</option>
                                             @foreach ($stores as $store)
                                                 <option value="{{ $store->id }}"
@@ -243,8 +244,7 @@
                                 </div>
                                 <div class="col-md-6 col-xl-4">
                                     <div class="form-floating form-floating-outline">
-                                        <textarea class="form-control @error('delivery_address') is-invalid @enderror" id="address" name="delivery_address"
-                                            placeholder="Enter Delivery Address" readonly>{{ old('delivery_address', isset($invoice) ? $invoice->delivery_address : '') }}</textarea>
+                                        <textarea class="form-control @error('delivery_address') is-invalid @enderror" id="address" name="delivery_address" placeholder="Enter Delivery Address" readonly>{{ old('delivery_address', isset($invoice) ? $invoice->delivery_address : '') }}</textarea>
                                         <label for="address">Delivery Address <span class="text-danger">*</span></label>
                                         @error('delivery_address')
                                             <div class="text-danger small mt-1">{{ $message }}</div>

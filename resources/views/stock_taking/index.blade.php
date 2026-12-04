@@ -8,18 +8,29 @@
             <div class="table-header-box mb-3">
                 <h4>FG Stock Taking</h4>
                 <div class="d-flex gap-2 flex-wrap">
-                    <a href="{{ url('fg_stock_taking/logs') }}" class="btn btn-outline-primary" id="stock_taking_logs_btn">
-                        <i class="ri ri-history-line me-1"></i> Stock Taking Logs
-                        @if(($logsCount ?? 0) > 0)
-                            <span class="badge bg-primary text-white ms-1" id="history_count_badge">{{ number_format($logsCount) }}</span>
-                        @endif
-                    </a>
-                    <a href="{{ url('fg_stock_taking/open-stock-logs') }}" class="btn btn-outline-info" id="btn_open_stock_logs">
-                        <i class="ri ri-file-list-3-line me-1"></i> Open Stock Logs
-                        @if(($openStockLogsCount ?? 0) > 0)
-                            <span class="badge bg-info text-white ms-1" id="open_stock_logs_badge">{{ number_format($openStockLogsCount) }}</span>
-                        @endif
-                    </a>
+                    <div class="btn-group" id="logs_dropdown_group">
+                        <button type="button" class="btn btn-outline-primary dropdown-toggle" id="logs_dropdown_btn" data-bs-toggle="dropdown" aria-expanded="false">
+                            <i class="ri ri-history-line me-1"></i> Logs
+                        </button>
+                        <ul class="dropdown-menu shadow">
+                            <li>
+                                <a class="dropdown-item d-flex align-items-center justify-content-between py-2" href="{{ url('fg_stock_taking/logs') }}" id="stock_taking_logs_btn">
+                                    <span><i class="ri ri-history-line text-primary me-2"></i> Stock Taking Logs</span>
+                                    @if(($logsCount ?? 0) > 0)
+                                        <span class="badge bg-primary text-white ms-3" id="history_count_badge">{{ number_format($logsCount) }}</span>
+                                    @endif
+                                </a>
+                            </li>
+                            <li>
+                                <a class="dropdown-item d-flex align-items-center justify-content-between py-2" href="{{ url('fg_stock_taking/open-stock-logs') }}" id="btn_open_stock_logs">
+                                    <span><i class="ri ri-file-list-3-line text-info me-2"></i> Open Stock Logs</span>
+                                    @if(($openStockLogsCount ?? 0) > 0)
+                                        <span class="badge bg-info text-white ms-3" id="open_stock_logs_badge">{{ number_format($openStockLogsCount) }}</span>
+                                    @endif
+                                </a>
+                            </li>
+                        </ul>
+                    </div>
                     <a href="{{ url('fg_stock_taking/open-stock-entry') }}" class="btn btn-outline-success" id="btn_open_stock_entry">
                         <i class="ri ri-inbox-archive-line me-1"></i> Open Stock Entry
                     </a>
@@ -65,7 +76,7 @@
                         </ul>
                     </div>
                     <a href="{{ url('stock_entries') }}" class="btn btn-secondary">
-                        <i class="ri ri-arrow-left-line back-arrow"></i> Back to Stock Entry
+                        <i class="ri ri-arrow-left-line back-arrow"></i> Back
                     </a>
                 </div>
             </div>

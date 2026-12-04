@@ -1009,6 +1009,17 @@ class ProductionReceiptController extends Controller
                 }
 
                 $itemModel = Item::with('fabricType')->find($item->item_id);
+                if (!$styleId && $itemModel && !empty($itemModel->style_id)) {
+                    $styleId = $itemModel->style_id;
+                }
+                if (!$isCanvas && $styleId && preg_match('/^([^-]+)-(FS|HS)$/i', trim((string) $itemCode), $codeMatch)) {
+                    $styleObj = \App\Models\Style::find($styleId);
+                    $brandObj = $brandId ? \App\Models\Brand::find($brandId) : null;
+                    if ($styleObj && !empty($styleObj->code)) {
+                        $bCode = ($brandObj && !empty($brandObj->code)) ? trim($brandObj->code) : $codeMatch[1];
+                        $itemCode = strtoupper($bCode . '-' . trim($styleObj->code) . '-' . $codeMatch[2]);
+                    }
+                }
 
                 $fabric = 'Polyester';
                 if ($itemModel && $itemModel->fabricType) {

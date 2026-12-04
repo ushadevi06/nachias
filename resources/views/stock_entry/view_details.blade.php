@@ -25,7 +25,9 @@
                                 $totalQtyOut = $stockEntry->stockEntryItems->sum('qty_out');
                                 $entryTypeNorm = strtolower(trim((string)$stockEntry->entry_type));
                                 $isRawMaterial = in_array($entryTypeNorm, ['raw material', 'raw_material']);
-                                $isFinishedGoods = in_array($entryTypeNorm, ['finished goods', 'finished_goods']);
+                                $isFinishedGoods = in_array($entryTypeNorm, ['finished goods', 'finished_goods'])
+                                    || ($entryTypeNorm === 'stock conversion' && $stockEntry->stockEntryItems->contains('stock_type', 'finished_goods'));
+                                $isFgOutConversion = ($entryTypeNorm === 'stock conversion' && (float)$totalQtyOut > 0 && (float)$totalQtyIn <= 0);
                             @endphp
 
                             @if($isRawMaterial)
@@ -83,7 +85,7 @@
                                                 <th>SKU / Barcode</th>
                                                 <th>Location</th>
                                                 <th>UOM</th>
-                                                <th>Qty In</th>
+                                                <th>{{ $isFgOutConversion ? 'Qty Out' : 'Qty In' }}</th>
                                                 <th>Unit Price</th>
                                                 <th>Total</th>
                                             </tr>
@@ -93,7 +95,8 @@
                                             @foreach($stockEntry->stockEntryItems as $idx => $item)
                                                 @php
                                                     $fType = $item->fabricType->fabric_type ?? ($stockEntry->productionReceipt?->jobCard?->fabricType?->fabric_type ?? '-');
-                                                    $rowVal = ($item->price > 0 && $item->qty_in > 0) ? ($item->price * $item->qty_in) : 0;
+                                                    $rowQty = $isFgOutConversion ? (float)$item->qty_out : (float)$item->qty_in;
+                                                    $rowVal = ($item->price > 0 && $rowQty > 0) ? ($item->price * $rowQty) : 0;
                                                     $fgGrandTotal += $rowVal;
                                                 @endphp
                                                 <tr>
@@ -106,7 +109,7 @@
                                                     <td>{{ $item->sku ?: ($item->barcode ?: '-') }}</td>
                                                     <td>{{ $item->storeLocation->store_location ?? '-' }}</td>
                                                     <td>{{ $item->uom->uom_code ?? 'PCS' }}</td>
-                                                    <td class="text-success fw-bold">+{{ number_format((float)$item->qty_in, 2) }}</td>
+                                                    <td class="{{ $isFgOutConversion ? 'text-danger' : 'text-success' }} fw-bold">{{ $isFgOutConversion ? '-' : '+' }}{{ number_format($rowQty, 2) }}</td>
                                                     <td>{{ $item->price > 0 ? '₹' . number_format($item->price, 2) : '-' }}</td>
                                                     <td>{{ $rowVal > 0 ? '₹' . number_format($rowVal, 2) : '-' }}</td>
                                                 </tr>
@@ -115,7 +118,7 @@
                                         <tfoot class="bg-light">
                                             <tr>
                                                 <th colspan="9" class="text-end">Total:</th>
-                                                <th class="text-success fw-bold">+{{ number_format((float)$totalQtyIn, 2) }}</th>
+                                                <th class="{{ $isFgOutConversion ? 'text-danger' : 'text-success' }} fw-bold">{{ $isFgOutConversion ? '-' : '+' }}{{ number_format((float)($isFgOutConversion ? $totalQtyOut : $totalQtyIn), 2) }}</th>
                                                 <th></th>
                                                 <th class="fw-bold">{{ $fgGrandTotal > 0 ? '₹' . number_format($fgGrandTotal, 2) : '-' }}</th>
                                             </tr>
@@ -157,7 +160,7 @@
                                                 <th>Store Location</th>
                                                 @endif
                                                 <th>UOM</th>
-                                                <th>Qty In</th>
+                                                <th>{{ $isFgOutConversion ? 'Qty Out' : 'Qty In' }}</th>
                                                 <th>Unit Price</th>
                                                 <th>Total</th>
                                             </tr>

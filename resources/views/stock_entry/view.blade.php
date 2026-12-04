@@ -52,6 +52,9 @@
                             <a href="{{ url('fg_stock_taking') }}" class="btn btn-primary" id="stock-taking-btn" style="display: none;">
                                 <i class="menu-icon icon-base ri ri-qr-scan-2-line"></i> Stock Taking
                             </a>
+                            <a href="{{ route('stock_entries.location_assorted_view') }}" class="btn btn-outline-primary" id="location-assorted-btn" style="display: none;">
+                                <i class="menu-icon icon-base ri ri-arrow-left-right-line"></i> Location to Assorted
+                            </a>
                         @endif
                         @if(auth()->id() == 1 || auth()->user()->can('view stock-entry-raw-materials'))
                             <a href="{{ url('stock_entries/export-raw-materials') }}" class="btn btn-outline-success disabled" id="export-raw-materials-btn" style="display: none; pointer-events: none; opacity: 0.5;" tabindex="-1" aria-disabled="true">
@@ -160,11 +163,11 @@
                                         <th>Stock Entry No.</th>
                                         <th>Stock Date</th>
                                         <th>GRN No.</th>
-                                        <th>Job Card No.</th>
+                                        <th>Ref. / Job Card No.</th>
                                         <th>Warehouse</th>
                                         <th>Store Category</th>
                                         <th>Store Type</th>
-                                        <th>Item Name</th>
+                                        <th>Total Items</th>
                                         <th>Art No.</th>
                                         <th>Fabric Type</th>
                                         <th>Sleeve Type</th>
@@ -518,6 +521,7 @@
                     $('#export-finished-goods-btn').show();
                     $('#export-barcode-btn').show();
                     $('#stock-taking-btn').show();
+                    $('#location-assorted-btn').show();
                     $('#export-raw-materials-btn').hide();
                     table.column(1).visible(true);  // Stock Entry No
                     table.column(2).visible(true);  // Stock Date
@@ -551,6 +555,7 @@
                     $('#export-finished-goods-btn').hide();
                     $('#export-barcode-btn').hide();
                     $('#stock-taking-btn').hide();
+                    $('#location-assorted-btn').hide();
                     $('#export-raw-materials-btn').show();
                     table.column(1).visible(true);  // Stock Entry No
                     table.column(2).visible(true);  // Stock Date

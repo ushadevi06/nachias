@@ -61,9 +61,10 @@ class StockEntryController extends Controller
                     },
                     'stockEntryItems.warehouse',
                     'stockEntryItems.storeType',
-                ])->whereIn('entry_type', ['Finished Goods', 'finished_goods'])
+                ])->whereIn('entry_type', ['Finished Goods', 'finished_goods', 'Stock Conversion'])
                   ->whereHas('stockEntryItems', function ($q) {
-                      $q->where('qty_in', '>', 0);
+                      $q->where('qty_in', '>', 0)
+                        ->where('stock_type', 'finished_goods');
                   });
 
                 $this->applyStockDateFilters($query, $request);
@@ -1819,5 +1820,424 @@ class StockEntryController extends Controller
         }
 
         return array_unique($candidates);
+    }
+
+    /**
+     * Resolve the target Assorted StoreType ID (SINGLE STORE (ASSORTED))
+     */
+    protected function resolveAssortedStoreTypeId(): int
+    {
+        return (int) (StoreType::whereRaw('UPPER(TRIM(store_type_name)) = ?', ['SINGLE STORE (ASSORTED)'])
+            ->orWhereRaw('UPPER(store_type_name) LIKE ?', ['%ASSORTED%'])
+            ->value('id') ?? 12);
+    }
+
+    /**
+     * Build grouped convertible stock rows for the given locations/filters.
+     */
+    protected function queryConvertibleLocationStock(array $storeLocationIds, ?int $brandId, ?int $warehouseId, int $targetStoreTypeId)
+    {
+        $query = DB::table('stock_entry_items as sei')
+            ->leftJoin('store_locations as sl', 'sei.store_location_id', '=', 'sl.id')
+            ->leftJoin('brands as b', 'sei.brand_id', '=', 'b.id')
+            ->leftJoin('styles as st', 'sei.style_id', '=', 'st.id')
+            ->leftJoin('warehouses as w', 'sei.warehouse_id', '=', 'w.id')
+            ->leftJoin('store_types as stp', 'sei.store_type_id', '=', 'stp.id')
+            ->whereNull('sei.deleted_at')
+            ->where('sei.stock_type', 'finished_goods')
+            ->whereIn('sei.store_location_id', $storeLocationIds)
+            ->where(function ($q) use ($targetStoreTypeId) {
+                $q->whereNull('sei.store_type_id')
+                  ->orWhere('sei.store_type_id', '!=', $targetStoreTypeId);
+            });
+
+        if ($brandId) {
+            $query->where('sei.brand_id', $brandId);
+        }
+        if ($warehouseId) {
+            $query->where('sei.warehouse_id', $warehouseId);
+        }
+
+        return $query->select(
+                'sei.warehouse_id',
+                DB::raw("COALESCE(w.warehouse_name, '-') as warehouse_name"),
+                'sei.store_location_id',
+                DB::raw("COALESCE(sl.store_location, '-') as store_location"),
+                DB::raw('COALESCE(sei.store_type_id, 3) as source_store_type_id'),
+                DB::raw("COALESCE(stp.store_type_name, 'REGULAR STORE') as source_store_name"),
+                'sei.brand_id',
+                DB::raw("COALESCE(b.brand_name, '-') as brand_name"),
+                'sei.style_id',
+                DB::raw("COALESCE(st.style_name, '-') as style_name"),
+                'sei.art_no',
+                'sei.finished_item_code',
+                'sei.sku',
+                'sei.barcode',
+                'sei.size',
+                'sei.sleeve_type',
+                'sei.color_id',
+                'sei.uom_id',
+                'sei.price',
+                'sei.store_category_id',
+                'sei.fabric_type_id',
+                'sei.fit_id',
+                'sei.fabric_width_id',
+                DB::raw('ROUND(SUM(COALESCE(sei.qty_in, 0) - COALESCE(sei.qty_out, 0)), 2) as available_qty')
+            )
+            ->groupBy(
+                'sei.warehouse_id',
+                'w.warehouse_name',
+                'sei.store_location_id',
+                'sl.store_location',
+                DB::raw('COALESCE(sei.store_type_id, 3)'),
+                'stp.store_type_name',
+                'sei.brand_id',
+                'b.brand_name',
+                'sei.style_id',
+                'st.style_name',
+                'sei.art_no',
+                'sei.finished_item_code',
+                'sei.sku',
+                'sei.barcode',
+                'sei.size',
+                'sei.sleeve_type',
+                'sei.color_id',
+                'sei.uom_id',
+                'sei.price',
+                'sei.store_category_id',
+                'sei.fabric_type_id',
+                'sei.fit_id',
+                'sei.fabric_width_id'
+            )
+            ->havingRaw('SUM(COALESCE(sei.qty_in, 0) - COALESCE(sei.qty_out, 0)) > 0.0001')
+            ->orderBy('sl.store_location')
+            ->orderBy('sei.art_no')
+            ->orderBy('sei.size')
+            ->get();
+    }
+
+    /**
+     * Build deterministic row key for preview <-> process selection matching.
+     */
+    protected function buildLocationAssortedRowKey(object $row): string
+    {
+        return md5(implode('|', [
+            (string) ($row->warehouse_id ?? ''),
+            (string) ($row->store_location_id ?? ''),
+            (string) ($row->source_store_type_id ?? ''),
+            (string) ($row->brand_id ?? ''),
+            (string) ($row->style_id ?? ''),
+            (string) ($row->art_no ?? ''),
+            (string) ($row->finished_item_code ?? ''),
+            (string) ($row->sku ?? ''),
+            (string) ($row->barcode ?? ''),
+            (string) ($row->size ?? ''),
+            (string) ($row->sleeve_type ?? ''),
+            (string) ($row->color_id ?? ''),
+            (string) ($row->uom_id ?? ''),
+            (string) ($row->price ?? ''),
+        ]));
+    }
+
+    /**
+     * Bulk Location Stock to Assorted Conversion View
+     */
+    public function locationAssortedConvertView()
+    {
+        if (auth()->check() && auth()->id() != 1 && !auth()->user()->can('create stock-entry-finished-goods') && !auth()->user()->can('view stock-entry-finished-goods')) {
+            return unauthorizedRedirect();
+        }
+
+        $brands = \App\Models\Brand::active()
+            ->whereIn(DB::raw('UPPER(TRIM(brand_name))'), ['CASINO DEAL', 'CASINO BRAVO'])
+            ->orderBy('brand_name')
+            ->get();
+        $warehouses = Warehouse::active()->orderBy('warehouse_name')->get();
+        $storeLocations = StoreLocation::active()->orderBy('store_location')->get();
+        $targetStoreTypeId = $this->resolveAssortedStoreTypeId();
+        $targetStore = StoreType::find($targetStoreTypeId);
+
+        $historyEntries = StockEntry::where('entry_type', 'Stock Conversion')
+            ->where('remarks', 'like', '%Location to Assorted%')
+            ->withCount('stockEntryItems')
+            ->orderBy('id', 'desc')
+            ->limit(20)
+            ->get();
+
+        return view('stock_entry.location_assorted_convert', compact(
+            'brands',
+            'warehouses',
+            'storeLocations',
+            'targetStore',
+            'historyEntries'
+        ));
+    }
+
+    /**
+     * Preview convertible stock across selected store locations
+     */
+    public function previewLocationAssorted(Request $request)
+    {
+        if (auth()->check() && auth()->id() != 1 && !auth()->user()->can('create stock-entry-finished-goods') && !auth()->user()->can('view stock-entry-finished-goods')) {
+            return response()->json(['success' => false, 'message' => 'Unauthorized'], 403);
+        }
+
+        $storeLocationIds = array_values(array_filter(array_map('intval', (array) $request->input('store_location_ids', []))));
+        if (empty($storeLocationIds)) {
+            return response()->json(['success' => false, 'message' => 'Please select at least one store location.'], 422);
+        }
+
+        $brandId = $request->filled('brand_id') ? (int) $request->brand_id : null;
+        if (!$brandId) {
+            return response()->json(['success' => false, 'message' => 'Please select a Brand.'], 422);
+        }
+        $warehouseId = $request->filled('warehouse_id') ? (int) $request->warehouse_id : null;
+        $targetStoreTypeId = $this->resolveAssortedStoreTypeId();
+
+        $rows = $this->queryConvertibleLocationStock($storeLocationIds, $brandId, $warehouseId, $targetStoreTypeId);
+
+        $items = [];
+        $totalQty = 0.0;
+        $locationsSet = [];
+
+        foreach ($rows as $row) {
+            $qty = round((float) $row->available_qty, 2);
+            if ($qty <= 0) {
+                continue;
+            }
+            $rowKey = $this->buildLocationAssortedRowKey($row);
+            $totalQty += $qty;
+            $locationsSet[$row->store_location_id] = true;
+
+            $items[] = [
+                'row_key' => $rowKey,
+                'warehouse_name' => $row->warehouse_name,
+                'store_location_id' => $row->store_location_id,
+                'store_location' => $row->store_location,
+                'source_store_name' => $row->source_store_name,
+                'brand_name' => $row->brand_name,
+                'style_name' => $row->style_name,
+                'art_no' => $row->art_no ?: '-',
+                'size' => $row->size ?: '-',
+                'sleeve_type' => $row->sleeve_type ?: '-',
+                'sku' => $row->sku ?: ($row->barcode ?: '-'),
+                'barcode' => $row->barcode ?: ($row->sku ?: '-'),
+                'price' => round((float) ($row->price ?? 0), 2),
+                'available_qty' => $qty,
+            ];
+        }
+
+        return response()->json([
+            'success' => true,
+            'items' => $items,
+            'total_qty' => round($totalQty, 2),
+            'total_skus' => count($items),
+            'total_locations' => count($locationsSet),
+        ]);
+    }
+
+    /**
+     * Convert selected location stock into SINGLE STORE (ASSORTED) via Stock Conversion (OUT + IN)
+     */
+    public function processLocationAssorted(Request $request)
+    {
+        if (auth()->check() && auth()->id() != 1 && !auth()->user()->can('create stock-entry-finished-goods')) {
+            return response()->json(['success' => false, 'message' => 'Unauthorized'], 403);
+        }
+
+        $storeLocationIds = array_values(array_filter(array_map('intval', (array) $request->input('store_location_ids', []))));
+        if (empty($storeLocationIds)) {
+            return response()->json(['success' => false, 'message' => 'Please select at least one store location.'], 422);
+        }
+
+        $brandId = $request->filled('brand_id') ? (int) $request->brand_id : null;
+        if (!$brandId) {
+            return response()->json(['success' => false, 'message' => 'Please select a Brand.'], 422);
+        }
+        $warehouseId = $request->filled('warehouse_id') ? (int) $request->warehouse_id : null;
+        $selectedKeys = array_filter((array) $request->input('selected_keys', []));
+        $targetLocationMode = $request->input('target_location_mode', 'same');
+        $customTargetLocationId = $request->filled('target_location_id') ? (int) $request->target_location_id : null;
+
+        if ($targetLocationMode === 'custom' && !$customTargetLocationId) {
+            return response()->json(['success' => false, 'message' => 'Please select a target assorted store location.'], 422);
+        }
+
+        $stockDate = $request->input('stock_date') ?: now()->toDateString();
+        $remarksInput = trim((string) $request->input('remarks', ''));
+        $targetStoreTypeId = $this->resolveAssortedStoreTypeId();
+
+        try {
+            $result = DB::transaction(function () use (
+                $storeLocationIds,
+                $brandId,
+                $warehouseId,
+                $selectedKeys,
+                $targetLocationMode,
+                $customTargetLocationId,
+                $stockDate,
+                $remarksInput,
+                $targetStoreTypeId
+            ) {
+                // Lock matching source StockEntryItem rows to prevent concurrent double conversion
+                $lockQuery = StockEntryItem::whereNull('deleted_at')
+                    ->where('stock_type', 'finished_goods')
+                    ->whereIn('store_location_id', $storeLocationIds)
+                    ->where(function ($q) use ($targetStoreTypeId) {
+                        $q->whereNull('store_type_id')
+                          ->orWhere('store_type_id', '!=', $targetStoreTypeId);
+                    });
+                if ($brandId) {
+                    $lockQuery->where('brand_id', $brandId);
+                }
+                if ($warehouseId) {
+                    $lockQuery->where('warehouse_id', $warehouseId);
+                }
+                $lockQuery->lockForUpdate()->pluck('id');
+
+                $rows = $this->queryConvertibleLocationStock($storeLocationIds, $brandId, $warehouseId, $targetStoreTypeId);
+                $selectedKeyMap = !empty($selectedKeys) ? array_flip($selectedKeys) : null;
+
+                $toConvert = [];
+                $totalQty = 0.0;
+                $locationNames = [];
+
+                foreach ($rows as $row) {
+                    $qty = round((float) $row->available_qty, 2);
+                    if ($qty <= 0) {
+                        continue;
+                    }
+                    $rowKey = $this->buildLocationAssortedRowKey($row);
+                    if ($selectedKeyMap !== null && !isset($selectedKeyMap[$rowKey])) {
+                        continue;
+                    }
+                    $toConvert[] = $row;
+                    $totalQty += $qty;
+                    $locationNames[$row->store_location] = true;
+                }
+
+                if (empty($toConvert)) {
+                    return ['empty' => true];
+                }
+
+                $firstWarehouseId = $warehouseId ?: ($toConvert[0]->warehouse_id ?: null);
+                $firstSourceStoreId = (int) ($toConvert[0]->source_store_type_id ?: 3);
+                $locSummary = implode(', ', array_slice(array_keys($locationNames), 0, 5));
+                if (count($locationNames) > 5) {
+                    $locSummary .= ' (+' . (count($locationNames) - 5) . ' more)';
+                }
+
+                $baseRemarks = 'Location to Assorted Conversion [' . $locSummary . ']';
+                if ($remarksInput !== '') {
+                    $baseRemarks .= ' - ' . $remarksInput;
+                }
+
+                $todayPrefix = 'SE-CONV-' . date('Ymd', strtotime($stockDate)) . '-';
+                $existingCount = StockEntry::withTrashed()
+                    ->where('stock_entry_no', 'like', $todayPrefix . '%')
+                    ->count();
+
+                $outEntryNo = $todayPrefix . str_pad((string) ($existingCount + 1), 4, '0', STR_PAD_LEFT);
+                $inEntryNo = $todayPrefix . str_pad((string) ($existingCount + 2), 4, '0', STR_PAD_LEFT);
+                $refDoc = 'LOC-ASSORTED-' . date('YmdHis');
+
+                $outEntry = StockEntry::create([
+                    'stock_entry_no' => $outEntryNo,
+                    'stock_date' => $stockDate,
+                    'entry_type' => 'Stock Conversion',
+                    'warehouse_id' => $firstWarehouseId,
+                    'store_type_id' => $firstSourceStoreId,
+                    'reference_document' => $refDoc,
+                    'remarks' => $baseRemarks . ' (OUT)',
+                    'status' => 'Posted',
+                    'created_by' => auth()->id() ?? 1,
+                ]);
+
+                $inEntry = StockEntry::create([
+                    'stock_entry_no' => $inEntryNo,
+                    'stock_date' => $stockDate,
+                    'entry_type' => 'Stock Conversion',
+                    'warehouse_id' => $firstWarehouseId,
+                    'store_type_id' => $targetStoreTypeId,
+                    'to_store_location_id' => ($targetLocationMode === 'custom' ? $customTargetLocationId : null),
+                    'reference_document' => $refDoc,
+                    'remarks' => $baseRemarks . ' (IN)',
+                    'status' => 'Posted',
+                    'created_by' => auth()->id() ?? 1,
+                ]);
+
+                foreach ($toConvert as $row) {
+                    $qty = round((float) $row->available_qty, 2);
+                    $targetLocId = ($targetLocationMode === 'custom' && $customTargetLocationId)
+                        ? $customTargetLocationId
+                        : $row->store_location_id;
+
+                    $commonAttrs = [
+                        'stock_type' => 'finished_goods',
+                        'art_no' => $row->art_no,
+                        'finished_item_code' => $row->finished_item_code,
+                        'sku' => $row->sku,
+                        'barcode' => $row->barcode,
+                        'style_id' => $row->style_id,
+                        'brand_id' => $row->brand_id,
+                        'sleeve_type' => $row->sleeve_type,
+                        'size' => $row->size,
+                        'color_id' => $row->color_id,
+                        'uom_id' => $row->uom_id,
+                        'store_category_id' => $row->store_category_id,
+                        'fabric_type_id' => $row->fabric_type_id,
+                        'fit_id' => $row->fit_id,
+                        'fabric_width_id' => $row->fabric_width_id,
+                        'warehouse_id' => $row->warehouse_id,
+                        'price' => $row->price,
+                    ];
+
+                    StockEntryItem::create(array_merge($commonAttrs, [
+                        'stock_entry_id' => $outEntry->id,
+                        'store_type_id' => $row->source_store_type_id,
+                        'store_location_id' => $row->store_location_id,
+                        'qty_in' => 0,
+                        'qty_out' => $qty,
+                    ]));
+
+                    StockEntryItem::create(array_merge($commonAttrs, [
+                        'stock_entry_id' => $inEntry->id,
+                        'store_type_id' => $targetStoreTypeId,
+                        'store_location_id' => $targetLocId,
+                        'qty_in' => $qty,
+                        'qty_out' => 0,
+                    ]));
+                }
+
+                return [
+                    'empty' => false,
+                    'out_entry_id' => $outEntry->id,
+                    'out_entry_no' => $outEntryNo,
+                    'in_entry_id' => $inEntry->id,
+                    'in_entry_no' => $inEntryNo,
+                    'total_qty' => round($totalQty, 2),
+                    'total_skus' => count($toConvert),
+                    'total_locations' => count($locationNames),
+                ];
+            });
+
+            if (!empty($result['empty'])) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'No convertible stock found for the selected locations/items (it may already be converted).',
+                ], 422);
+            }
+
+            return response()->json([
+                'success' => true,
+                'message' => "Converted {$result['total_qty']} pcs ({$result['total_skus']} SKUs across {$result['total_locations']} locations) to SINGLE STORE (ASSORTED).",
+                'data' => $result,
+            ]);
+        } catch (\Exception $e) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Conversion failed: ' . $e->getMessage(),
+            ], 500);
+        }
     }
 }

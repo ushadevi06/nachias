@@ -555,6 +555,11 @@ Route::middleware(['auth.admin', 'auth.session', 'role.active', 'employee.active
     Route::post('stock_entries/dhoti-stock-difference-preview', [StockEntryController::class, 'previewDhotiStockDifference'])->name('stock_entries.dhoti_difference_preview');
     Route::post('stock_entries/dhoti-stock-difference-import', [StockEntryController::class, 'processDhotiStockDifferenceImport'])->name('stock_entries.dhoti_difference_import');
     Route::post('stock_entries/dhoti-stock-difference-delete/{id}', [StockEntryController::class, 'deleteDhotiStockDifferenceEntry'])->name('stock_entries.dhoti_difference_delete');
+
+    /* Bulk Location Stock to Assorted Conversion */
+    Route::get('stock_entries/location-assorted-convert', [StockEntryController::class, 'locationAssortedConvertView'])->name('stock_entries.location_assorted_view');
+    Route::post('stock_entries/location-assorted-preview', [StockEntryController::class, 'previewLocationAssorted'])->name('stock_entries.location_assorted_preview');
+    Route::post('stock_entries/location-assorted-process', [StockEntryController::class, 'processLocationAssorted'])->name('stock_entries.location_assorted_process');
     Route::get('labels/print/{id}', [\App\Http\Controllers\LabelController::class, 'print']);
 
     /* FG Stock Taking */
