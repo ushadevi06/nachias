@@ -987,6 +987,13 @@ class WarehouseReportController extends Controller
         return response()->json($artNos);
     }
 
+    protected function resolveAssortedStoreTypeId(): int
+    {
+        return (int) (StoreType::whereRaw('UPPER(TRIM(store_type_name)) = ?', ['SINGLE STORE (ASSORTED)'])
+            ->orWhereRaw('UPPER(store_type_name) LIKE ?', ['%ASSORTED%'])
+            ->value('id') ?? 12);
+    }
+
     public function getAssortedStyles(Request $request)
     {
         $draw = intval($request->draw);
@@ -1007,6 +1014,8 @@ class WarehouseReportController extends Controller
             ELSE COALESCE(NULLIF(stock_entry_items.sleeve_type, ''), '-')
         END";
 
+        $assortedStoreTypeId = $this->resolveAssortedStoreTypeId();
+
         $subQuery = StockEntryItem::query()
             ->select(
                 'stock_entry_items.brand_id',
@@ -1024,6 +1033,7 @@ class WarehouseReportController extends Controller
                 DB::raw("SUM(stock_entry_items.qty_in - stock_entry_items.qty_out) as total_qty")
             )
             ->where('stock_entry_items.stock_type', 'finished_goods')
+            ->where('stock_entry_items.store_type_id', $assortedStoreTypeId)
             ->whereNull('stock_entry_items.deleted_at');
 
         if ($brandId) {
@@ -1063,7 +1073,7 @@ class WarehouseReportController extends Controller
             'stock_entry_items.style_id',
             'stock_entry_items.art_no',
             DB::raw('sleeve_type')
-        )->havingRaw('total_qty > 0 AND NOT (q38 > 0 AND q40 > 0)');
+        )->havingRaw('total_qty > 0');
 
         $query = DB::query()->fromSub($subQuery, 'assorted')
             ->leftJoin('styles', 'assorted.style_id', '=', 'styles.id')
@@ -1233,6 +1243,8 @@ class WarehouseReportController extends Controller
             ELSE COALESCE(NULLIF(stock_entry_items.sleeve_type, ''), '-')
         END";
 
+        $assortedStoreTypeId = $this->resolveAssortedStoreTypeId();
+
         $query = StockEntryItem::query()
             ->select(
                 'stock_entry_items.art_no',
@@ -1248,6 +1260,7 @@ class WarehouseReportController extends Controller
                 DB::raw("SUM(stock_entry_items.qty_in - stock_entry_items.qty_out) as total_qty")
             )
             ->where('stock_entry_items.stock_type', 'finished_goods')
+            ->where('stock_entry_items.store_type_id', $assortedStoreTypeId)
             ->whereNull('stock_entry_items.deleted_at');
 
         if ($brandId) {
@@ -1313,7 +1326,7 @@ class WarehouseReportController extends Controller
         }
 
         $query->groupBy('stock_entry_items.art_no', DB::raw('sleeve_type'))
-              ->havingRaw('total_qty > 0 AND NOT (q38 > 0 AND q40 > 0)');
+              ->havingRaw('total_qty > 0');
 
         $recordsTotal = DB::query()->fromSub($query, 'sub')->count();
         $recordsFiltered = $recordsTotal;
@@ -1409,6 +1422,7 @@ class WarehouseReportController extends Controller
                 $brandIdFilter = $request->brand_id;
                 $storeIdFilter = $request->store_id;
                 $warehouseIdFilter = ($request->warehouse_id && $request->warehouse_id !== 'all') ? $request->warehouse_id : null;
+                $storeTypeIdFilter = ($request->store_type_id && $request->store_type_id !== 'all') ? (int) $request->store_type_id : null;
 
                 $brandsQuery = Brand::where('status', 'Active');
                 if ($brandIdFilter) {
@@ -1449,6 +1463,9 @@ class WarehouseReportController extends Controller
                 if ($warehouseIdFilter) {
                     $inwardQuery->where('stock_entry_items.warehouse_id', $warehouseIdFilter);
                 }
+                if ($storeTypeIdFilter) {
+                    $inwardQuery->where('stock_entry_items.store_type_id', $storeTypeIdFilter);
+                }
 
                 $inwardPerBrand = $inwardQuery->select(
                     'brands.id as brand_id',
@@ -1485,6 +1502,9 @@ class WarehouseReportController extends Controller
                 if ($warehouseIdFilter) {
                     $salesQuery->where('stock_entry_items.warehouse_id', $warehouseIdFilter);
                 }
+                if ($storeTypeIdFilter) {
+                    $salesQuery->whereRaw('COALESCE(stock_entry_items.store_type_id, sales_invoices.store_id) = ?', [$storeTypeIdFilter]);
+                }
 
                 $salesPerBrand = $salesQuery->select(
                     'brands.id as brand_id',
@@ -1519,6 +1539,9 @@ class WarehouseReportController extends Controller
                 if ($warehouseIdFilter) {
                     $returnQuery->where('stock_entry_items.warehouse_id', $warehouseIdFilter);
                 }
+                if ($storeTypeIdFilter) {
+                    $returnQuery->where('stock_entry_items.store_type_id', $storeTypeIdFilter);
+                }
 
                 $returnPerBrand = $returnQuery->select(
                     'brands.id as brand_id',
@@ -1551,6 +1574,9 @@ class WarehouseReportController extends Controller
                 }
                 if ($warehouseIdFilter) {
                     $currentStockQuery->where('stock_entry_items.warehouse_id', $warehouseIdFilter);
+                }
+                if ($storeTypeIdFilter) {
+                    $currentStockQuery->where('stock_entry_items.store_type_id', $storeTypeIdFilter);
                 }
 
                 $currentStockPerBrand = $currentStockQuery->select(
@@ -1588,6 +1614,9 @@ class WarehouseReportController extends Controller
                 if ($warehouseIdFilter) {
                     $inwardFromDateTillNowQuery->where('stock_entry_items.warehouse_id', $warehouseIdFilter);
                 }
+                if ($storeTypeIdFilter) {
+                    $inwardFromDateTillNowQuery->where('stock_entry_items.store_type_id', $storeTypeIdFilter);
+                }
                 $inwardTillNowPerBrand = $inwardFromDateTillNowQuery->select(
                     'brands.id as brand_id',
                     DB::raw('SUM(stock_entry_items.qty_in) as inward_qty')
@@ -1622,6 +1651,9 @@ class WarehouseReportController extends Controller
                 }
                 if ($warehouseIdFilter) {
                     $salesFromDateTillNowQuery->where('stock_entry_items.warehouse_id', $warehouseIdFilter);
+                }
+                if ($storeTypeIdFilter) {
+                    $salesFromDateTillNowQuery->whereRaw('COALESCE(stock_entry_items.store_type_id, sales_invoices.store_id) = ?', [$storeTypeIdFilter]);
                 }
                 $salesTillNowPerBrand = $salesFromDateTillNowQuery->select(
                     'brands.id as brand_id',
@@ -2009,6 +2041,8 @@ class WarehouseReportController extends Controller
                 $fromDate = $request->from_date ? date('Y-m-d', strtotime(str_replace('/', '-', $request->from_date))) : null;
                 $toDate = $request->to_date ? date('Y-m-d', strtotime(str_replace('/', '-', $request->to_date))) : null;
 
+                $assortedStoreTypeId = $this->resolveAssortedStoreTypeId();
+
                 $subQuery = StockEntryItem::query()
                     ->select(
                         'stock_entry_items.brand_id',
@@ -2020,6 +2054,7 @@ class WarehouseReportController extends Controller
                         DB::raw("SUM(stock_entry_items.qty_in - stock_entry_items.qty_out) as total_qty")
                     )
                     ->where('stock_entry_items.stock_type', 'finished_goods')
+                    ->where('stock_entry_items.store_type_id', $assortedStoreTypeId)
                     ->whereNull('stock_entry_items.deleted_at');
 
                 if ($warehouseId) {
@@ -2059,7 +2094,7 @@ class WarehouseReportController extends Controller
                     'stock_entry_items.style_id',
                     'stock_entry_items.art_no',
                     'stock_entry_items.sleeve_type'
-                )->havingRaw('total_qty > 0 AND NOT (q38 > 0 AND q40 > 0)');
+                )->havingRaw('total_qty > 0');
 
                 $query = DB::query()->fromSub($subQuery, 'assorted')
                     ->join('brands', 'assorted.brand_id', '=', 'brands.id')
@@ -5255,6 +5290,7 @@ class WarehouseReportController extends Controller
         $toDate = $request->to_date ? date('Y-m-d', strtotime($request->to_date)) : date('Y-m-d');
         $storeId = $request->store_id;
         $warehouseId = ($request->warehouse_id && $request->warehouse_id !== 'all') ? $request->warehouse_id : null;
+        $storeTypeId = ($request->store_type_id && $request->store_type_id !== 'all') ? (int) $request->store_type_id : null;
 
         $makeKey = function($artNo, $sleeve, $size) {
             return strtolower(trim($artNo ?? '')) . '_' . strtolower(trim($sleeve ?? '')) . '_' . strtolower(trim($size ?? ''));
@@ -5297,6 +5333,9 @@ class WarehouseReportController extends Controller
         }
         if ($warehouseId) {
             $stockItemsQuery->where('stock_entry_items.warehouse_id', $warehouseId);
+        }
+        if ($storeTypeId) {
+            $stockItemsQuery->where('stock_entry_items.store_type_id', $storeTypeId);
         }
         if ($search) {
             $searchArt = null;
@@ -5354,6 +5393,9 @@ class WarehouseReportController extends Controller
         if ($warehouseId) {
             $inwardQuery->where('stock_entry_items.warehouse_id', $warehouseId);
         }
+        if ($storeTypeId) {
+            $inwardQuery->where('stock_entry_items.store_type_id', $storeTypeId);
+        }
 
         $inwardMap = $inwardQuery->groupBy('stock_entry_items.art_no', 'stock_entry_items.sleeve_type', 'stock_entry_items.size')
             ->get()
@@ -5391,6 +5433,9 @@ class WarehouseReportController extends Controller
         if ($warehouseId) {
             $inwardTillNowQuery->where('stock_entry_items.warehouse_id', $warehouseId);
         }
+        if ($storeTypeId) {
+            $inwardTillNowQuery->where('stock_entry_items.store_type_id', $storeTypeId);
+        }
 
         $inwardTillNowMap = $inwardTillNowQuery->groupBy('stock_entry_items.art_no', 'stock_entry_items.sleeve_type', 'stock_entry_items.size')
             ->get()
@@ -5427,6 +5472,9 @@ class WarehouseReportController extends Controller
         }
         if ($warehouseId) {
             $salesQuery->where('stock_entry_items.warehouse_id', $warehouseId);
+        }
+        if ($storeTypeId) {
+            $salesQuery->whereRaw('COALESCE(stock_entry_items.store_type_id, sales_invoices.store_id) = ?', [$storeTypeId]);
         }
 
         $salesMap = $salesQuery->groupBy(
@@ -5467,6 +5515,9 @@ class WarehouseReportController extends Controller
         if ($warehouseId) {
             $salesTillNowQuery->where('stock_entry_items.warehouse_id', $warehouseId);
         }
+        if ($storeTypeId) {
+            $salesTillNowQuery->whereRaw('COALESCE(stock_entry_items.store_type_id, sales_invoices.store_id) = ?', [$storeTypeId]);
+        }
 
         $salesTillNowMap = $salesTillNowQuery->groupBy(
             'sales_invoice_items.art_no',
@@ -5506,6 +5557,9 @@ class WarehouseReportController extends Controller
         }
         if ($warehouseId) {
             $returnsQuery->where('stock_entry_items.warehouse_id', $warehouseId);
+        }
+        if ($storeTypeId) {
+            $returnsQuery->where('stock_entry_items.store_type_id', $storeTypeId);
         }
 
         $returnsMap = $returnsQuery->groupBy(
@@ -5579,7 +5633,11 @@ class WarehouseReportController extends Controller
             $sessionQuery->where('s.warehouse_id', $warehouseId);
         }
 
-        $latestSessionIds = $sessionQuery->orderByDesc('s.id')->pluck('s.id')->all();
+        $latestSessionIds = $sessionQuery
+            ->orderByRaw("CASE WHEN s.status = 'Completed' THEN 0 ELSE 1 END")
+            ->orderByDesc('s.id')
+            ->pluck('s.id')
+            ->all();
         if (!empty($latestSessionIds)) {
             $targetSessionIds = $brandId ? [reset($latestSessionIds)] : $latestSessionIds;
 
@@ -5739,6 +5797,7 @@ class WarehouseReportController extends Controller
                 ->where('brands.id', $brandId);
             if ($storeId) $brandCurrStockQuery->where('stock_entry_items.store_location_id', $storeId);
             if ($warehouseId) $brandCurrStockQuery->where('stock_entry_items.warehouse_id', $warehouseId);
+            if ($storeTypeId) $brandCurrStockQuery->where('stock_entry_items.store_type_id', $storeTypeId);
             $bCurrStock = floatval($brandCurrStockQuery->sum(DB::raw('stock_entry_items.qty_in - stock_entry_items.qty_out')));
 
             $inwQuery = DB::table('stock_entry_items')
@@ -5764,6 +5823,7 @@ class WarehouseReportController extends Controller
                 ->where('brands.id', $brandId);
             if ($storeId) $inwQuery->where('stock_entry_items.store_location_id', $storeId);
             if ($warehouseId) $inwQuery->where('stock_entry_items.warehouse_id', $warehouseId);
+            if ($storeTypeId) $inwQuery->where('stock_entry_items.store_type_id', $storeTypeId);
             $brandInward = floatval($inwQuery->sum('stock_entry_items.qty_in'));
 
             $inwTillNowQuery = DB::table('stock_entry_items')
@@ -5789,6 +5849,7 @@ class WarehouseReportController extends Controller
                 ->where('brands.id', $brandId);
             if ($storeId) $inwTillNowQuery->where('stock_entry_items.store_location_id', $storeId);
             if ($warehouseId) $inwTillNowQuery->where('stock_entry_items.warehouse_id', $warehouseId);
+            if ($storeTypeId) $inwTillNowQuery->where('stock_entry_items.store_type_id', $storeTypeId);
             $bInwTillNow = floatval($inwTillNowQuery->sum('stock_entry_items.qty_in'));
 
             $salesQuery = DB::table('sales_invoice_items')
@@ -5814,6 +5875,7 @@ class WarehouseReportController extends Controller
                 ->where('brands.id', $brandId);
             if ($storeId) $salesQuery->where('sales_invoices.store_location_id', $storeId);
             if ($warehouseId) $salesQuery->where('stock_entry_items.warehouse_id', $warehouseId);
+            if ($storeTypeId) $salesQuery->whereRaw('COALESCE(stock_entry_items.store_type_id, sales_invoices.store_id) = ?', [$storeTypeId]);
             $brandSales = floatval($salesQuery->sum('sales_invoice_items.quantity'));
 
             $salesTillNowQuery = DB::table('sales_invoice_items')
@@ -5839,6 +5901,7 @@ class WarehouseReportController extends Controller
                 ->where('brands.id', $brandId);
             if ($storeId) $salesTillNowQuery->where('sales_invoices.store_location_id', $storeId);
             if ($warehouseId) $salesTillNowQuery->where('stock_entry_items.warehouse_id', $warehouseId);
+            if ($storeTypeId) $salesTillNowQuery->whereRaw('COALESCE(stock_entry_items.store_type_id, sales_invoices.store_id) = ?', [$storeTypeId]);
             $bSalTillNow = floatval($salesTillNowQuery->sum('sales_invoice_items.quantity'));
 
             $retQuery = DB::table('credit_note_items')
@@ -5936,6 +5999,7 @@ class WarehouseReportController extends Controller
         $toDate = $request->to_date ? date('Y-m-d', strtotime($request->to_date)) : date('Y-m-d');
         $storeId = $request->store_id;
         $warehouseId = ($request->warehouse_id && $request->warehouse_id !== 'all') ? $request->warehouse_id : null;
+        $storeTypeId = ($request->store_type_id && $request->store_type_id !== 'all') ? (int) $request->store_type_id : null;
         $customerId = $request->customer_id;
 
         $query = DB::table('sales_invoice_items')

@@ -849,8 +849,15 @@ class SalesOrderController extends Controller
             return response()->json(['success' => false, 'message' => 'Invalid status transition from ' . $oldStatus . ' to ' . $newStatus], 422);
         }
 
-        // Credit Limit Validation on Approval
+        // Brand & Credit Limit Validation on Approval
         if ($newStatus === 'Approved') {
+            if (empty($salesOrder->brand_id) || !$salesOrder->brand) {
+                return response()->json([
+                    'success' => false,
+                    'message' => "Approval Blocked! Please select a Brand for Sales Order '{$salesOrder->so_no}' before approving."
+                ], 422);
+            }
+
             $customer = $salesOrder->customer;
             if ($customer && (float)($customer->credit_limit ?? 0) > 0) {
                 $check = $customer->getCreditLimitStatus($salesOrder->total_amount ?? 0);
@@ -916,6 +923,11 @@ class SalesOrderController extends Controller
                 if ($status === 'Closed') {
                     if (in_array($so->status, ['Dispatched', 'Cancelled', 'Closed'])) {
                         $skipped[] = "{$so->so_no} ({$so->status})";
+                        continue;
+                    }
+                } elseif ($status === 'Approved') {
+                    if (empty($so->brand_id) || !$so->brand) {
+                        $skipped[] = "{$so->so_no} (Brand not selected)";
                         continue;
                     }
                 }
@@ -1489,7 +1501,13 @@ class SalesOrderController extends Controller
                 DB::raw('MAX(stock_entry_items.price) as fallback_price'),
                 'stock_entry_items.sleeve_type',
                 DB::raw('SUM(stock_entry_items.qty_in - stock_entry_items.qty_out) as balance')
-            )->groupBy('stock_entry_items.finished_item_code', 'stock_entry_items.sku', 'items.name', 'brands.brand_name', 'stock_entry_items.art_no', 'stock_entry_items.size', 'stock_entry_items.sleeve_type')->limit(20)->get();
+            )->groupBy('stock_entry_items.finished_item_code', 'stock_entry_items.sku', 'items.name', 'brands.brand_name', 'stock_entry_items.art_no', 'stock_entry_items.size', 'stock_entry_items.sleeve_type')
+            ->orderByRaw('SUM(stock_entry_items.qty_in - stock_entry_items.qty_out) > 0 DESC')
+            ->orderBy('stock_entry_items.art_no', 'asc')
+            ->orderBy('stock_entry_items.sleeve_type', 'asc')
+            ->orderBy('stock_entry_items.size', 'asc')
+            ->limit(60)
+            ->get();
 
         $normalizeSleeve = static function ($slv): string {
             $u = strtoupper(trim((string) $slv));
@@ -1533,7 +1551,7 @@ class SalesOrderController extends Controller
             $it = $entry['item'];
             $ns = $entry['normSleeve'];
             if (!empty($it->art_no) && !empty($it->size)) {
-                $trueBal = DB::table('stock_entry_items as sei')
+                $trueBalQuery = DB::table('stock_entry_items as sei')
                     ->leftJoin('stock_entries as se', 'se.id', '=', 'sei.stock_entry_id')
                     ->where('sei.stock_type', 'finished_goods')
                     ->whereNull('sei.deleted_at')
@@ -1541,8 +1559,9 @@ class SalesOrderController extends Controller
                         $q->whereNull('sei.stock_entry_id')->orWhereNull('se.deleted_at');
                     })
                     ->where('sei.art_no', $it->art_no)
-                    ->where('sei.size', $it->size)
-                    ->when($ns !== '', function($q) use ($ns) {
+                    ->where('sei.size', $it->size);
+                $this->applyStoreStockFilter($trueBalQuery, $storeId, 'sei.store_type_id');
+                $trueBal = $trueBalQuery->when($ns !== '', function($q) use ($ns) {
                         if ($ns === 'Full') {
                             $q->whereIn(DB::raw("UPPER(TRIM(COALESCE(sei.sleeve_type,'')))"), ['FULL', 'F/S', 'FULL SLEEVE']);
                         } elseif ($ns === 'Half') {
@@ -1559,6 +1578,17 @@ class SalesOrderController extends Controller
             }
         }
         unset($entry);
+
+        uasort($mergedResults, static function ($a, $b) {
+            $aIn = ($a['balance'] ?? 0) > 0 ? 1 : 0;
+            $bIn = ($b['balance'] ?? 0) > 0 ? 1 : 0;
+            if ($aIn !== $bIn) {
+                return $bIn <=> $aIn;
+            }
+            return strcmp((string)($a['item']->art_no ?? ''), (string)($b['item']->art_no ?? ''))
+                ?: strcmp((string)($a['normSleeve'] ?? ''), (string)($b['normSleeve'] ?? ''))
+                ?: strcmp((string)($a['item']->size ?? ''), (string)($b['item']->size ?? ''));
+        });
 
         $formattedResults = [];
         foreach ($mergedResults as $entry) {

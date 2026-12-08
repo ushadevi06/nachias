@@ -91,6 +91,7 @@ function renderStockInwardSalesBrandLevel() {
                 d.brand_id = $('select[name="brand_id"]').val();
                 d.store_id = $('select[name="store_id"]').val();
                 d.warehouse_id = $('select[name="warehouse_id"]').val();
+                d.store_type_id = $('#filter_store_type_id').val() || 'all';
             }
         },
         columns: [
@@ -175,6 +176,7 @@ function drillDownToStockInwardSalesDetails(brandId, brandName) {
                 d.to_date = $('.end_date').val();
                 d.store_id = $('select[name="store_id"]').val();
                 d.warehouse_id = $('select[name="warehouse_id"]').val();
+                d.store_type_id = $('#filter_store_type_id').val() || 'all';
             }
         },
         columns: [

@@ -1964,6 +1964,25 @@ class StockEntryController extends Controller
             ->limit(20)
             ->get();
 
+        $historyIds = $historyEntries->pluck('id')->all();
+        $locationsByEntry = [];
+        if (!empty($historyIds)) {
+            $locRows = DB::table('stock_entry_items as sei')
+                ->join('store_locations as sl', 'sl.id', '=', 'sei.store_location_id')
+                ->whereIn('sei.stock_entry_id', $historyIds)
+                ->whereNull('sei.deleted_at')
+                ->select('sei.stock_entry_id', 'sl.store_location')
+                ->distinct()
+                ->orderBy('sl.store_location')
+                ->get();
+            foreach ($locRows as $lr) {
+                $locationsByEntry[$lr->stock_entry_id][] = $lr->store_location;
+            }
+        }
+        foreach ($historyEntries as $he) {
+            $he->converted_locations = $locationsByEntry[$he->id] ?? [];
+        }
+
         return view('stock_entry.location_assorted_convert', compact(
             'brands',
             'warehouses',

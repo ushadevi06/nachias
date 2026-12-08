@@ -34,7 +34,7 @@
                                     </li>
                                 </ul>
                             </div>
-                            <button type="button" class="btn btn-secondary" id="import-fg-direct-btn" data-bs-toggle="modal" data-bs-target="#importModal" style="display: none;"><i class="menu-icon icon-base ri ri-upload-2-line"></i> Import </button>
+                            {{-- <button type="button" class="btn btn-secondary" id="import-fg-direct-btn" data-bs-toggle="modal" data-bs-target="#importModal" style="display: none;"><i class="menu-icon icon-base ri ri-upload-2-line"></i> Import </button> --}}
                         @endif
                         @if(auth()->id() == 1 || auth()->user()->can('view stock-entry-finished-goods') || auth()->user()->can('view stock-entry-raw-materials'))
                             <div id="stock-export-filter-box" class="d-flex align-items-center gap-2">

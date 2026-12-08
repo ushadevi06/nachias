@@ -74,6 +74,15 @@
                         @endforeach
                     </select>
                 </div>
+                <div class="col-6 col-md-4 col-xl-2" id="store_type_filter_col" style="{{ request('report_type') === 'stock-inward-sales' ? '' : 'display: none;' }}">
+                    <label class="form-label small fw-bold text-muted">Store Type</label>
+                    <select class="form-select select2" name="store_type_id" id="filter_store_type_id">
+                        <option value="all" {{ (request('store_type_id') == 'all' || empty(request('store_type_id'))) ? 'selected' : '' }}>All Store Types</option>
+                        @foreach($stores ?? [] as $st)
+                            <option value="{{ $st->id }}" {{ request('store_type_id') == $st->id ? 'selected' : '' }}>{{ $st->store_type_name }}</option>
+                        @endforeach
+                    </select>
+                </div>
                 <div class="col-6 col-md-4 col-xl-2" id="aging_filter_col" style="{{ in_array(request('report_type'), ['brand-stock', 'brandwise-stock']) ? '' : 'display: none;' }}">
                     <label class="form-label small fw-bold text-muted">Stock Aging</label>
                     <select class="form-select select2" name="aging_filter" id="aging_filter" data-placeholder="Select Stock Aging">
@@ -488,6 +497,11 @@ $(document).ready(function() {
             } else {
                 $('#warehouse_filter_col').hide();
             }
+            if (targetTabId === 'stock-inward-sales') {
+                $('#store_type_filter_col').show();
+            } else {
+                $('#store_type_filter_col').hide();
+            }
 
             if (targetTabId === 'brand-stock' || targetTabId === 'brandwise-stock') {
                 $('#aging_filter_col').show();
@@ -708,6 +722,7 @@ $(document).ready(function() {
         $('select[name="customer_id"]').val('').trigger('change');
         $('select[name="store_id"]').val('').trigger('change');
         $('select[name="warehouse_id"]').val('all').trigger('change');
+        $('select[name="store_type_id"]').val('all').trigger('change');
         $('#aging_filter').val('').trigger('change.select2');
         $('#order_status_filter').val('').trigger('change.select2');
 

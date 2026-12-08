@@ -2535,7 +2535,6 @@
             window.updateOpenOrderIndices = updateOpenOrderIndices;
             window.calculateTotals = calculateTotals;
 
-            // Initialize open order indices on page load
             updateOpenOrderIndices();
             calculateTotals();
 
@@ -3359,7 +3358,8 @@
                     }
                     $.getJSON("{{ url('sales_orders/search-stock-items') }}", {
                         term: codeToSearch,
-                        store_id: $('#store_id').val()
+                        store_id: $('#store_id').val(),
+                        brand_id: $('#brand_id').val()
                     }, function(data) {
                         const results = Array.isArray(data) ? data : [];
                         if (request.term && results.length === 0) {
@@ -3410,8 +3410,10 @@
                         let artNoParam = ui.item.art_no ? `&art_no=${encodeURIComponent(ui.item.art_no)}` : '';
                         let storeIdVal = $('#store_id').val();
                         let storeParam = storeIdVal ? `&store_id=${encodeURIComponent(storeIdVal)}` : '';
+                        let brandIdVal = $('#brand_id').val();
+                        let brandParam = brandIdVal ? `&brand_id=${encodeURIComponent(brandIdVal)}` : '';
                         $.ajax({
-                            url: `{{ url('get-finished-item-stock') }}?code=${encodeURIComponent(ui.item.value)}${sleeveParam}${sizeParam}${itemCodeParam}${artNoParam}${storeParam}`,
+                            url: `{{ url('get-finished-item-stock') }}?code=${encodeURIComponent(ui.item.value)}${sleeveParam}${sizeParam}${itemCodeParam}${artNoParam}${storeParam}${brandParam}`,
                             type: 'GET',
                             success: function(res) {
                                 if (res.success) {
@@ -3495,8 +3497,10 @@
                     let codeToSearch = val.split('|')[0].trim();
                     let storeIdVal = $('#store_id').val();
                     let storeParam = storeIdVal ? `&store_id=${encodeURIComponent(storeIdVal)}` : '';
+                    let brandIdVal = $('#brand_id').val();
+                    let brandParam = brandIdVal ? `&brand_id=${encodeURIComponent(brandIdVal)}` : '';
                     $.ajax({
-                        url: `{{ url('get-finished-item-stock') }}?code=${encodeURIComponent(codeToSearch)}${storeParam}`,
+                        url: `{{ url('get-finished-item-stock') }}?code=${encodeURIComponent(codeToSearch)}${storeParam}${brandParam}`,
                         type: 'GET',
                         success: function(res) {
                             if (res.success) {

@@ -130,6 +130,69 @@
         </div>
     </div>
 
+    <div class="card shadow-sm mt-4">
+        <div class="card-header bg-light py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <h6 class="mb-0 fw-bold">
+                <i class="ri-history-line me-1 text-primary"></i> Recent Assorted Conversion Logs
+            </h6>
+            <div class="d-flex align-items-center gap-2">
+                <input type="text" id="logsSearchInput" class="form-control form-control-sm" style="width: 280px;"
+                    placeholder="Search Entry No, Date, Ref, Location...">
+                <span class="badge bg-label-secondary" id="logsCountBadge">{{ isset($historyEntries) ? $historyEntries->count() : 0 }} Entries</span>
+            </div>
+        </div>
+        <div class="card-body p-0">
+            <div class="table-responsive">
+                <table class="table table-bordered table-hover table-sm align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Stock Entry No.</th>
+                            <th>Date</th>
+                            <th>Ref. Document</th>
+                            <th>Store Locations</th>
+                            <th>Remarks</th>
+                            <th class="text-center">Items</th>
+                            <th class="text-center">Action</th>
+                        </tr>
+                    </thead>
+                    <tbody id="conversionLogsTbody">
+                        @forelse($historyEntries ?? [] as $entry)
+                            <tr class="log-data-row">
+                                <td class="fw-semibold">{{ $entry->stock_entry_no }}</td>
+                                <td>{{ $entry->stock_date ? \Carbon\Carbon::parse($entry->stock_date)->format('d-m-Y') : '-' }}</td>
+                                <td><span class="badge bg-label-info">{{ $entry->reference_document ?: '-' }}</span></td>
+                                <td style="min-width: 260px; max-width: 420px;">
+                                    @if(!empty($entry->converted_locations))
+                                        <div class="d-flex flex-wrap gap-1">
+                                            @foreach($entry->converted_locations as $locName)
+                                                <span class="badge bg-label-secondary">{{ $locName }}</span>
+                                            @endforeach
+                                        </div>
+                                    @else
+                                        <span class="text-muted">-</span>
+                                    @endif
+                                </td>
+                                <td>{{ $entry->remarks ?: '-' }}</td>
+                                <td class="text-center">
+                                    <span class="badge bg-label-primary">{{ $entry->stock_entry_items_count ?? 0 }}</span>
+                                </td>
+                                <td class="text-center">
+                                    <a href="{{ url('stock_entries/view/' . $entry->id . '/Finished Goods') }}" target="_blank" class="btn btn-sm btn-outline-primary">
+                                        <i class="ri-eye-line me-1"></i> View
+                                    </a>
+                                </td>
+                            </tr>
+                        @empty
+                            <tr>
+                                <td colspan="7" class="text-center text-muted py-3">No Location to Assorted conversion logs found.</td>
+                            </tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
 </div>
 @endsection
 
@@ -350,6 +413,17 @@ $(document).ready(function() {
                 alert((xhr.responseJSON && xhr.responseJSON.message) || 'Conversion failed.');
             }
         });
+    });
+
+    $('#logsSearchInput').on('keyup input', function() {
+        let term = $(this).val().toLowerCase().trim();
+        let visibleCount = 0;
+        $('#conversionLogsTbody tr.log-data-row').each(function() {
+            let match = $(this).text().toLowerCase().indexOf(term) > -1;
+            $(this).toggle(match);
+            if (match) visibleCount++;
+        });
+        $('#logsCountBadge').text(visibleCount + ' Entries');
     });
 });
 </script>

@@ -300,6 +300,14 @@
                                     <option value="converted">Assorted / Converted</option>
                                 </select>
                             </div>
+                            <div class="col-md-3">
+                                <select id="table_location_filter" class="form-select select2" data-placeholder="All Store Locations">
+                                    <option value="" selected>All Store Locations</option>
+                                    @foreach($storeLocations as $loc)
+                                        <option value="{{ $loc->id }}">{{ $loc->store_location }}</option>
+                                    @endforeach
+                                </select>
+                            </div>
                             <div class="col-md-3 d-flex gap-2">
                                 <button type="button" id="btn_table_filter" class="btn btn-primary text-uppercase">Filter</button>
                                 <button type="button" id="btn_table_reset" class="btn btn-secondary text-uppercase">Reset</button>
@@ -445,6 +453,15 @@ $(document).ready(function() {
             minimumResultsForSearch: Infinity,
             width: '100%',
             dropdownParent: $('#table_filter_select').closest('.col-md-3')
+        });
+        if ($('#table_location_filter').hasClass('select2-hidden-accessible')) {
+            $('#table_location_filter').select2('destroy');
+        }
+        $('#table_location_filter').select2({
+            width: '100%',
+            allowClear: true,
+            placeholder: 'All Store Locations',
+            dropdownParent: $('#table_location_filter').closest('.col-md-3')
         });
     }
 
@@ -1060,6 +1077,7 @@ $(document).ready(function() {
                 type: 'GET',
                 data: function (d) {
                     d.filter = $('#table_filter_select').val() || 'all';
+                    d.store_location_id = $('#table_location_filter').val() || '';
                 }
             },
             columns: [
@@ -1282,7 +1300,8 @@ $(document).ready(function() {
     });
     $('#btn_table_reset').on('click', function(e) {
         e.preventDefault();
-        $('#table_filter_select').val('all').trigger('change');
+        $('#table_filter_select').val('all').trigger('change.select2');
+        $('#table_location_filter').val('').trigger('change.select2');
         if (itemsDataTable) {
             itemsDataTable.search('').page(0).ajax.reload();
         } else {
@@ -1290,6 +1309,7 @@ $(document).ready(function() {
         }
     });
     $('#table_filter_select').on('change', () => loadTable(1));
+    $('#table_location_filter').on('change', () => loadTable(1));
     $(document).on('click', '.stat-card-filter', function() {
         const targetFilter = $(this).data('filter');
         if (!currentSessionId || !targetFilter) return;

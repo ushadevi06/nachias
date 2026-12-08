@@ -2949,6 +2949,50 @@ class FgStockTakingController extends Controller
                 }
             }
 
+            // Sync store_location_id on active StockEntryItem rows for all scanned items
+            // (including exact-matched items where excess_qty = 0 and shortage_qty = 0)
+            $defaultFgStoreId = StoreType::whereNull('deleted_at')->where('store_type_name', 'like', '%FINISHED GOODS%')->value('id') ?? 3;
+            foreach ($rows as $entry) {
+                $item = $entry['model'];
+                $calc = $entry['calc'];
+                $scanned = floatval($calc['scanned_qty'] ?? $item->scanned_qty);
+                $scannedLocId = $item->store_location_id ? (int) $item->store_location_id : null;
+                $targetBarcode = $item->sku;
+
+                if ($scanned <= 0.0001 || !$scannedLocId || empty($targetBarcode)) {
+                    continue;
+                }
+
+                $locUpdateQuery = StockEntryItem::whereNull('deleted_at')
+                    ->where('stock_type', 'finished_goods')
+                    ->whereRaw('(COALESCE(qty_in, 0) - COALESCE(qty_out, 0)) > 0.0001')
+                    ->where(function ($q) use ($targetBarcode) {
+                        $q->where('sku', $targetBarcode)
+                          ->orWhere('barcode', $targetBarcode);
+                    })
+                    ->where(function ($q) use ($scannedLocId) {
+                        $q->whereNull('store_location_id')
+                          ->orWhere('store_location_id', '!=', $scannedLocId);
+                    });
+
+                if ($session->brand_id) {
+                    $locUpdateQuery->where('brand_id', (int) $session->brand_id);
+                }
+                if ($targetWarehouseId) {
+                    $locUpdateQuery->where('warehouse_id', $targetWarehouseId);
+                }
+                if ((int) $targetStoreTypeId === (int) $defaultFgStoreId) {
+                    $locUpdateQuery->where(function ($q) use ($targetStoreTypeId) {
+                        $q->where('store_type_id', $targetStoreTypeId)
+                          ->orWhereNull('store_type_id');
+                    });
+                } else {
+                    $locUpdateQuery->where('store_type_id', $targetStoreTypeId);
+                }
+
+                $locUpdateQuery->update(['store_location_id' => $scannedLocId]);
+            }
+
             $session->status = 'Completed';
             $session->completed_by = auth()->id();
             $session->completed_at = now();
@@ -4427,6 +4471,22 @@ class FgStockTakingController extends Controller
         }
 
         $query = StockTakingItem::with(['systemStoreLocation', 'storeLocation'])->where('session_id', $session->id);
+
+        $filterLocationId = $request->filled('store_location_id') ? (int) $request->input('store_location_id') : 0;
+        if ($filterLocationId > 0) {
+            $query->where(function ($lq) use ($filterLocationId, $session) {
+                $lq->where('store_location_id', $filterLocationId)
+                   ->orWhere('system_store_location_id', $filterLocationId)
+                   ->orWhereExists(function ($sub) use ($filterLocationId, $session) {
+                       $sub->select(DB::raw(1))
+                           ->from('stock_taking_scan_logs as stl')
+                           ->whereColumn('stl.stock_taking_item_id', 'stock_taking_items.id')
+                           ->where('stl.session_id', $session->id)
+                           ->whereIn('stl.scan_status', ['matched', 'excess'])
+                           ->where('stl.store_location_id', $filterLocationId);
+                   });
+            });
+        }
 
         if ($search !== '') {
             $extraItemIds = [];

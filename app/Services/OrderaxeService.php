@@ -210,13 +210,26 @@ class OrderaxeService
             $customer = null;
 
             if (!empty($customerName)) {
-                $cleanedCustomerName = trim(preg_replace('/\s*\(.*\)/', '', $customerName));
+                $fullNormalizedName = mb_strtolower(preg_replace('/\s*-\s*/', '-', preg_replace('/\s+/', ' ', $customerName)));
+                $cleanedCustomerName = trim(preg_replace('/\s*\([^)]*\)\s*/', ' ', $customerName));
                 $normalizedName = mb_strtolower(preg_replace('/\s*-\s*/', '-', preg_replace('/\s+/', ' ', $cleanedCustomerName)));
 
-                // Strict customer name match (case-insensitive, ignoring extra spaces around hyphens)
-                $customer = Customer::whereRaw('LOWER(TRIM(name)) = ?', [mb_strtolower($cleanedCustomerName)])->first();
+                // 1. Exact / normalized match with full name first (preserves "(New)" etc.)
+                $customer = Customer::whereRaw('LOWER(TRIM(name)) = ?', [mb_strtolower($customerName)])->first();
 
                 if (!$customer) {
+                    $customer = Customer::whereRaw(
+                        "REPLACE(REPLACE(LOWER(TRIM(name)), ' - ', '-'), '  ', ' ') = ?",
+                        [$fullNormalizedName]
+                    )->first();
+                }
+
+                // 2. Fallback match without parenthetical suffix
+                if (!$customer && $cleanedCustomerName !== '') {
+                    $customer = Customer::whereRaw('LOWER(TRIM(name)) = ?', [mb_strtolower($cleanedCustomerName)])->first();
+                }
+
+                if (!$customer && $normalizedName !== '') {
                     $customer = Customer::whereRaw(
                         "REPLACE(REPLACE(LOWER(TRIM(name)), ' - ', '-'), '  ', ' ') = ?",
                         [$normalizedName]
@@ -286,7 +299,9 @@ class OrderaxeService
                 'customer_id'  => $customer->id,
                 'agent_id'     => $agentId,
                 'status'       => 'Pending',
-                'submitted_by' => isset($orderData['updated_by']) && is_array($orderData['updated_by']) && count($orderData['updated_by']) > 0 ? $orderData['updated_by'][0]['name'] : null,
+                'submitted_by' => isset($orderData['updated_by']) && is_array($orderData['updated_by'])
+                    ? ($orderData['updated_by'][0]['name'] ?? $orderData['updated_by']['name'] ?? null)
+                    : null,
                 'total_qty'    => $orderData['overall_quantity'] ?? 0,
                 'total_amount' => $orderData['total_amount'] ?? 0,
                 'order_type'   => 'Customer Order',
