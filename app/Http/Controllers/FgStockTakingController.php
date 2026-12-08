@@ -930,9 +930,9 @@ class FgStockTakingController extends Controller
             $normSleeve = null;
             if (!empty($bm->sleeve_type)) {
                 $s = strtoupper(trim((string) $bm->sleeve_type));
-                if ($s === 'FULL' || $s === 'F/S' || str_contains($s, 'FULL') || str_contains($s, 'F/S')) {
+                if ($s === 'FULL' || $s === 'F/S' || $s === 'FS' || str_contains($s, 'FULL') || str_contains($s, 'F/S')) {
                     $normSleeve = 'F/S';
-                } elseif ($s === 'HALF' || $s === 'H/S' || str_contains($s, 'HALF') || str_contains($s, 'H/S')) {
+                } elseif ($s === 'HALF' || $s === 'H/S' || $s === 'HS' || str_contains($s, 'HALF') || str_contains($s, 'H/S')) {
                     $normSleeve = 'H/S';
                 }
             }
@@ -995,9 +995,9 @@ class FgStockTakingController extends Controller
         $normalizedSleeve = null;
         if (!empty($sleeve)) {
             $s = strtoupper(trim((string) $sleeve));
-            if ($s === 'FULL' || $s === 'F/S' || str_contains($s, 'FULL') || str_contains($s, 'F/S')) {
+            if ($s === 'FULL' || $s === 'F/S' || $s === 'FS' || str_contains($s, 'FULL') || str_contains($s, 'F/S')) {
                 $normalizedSleeve = 'F/S';
-            } elseif ($s === 'HALF' || $s === 'H/S' || str_contains($s, 'HALF') || str_contains($s, 'H/S')) {
+            } elseif ($s === 'HALF' || $s === 'H/S' || $s === 'HS' || str_contains($s, 'HALF') || str_contains($s, 'H/S')) {
                 $normalizedSleeve = 'H/S';
             }
         }
@@ -1588,15 +1588,7 @@ class FgStockTakingController extends Controller
     {
         $state = self::computeSessionItemsState($session);
 
-        $logCounts = DB::table('stock_taking_scan_logs')
-            ->where('session_id', $session->id)
-            ->selectRaw('COUNT(*) as total_logs')
-            ->selectRaw("SUM(CASE WHEN scan_status IN ('wrong_brand', 'zero_stock', 'not_found', 'duplicate') THEN 1 ELSE 0 END) as alert_logs")
-            ->selectRaw("SUM(CASE WHEN scan_status = 'wrong_brand' THEN 1 ELSE 0 END) as wrong_brand_logs")
-            ->selectRaw("SUM(CASE WHEN scan_status = 'duplicate' THEN 1 ELSE 0 END) as duplicate_logs")
-            ->selectRaw("SUM(CASE WHEN scan_status = 'converted' THEN qty ELSE 0 END) as total_assorted_qty")
-            ->selectRaw("COUNT(DISTINCT CASE WHEN scan_status = 'converted' THEN stock_taking_item_id ELSE NULL END) as assorted_skus")
-            ->first();
+        $logCounts = DB::table('stock_taking_scan_logs')->where('session_id', $session->id)->selectRaw('COUNT(*) as total_logs')->selectRaw("SUM(CASE WHEN scan_status IN ('wrong_brand', 'zero_stock', 'not_found', 'duplicate') THEN 1 ELSE 0 END) as alert_logs")->selectRaw("SUM(CASE WHEN scan_status = 'wrong_brand' THEN 1 ELSE 0 END) as wrong_brand_logs")->selectRaw("SUM(CASE WHEN scan_status = 'duplicate' THEN 1 ELSE 0 END) as duplicate_logs")->selectRaw("SUM(CASE WHEN scan_status = 'converted' THEN qty ELSE 0 END) as total_assorted_qty")->selectRaw("COUNT(DISTINCT CASE WHEN scan_status = 'converted' THEN stock_taking_item_id ELSE NULL END) as assorted_skus")->first();
 
         $stats = array_merge($state['stats'], [
             'total_logs' => (int) ($logCounts->total_logs ?? 0),
@@ -2723,11 +2715,259 @@ class FgStockTakingController extends Controller
         ]);
     }
 
+    public function splitFinalizedLocations(Request $request)
+    {
+        $this->authorizeAccess();
+        @set_time_limit(300);
+
+        $params = [];
+        if ($request->boolean('dry_run')) {
+            $params['--dry-run'] = true;
+        }
+        if ($request->filled('session')) {
+            $params['--session'] = (int) $request->input('session');
+        }
+
+        \Illuminate\Support\Facades\Artisan::call('fg-stock-taking:split-locations', $params);
+        $output = \Illuminate\Support\Facades\Artisan::output();
+
+        return response($output, 200)->header('Content-Type', 'text/plain; charset=utf-8');
+    }
+
+    public function fixHalfInvoiceSkus(Request $request)
+    {
+        $this->authorizeAccess();
+        @set_time_limit(120);
+
+        $dryRun = $request->boolean('dry_run');
+
+        $query = DB::table('sales_invoice_items as sii')
+            ->join('sales_invoices as si', 'sii.sales_invoice_id', '=', 'si.id')
+            ->whereNull('sii.deleted_at')
+            ->whereNull('si.deleted_at')
+            ->whereIn(DB::raw('UPPER(TRIM(sii.sleeve_type))'), ['HS', 'H/S', 'HALF', 'HALF SLEEVE', 'H/S SLEEVE'])
+            ->where('sii.sku', 'like', 'BC%01');
+
+        $rowCount = (clone $query)->count();
+        $invCount = (clone $query)->distinct('si.id')->count('si.id');
+
+        if ($dryRun) {
+            return response(
+                "[DRY RUN] Half-sleeve invoice items with BC...01 SKU: {$rowCount} rows across {$invCount} invoices.\n",
+                200
+            )->header('Content-Type', 'text/plain; charset=utf-8');
+        }
+
+        $updated = DB::transaction(function () {
+            return DB::table('sales_invoice_items as sii')
+                ->join('sales_invoices as si', 'sii.sales_invoice_id', '=', 'si.id')
+                ->whereNull('sii.deleted_at')
+                ->whereNull('si.deleted_at')
+                ->whereIn(DB::raw('UPPER(TRIM(sii.sleeve_type))'), ['HS', 'H/S', 'HALF', 'HALF SLEEVE', 'H/S SLEEVE'])
+                ->where('sii.sku', 'like', 'BC%01')
+                ->update([
+                    'sii.sku' => DB::raw("CONCAT(LEFT(sii.sku, CHAR_LENGTH(sii.sku) - 2), '02')"),
+                    'sii.updated_at' => now(),
+                ]);
+        });
+
+        return response(
+            "DONE: Updated {$updated} Half-sleeve invoice item rows (across {$invCount} invoices) from ...01 to ...02.\n",
+            200
+        )->header('Content-Type', 'text/plain; charset=utf-8');
+    }
+
+    public function mergeFinalizedOpenStock(Request $request)
+    {
+        $this->authorizeAccess();
+        @set_time_limit(180);
+
+        $brandCode = strtoupper(trim((string) $request->input('brand', '')));
+        $dryRun = $request->boolean('dry_run');
+
+        if (empty($brandCode)) {
+            return response("Please pass ?brand=CF (or CFC, CC, CBC, CB, CDC, CDW). Add &dry_run=1 to preview.\n", 422)
+                ->header('Content-Type', 'text/plain; charset=utf-8');
+        }
+
+        $brand = DB::table('brands')->whereRaw('UPPER(TRIM(code)) = ?', [$brandCode])->whereNull('deleted_at')->first();
+        if (!$brand) {
+            return response("Brand code '{$brandCode}' not found.\n", 404)
+                ->header('Content-Type', 'text/plain; charset=utf-8');
+        }
+
+        $session = StockTakingSession::with('brand')
+            ->where('brand_id', $brand->id)
+            ->where('status', 'Completed')
+            ->whereNull('deleted_at')
+            ->orderByDesc('completed_at')
+            ->orderByDesc('id')
+            ->first();
+
+        if (!$session) {
+            return response("No Completed session found for {$brandCode}.\n", 404)
+                ->header('Content-Type', 'text/plain; charset=utf-8');
+        }
+
+        $alreadyMerged = StockEntry::whereNull('deleted_at')
+            ->where('reference_document', $session->session_no)
+            ->where('remarks', 'like', '%Open+Scanned Merge%')
+            ->exists();
+
+        if ($alreadyMerged) {
+            return response("SKIP: {$brandCode} ({$session->session_no}) already has Open+Scanned Merge posted.\n", 200)
+                ->header('Content-Type', 'text/plain; charset=utf-8');
+        }
+
+        $stateMerged = self::computeSessionItemsState($session, true);
+        $adjEntryIds = DB::table('stock_entries')
+            ->where('reference_document', $session->session_no)
+            ->where('remarks', 'like', '%Reconciliation Adjustment%')
+            ->whereNull('deleted_at')
+            ->pluck('id');
+
+        $postedBySku = [];
+        if ($adjEntryIds->isNotEmpty()) {
+            $adjRows = DB::table('stock_entry_items')
+                ->whereIn('stock_entry_id', $adjEntryIds)
+                ->whereNull('deleted_at')
+                ->select('sku', DB::raw('SUM(COALESCE(qty_in,0) - COALESCE(qty_out,0)) as net_adj'))
+                ->groupBy('sku')
+                ->get();
+            foreach ($adjRows as $ar) {
+                $postedBySku[$ar->sku] = floatval($ar->net_adj);
+            }
+        }
+
+        // Preload open stock locations per SKU for this brand
+        $openLogsQuery = OpenStockEntryLog::where('brand_id', (int) $session->brand_id);
+        if (!empty($session->warehouse_id)) {
+            $openLogsQuery->where('warehouse_id', (int) $session->warehouse_id);
+        }
+        if (!empty($session->store_type_id)) {
+            $openLogsQuery->where('store_type_id', (int) $session->store_type_id);
+        }
+        $openLocBySku = [];
+        foreach ($openLogsQuery->get(['sku', 'art_no', 'size', 'sleeve_type', 'store_location_id', 'qty']) as $ol) {
+            $q = floatval($ol->qty);
+            if ($q <= 0.0001) continue;
+            $mSku = self::resolveMasterBarcode($ol->art_no, $ol->size, $ol->sleeve_type, (int) $session->brand_id) ?: (string) $ol->sku;
+            $locId = $ol->store_location_id ? (int) $ol->store_location_id : 0;
+            $openLocBySku[$mSku][$locId] = ($openLocBySku[$mSku][$locId] ?? 0.0) + $q;
+        }
+
+        $toAdd = [];
+        $totalAddQty = 0.0;
+
+        foreach ($stateMerged['rows'] as $entry) {
+            $it = $entry['model'];
+            $calc = $entry['calc'];
+            $oq = floatval($calc['open_qty']);
+            if ($oq <= 0.0001) continue;
+
+            $postedNet = $postedBySku[$it->sku] ?? 0.0;
+            $mergedNet = floatval($calc['excess_qty']) - floatval($calc['shortage_qty']);
+            $diff = round($mergedNet - $postedNet, 2);
+            if ($diff <= 0.0001) continue;
+
+            $totalAddQty += $diff;
+            $locMap = $openLocBySku[$it->sku] ?? [];
+            $locTotal = array_sum($locMap);
+            if ($locTotal > 0.0001 && !empty($locMap)) {
+                $rem = $diff;
+                $keys = array_keys($locMap);
+                foreach ($keys as $idx => $locId) {
+                    if ($rem <= 0.0001) break;
+                    $part = ($idx === count($keys) - 1) ? round($rem, 2) : round(($diff * $locMap[$locId]) / $locTotal, 2);
+                    $part = min($part, $rem);
+                    if ($part > 0.0001) {
+                        $toAdd[] = ['item' => $it, 'loc_id' => $locId > 0 ? $locId : ($it->store_location_id ?: $it->system_store_location_id), 'qty' => $part];
+                        $rem = round($rem - $part, 2);
+                    }
+                }
+            } else {
+                $toAdd[] = ['item' => $it, 'loc_id' => $it->store_location_id ?: $it->system_store_location_id, 'qty' => $diff];
+            }
+        }
+
+        if ($dryRun) {
+            return response(
+                "[DRY RUN] {$brandCode} ({$session->session_no} - {$brand->brand_name}): " . count($toAdd) . " rows, Total Add-Back Qty: +{$totalAddQty}\n",
+                200
+            )->header('Content-Type', 'text/plain; charset=utf-8');
+        }
+
+        if (empty($toAdd)) {
+            return response("DONE: {$brandCode} ({$session->session_no}) — 0 qty to add back.\n", 200)
+                ->header('Content-Type', 'text/plain; charset=utf-8');
+        }
+
+        $entryNo = DB::transaction(function () use ($session, $brand, $toAdd) {
+            $targetWarehouseId = $session->warehouse_id ? (int) $session->warehouse_id : null;
+            $targetStoreTypeId = $session->store_type_id ?: (StoreType::where('store_type_name', 'like', '%finished%')->value('id') ?: 3);
+
+            $lastEntry = StockEntry::where('stock_entry_no', 'REGEXP', '^SE[0-9]+$')
+                ->orderByRaw('CAST(SUBSTRING(stock_entry_no, 3) AS UNSIGNED) DESC')
+                ->first();
+            $nextNumber = $lastEntry ? (int) substr($lastEntry->stock_entry_no, 2) + 1 : 1;
+            $nextStockNo = 'SE' . str_pad($nextNumber, 5, '0', STR_PAD_LEFT);
+
+            $entry = StockEntry::create([
+                'stock_entry_no' => $nextStockNo,
+                'stock_date' => now()->toDateString(),
+                'entry_type' => 'Finished Goods',
+                'warehouse_id' => $targetWarehouseId,
+                'store_type_id' => $targetStoreTypeId,
+                'reference_document' => $session->session_no,
+                'remarks' => "Stock Taking {$session->session_no} Open+Scanned Merge ({$brand->brand_name})",
+                'status' => 'Posted',
+                'created_by' => auth()->id() ?? 1,
+            ]);
+
+            $now = now();
+            $insertData = [];
+            foreach ($toAdd as $row) {
+                $it = $row['item'];
+                $insertData[] = [
+                    'stock_entry_id' => $entry->id,
+                    'stock_type' => 'finished_goods',
+                    'art_no' => $it->art_no,
+                    'finished_item_code' => $it->finished_item_code,
+                    'sku' => $it->sku,
+                    'barcode' => $it->sku,
+                    'style_id' => $it->style_id,
+                    'brand_id' => $session->brand_id,
+                    'size' => $it->size,
+                    'sleeve_type' => $it->sleeve_type ? ucfirst(strtolower($it->sleeve_type)) : null,
+                    'store_location_id' => $row['loc_id'],
+                    'warehouse_id' => $targetWarehouseId,
+                    'store_type_id' => $targetStoreTypeId,
+                    'price' => floatval($it->rate),
+                    'qty_in' => $row['qty'],
+                    'qty_out' => 0.0,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ];
+            }
+            foreach (array_chunk($insertData, 500) as $chunk) {
+                DB::table('stock_entry_items')->insert($chunk);
+            }
+
+            return $nextStockNo;
+        });
+
+        return response(
+            "DONE: {$brandCode} ({$session->session_no} - {$brand->brand_name}) -> Entry {$entryNo} | Rows: " . count($toAdd) . " | Added Qty: +{$totalAddQty}\n",
+            200
+        )->header('Content-Type', 'text/plain; charset=utf-8');
+    }
+
     public function finalize(Request $request, $id)
     {
         $this->authorizeAccess();
+        $mergeOpen = $request->boolean('merge_open');
 
-        $res = DB::transaction(function () use ($id) {
+        $res = DB::transaction(function () use ($id, $mergeOpen) {
             $session = StockTakingSession::with(['brand', 'storeType', 'warehouse', 'starter', 'completer'])->lockForUpdate()->find($id);
             if (!$session) {
                 return ['missing' => true];
@@ -2737,7 +2977,7 @@ class FgStockTakingController extends Controller
             }
 
             self::syncSessionOpenStockItems($session);
-            $state = self::computeSessionItemsState($session);
+            $state = self::computeSessionItemsState($session, $mergeOpen);
             $rows = $state['rows'];
 
             $adjustmentItems = [];
@@ -2950,8 +3190,39 @@ class FgStockTakingController extends Controller
             }
 
             // Sync store_location_id on active StockEntryItem rows for all scanned items
-            // (including exact-matched items where excess_qty = 0 and shortage_qty = 0)
+            // (including exact-matched items where excess_qty = 0 and shortage_qty = 0).
+            // When an item was scanned across multiple store locations in stock_taking_scan_logs,
+            // post a balanced location-split StockEntry (qty_out from old locations, qty_in per scanned location)
+            // instead of overwriting all rows to a single location.
             $defaultFgStoreId = StoreType::whereNull('deleted_at')->where('store_type_name', 'like', '%FINISHED GOODS%')->value('id') ?? 3;
+            $scanLocBreakdown = StockTakingScanLog::where('session_id', $session->id)
+                ->whereNotNull('store_location_id')
+                ->select('stock_taking_item_id', 'store_location_id', DB::raw('SUM(qty) as loc_qty'))
+                ->groupBy('stock_taking_item_id', 'store_location_id')
+                ->get()
+                ->groupBy('stock_taking_item_id');
+
+            $openLocsBySku = [];
+            if ($mergeOpen && Schema::hasTable('open_stock_entry_logs')) {
+                $olq = OpenStockEntryLog::where('brand_id', (int) $session->brand_id)
+                    ->whereNotNull('store_location_id');
+                if ($targetWarehouseId) {
+                    $olq->where('warehouse_id', $targetWarehouseId);
+                }
+                if ($session->store_type_id) {
+                    $olq->where('store_type_id', (int) $session->store_type_id);
+                }
+                foreach ($olq->get(['sku', 'art_no', 'size', 'sleeve_type', 'store_location_id', 'qty']) as $ol) {
+                    $q = floatval($ol->qty);
+                    if ($q <= 0.0001) continue;
+                    $mSku = self::resolveMasterBarcode($ol->art_no, $ol->size, $ol->sleeve_type, (int) $session->brand_id) ?: (string) $ol->sku;
+                    $lid = (int) $ol->store_location_id;
+                    $openLocsBySku[$mSku][$lid] = ($openLocsBySku[$mSku][$lid] ?? 0.0) + $q;
+                }
+            }
+
+            $locationSplitRows = [];
+
             foreach ($rows as $entry) {
                 $item = $entry['model'];
                 $calc = $entry['calc'];
@@ -2959,7 +3230,112 @@ class FgStockTakingController extends Controller
                 $scannedLocId = $item->store_location_id ? (int) $item->store_location_id : null;
                 $targetBarcode = $item->sku;
 
-                if ($scanned <= 0.0001 || !$scannedLocId || empty($targetBarcode)) {
+                if ($scanned <= 0.0001 || empty($targetBarcode)) {
+                    continue;
+                }
+
+                $combinedLocMap = [];
+                foreach (($scanLocBreakdown->get($item->id) ?? collect()) as $r) {
+                    $q = floatval($r->loc_qty);
+                    if ($q > 0.0001) {
+                        $lid = (int) $r->store_location_id;
+                        $combinedLocMap[$lid] = ($combinedLocMap[$lid] ?? 0.0) + $q;
+                    }
+                }
+                if ($mergeOpen && !empty($openLocsBySku[$targetBarcode])) {
+                    foreach ($openLocsBySku[$targetBarcode] as $lid => $q) {
+                        $combinedLocMap[$lid] = ($combinedLocMap[$lid] ?? 0.0) + $q;
+                    }
+                }
+
+                $itemLocs = collect();
+                foreach ($combinedLocMap as $lid => $q) {
+                    $itemLocs->push((object) ['store_location_id' => $lid, 'loc_qty' => $q]);
+                }
+
+                if ($itemLocs->count() > 1) {
+                    $liveLocQuery = DB::table('stock_entry_items')
+                        ->whereNull('deleted_at')
+                        ->where('stock_type', 'finished_goods')
+                        ->where(function ($q) use ($targetBarcode) {
+                            $q->where('sku', $targetBarcode)
+                              ->orWhere('barcode', $targetBarcode);
+                        });
+
+                    if ($session->brand_id) {
+                        $liveLocQuery->where('brand_id', (int) $session->brand_id);
+                    }
+                    if ($targetWarehouseId) {
+                        $liveLocQuery->where('warehouse_id', $targetWarehouseId);
+                    }
+                    if ((int) $targetStoreTypeId === (int) $defaultFgStoreId) {
+                        $liveLocQuery->where(function ($q) use ($targetStoreTypeId) {
+                            $q->where('store_type_id', $targetStoreTypeId)
+                              ->orWhereNull('store_type_id');
+                        });
+                    } else {
+                        $liveLocQuery->where('store_type_id', $targetStoreTypeId);
+                    }
+
+                    $liveByLoc = $liveLocQuery
+                        ->select('store_location_id', DB::raw('SUM(COALESCE(qty_in, 0) - COALESCE(qty_out, 0)) as loc_net_qty'))
+                        ->groupBy('store_location_id')
+                        ->get();
+
+                    $positiveLive = $liveByLoc->filter(fn($r) => floatval($r->loc_net_qty) > 0.0001)->values();
+                    $liveTotal = round($positiveLive->sum(fn($r) => floatval($r->loc_net_qty)), 2);
+
+                    if ($liveTotal > 0.0001) {
+                        $scanLocTotal = round($itemLocs->sum(fn($r) => floatval($r->loc_qty)), 2);
+                        $remainingToAssign = $liveTotal;
+                        $inSplits = [];
+
+                        foreach ($itemLocs as $idx => $locRow) {
+                            if ($remainingToAssign <= 0.0001) {
+                                break;
+                            }
+                            if (abs($liveTotal - $scanLocTotal) <= 0.01) {
+                                $assignQty = round(floatval($locRow->loc_qty), 2);
+                            } elseif ($idx === $itemLocs->count() - 1) {
+                                $assignQty = round($remainingToAssign, 2);
+                            } else {
+                                $assignQty = round(($liveTotal * floatval($locRow->loc_qty)) / max($scanLocTotal, 0.0001), 2);
+                            }
+                            $assignQty = min($assignQty, $remainingToAssign);
+                            if ($assignQty > 0.0001) {
+                                $inSplits[] = [
+                                    'store_location_id' => (int) $locRow->store_location_id,
+                                    'qty' => $assignQty,
+                                ];
+                                $remainingToAssign = round($remainingToAssign - $assignQty, 2);
+                            }
+                        }
+
+                        if (!empty($inSplits)) {
+                            foreach ($positiveLive as $pl) {
+                                $locationSplitRows[] = [
+                                    'item' => $item,
+                                    'sku' => $targetBarcode,
+                                    'store_location_id' => $pl->store_location_id ? (int) $pl->store_location_id : null,
+                                    'qty_in' => 0.0,
+                                    'qty_out' => round(floatval($pl->loc_net_qty), 2),
+                                ];
+                            }
+                            foreach ($inSplits as $ins) {
+                                $locationSplitRows[] = [
+                                    'item' => $item,
+                                    'sku' => $targetBarcode,
+                                    'store_location_id' => $ins['store_location_id'],
+                                    'qty_in' => $ins['qty'],
+                                    'qty_out' => 0.0,
+                                ];
+                            }
+                        }
+                    }
+                    continue;
+                }
+
+                if (!$scannedLocId) {
                     continue;
                 }
 
@@ -2991,6 +3367,48 @@ class FgStockTakingController extends Controller
                 }
 
                 $locUpdateQuery->update(['store_location_id' => $scannedLocId]);
+            }
+
+            if (!empty($locationSplitRows)) {
+                $lastSplitEntry = StockEntry::where('stock_entry_no', 'REGEXP', '^SE[0-9]+$')
+                    ->orderByRaw('CAST(SUBSTRING(stock_entry_no, 3) AS UNSIGNED) DESC')
+                    ->first();
+                $nextSplitNum = $lastSplitEntry ? (int) substr($lastSplitEntry->stock_entry_no, 2) + 1 : 1;
+                $nextSplitNo = 'SE' . str_pad($nextSplitNum, 5, '0', STR_PAD_LEFT);
+
+                $splitEntry = StockEntry::create([
+                    'stock_entry_no' => $nextSplitNo,
+                    'stock_date' => now()->toDateString(),
+                    'entry_type' => 'Finished Goods',
+                    'warehouse_id' => $targetWarehouseId,
+                    'store_type_id' => $targetStoreTypeId,
+                    'reference_document' => $session->session_no,
+                    'remarks' => "Stock Taking {$session->session_no} Store Location Split ({$session->brand?->brand_name})",
+                    'status' => 'Posted',
+                    'created_by' => auth()->id(),
+                ]);
+
+                foreach ($locationSplitRows as $sr) {
+                    $it = $sr['item'];
+                    StockEntryItem::create([
+                        'stock_entry_id' => $splitEntry->id,
+                        'stock_type' => 'finished_goods',
+                        'art_no' => $it->art_no,
+                        'finished_item_code' => $it->finished_item_code,
+                        'sku' => $sr['sku'],
+                        'barcode' => $sr['sku'],
+                        'style_id' => $it->style_id,
+                        'brand_id' => $session->brand_id,
+                        'size' => $it->size,
+                        'sleeve_type' => $it->sleeve_type ? ucfirst(strtolower($it->sleeve_type)) : null,
+                        'store_location_id' => $sr['store_location_id'],
+                        'warehouse_id' => $targetWarehouseId,
+                        'store_type_id' => $targetStoreTypeId,
+                        'price' => floatval($it->rate),
+                        'qty_in' => $sr['qty_in'],
+                        'qty_out' => $sr['qty_out'],
+                    ]);
+                }
             }
 
             $session->status = 'Completed';

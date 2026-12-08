@@ -2162,6 +2162,7 @@
                 });
                 toggleFilterEmptyRow($openOrderBody, openVisibleCount, 12, isFiltering);
             }
+            window.applyOpenOrderArtNoFilter = applyOpenOrderArtNoFilter;
 
             function addInvoiceItem(matchedItem, qty = null, maxQty = null) {
                 if (window.isInvoiceLocked || window.einvoiceStatus === 'generated' || window.isDispatched === 'true') {
@@ -2314,18 +2315,30 @@
             });
 
             $('#open_order_art_no_filter').on('input', function() {
+                if (typeof window.applyOpenOrderArtNoFilter === 'function') {
+                window.applyOpenOrderArtNoFilter();
+            } else if (typeof applyOpenOrderArtNoFilter === 'function') {
                 applyOpenOrderArtNoFilter();
+            }
             });
 
             $(document).on('click', '.open_delete_row', function() {
                 setTimeout(function() {
                     applyArtNoFilter();
-                    applyOpenOrderArtNoFilter();
+                    if (typeof window.applyOpenOrderArtNoFilter === 'function') {
+                window.applyOpenOrderArtNoFilter();
+            } else if (typeof applyOpenOrderArtNoFilter === 'function') {
+                applyOpenOrderArtNoFilter();
+            }
                 }, 0);
             });
 
             applyArtNoFilter();
-            applyOpenOrderArtNoFilter();
+            if (typeof window.applyOpenOrderArtNoFilter === 'function') {
+                window.applyOpenOrderArtNoFilter();
+            } else if (typeof applyOpenOrderArtNoFilter === 'function') {
+                applyOpenOrderArtNoFilter();
+            }
 
             if ($('#barcode_scanner').length) {
                 $('#barcode_scanner').autocomplete({
@@ -3369,7 +3382,8 @@
                     $.getJSON("{{ url('sales_orders/search-stock-items') }}", {
                         term: codeToSearch,
                         store_id: $('#store_id').val(),
-                        brand_id: $('#brand_id').val()
+                        brand_id: $('#brand_id').val(),
+                        include_merged: 1
                     }, function(data) {
                         const results = Array.isArray(data) ? data : [];
                         if (request.term && results.length === 0) {
@@ -3421,7 +3435,7 @@
                         let storeIdVal = $('#store_id').val();
                         let storeParam = storeIdVal ? `&store_id=${encodeURIComponent(storeIdVal)}` : '';
                         let brandIdVal = $('#brand_id').val();
-                        let brandParam = brandIdVal ? `&brand_id=${encodeURIComponent(brandIdVal)}` : '';
+                        let brandParam = brandIdVal ? `&brand_id=${encodeURIComponent(brandIdVal)}&include_merged=1` : '';
                         $.ajax({
                             url: `{{ url('get-finished-item-stock') }}?code=${encodeURIComponent(ui.item.value)}${sleeveParam}${sizeParam}${itemCodeParam}${artNoParam}${storeParam}${brandParam}`,
                             type: 'GET',
@@ -3508,7 +3522,7 @@
                     let storeIdVal = $('#store_id').val();
                     let storeParam = storeIdVal ? `&store_id=${encodeURIComponent(storeIdVal)}` : '';
                     let brandIdVal = $('#brand_id').val();
-                    let brandParam = brandIdVal ? `&brand_id=${encodeURIComponent(brandIdVal)}` : '';
+                    let brandParam = brandIdVal ? `&brand_id=${encodeURIComponent(brandIdVal)}&include_merged=1` : '';
                     $.ajax({
                         url: `{{ url('get-finished-item-stock') }}?code=${encodeURIComponent(codeToSearch)}${storeParam}${brandParam}`,
                         type: 'GET',
@@ -3680,7 +3694,11 @@
             } else if (typeof calculateTotals === 'function') {
                 calculateTotals();
             }
-            applyOpenOrderArtNoFilter();
+            if (typeof window.applyOpenOrderArtNoFilter === 'function') {
+                window.applyOpenOrderArtNoFilter();
+            } else if (typeof applyOpenOrderArtNoFilter === 'function') {
+                applyOpenOrderArtNoFilter();
+            }
         }
 
         $(document).on('input', '.open-qty, .open-rate', function() {

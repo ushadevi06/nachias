@@ -83,6 +83,15 @@
                         @endforeach
                     </select>
                 </div>
+                <div class="col-6 col-md-4 col-xl-2" id="store_location_filter_col" style="{{ request('report_type') === 'stock-inward-sales' ? '' : 'display: none;' }}">
+                    <label class="form-label small fw-bold text-muted">Store Location</label>
+                    <select class="form-select select2" name="store_id" id="filter_store_location_id" data-placeholder="All Store Locations">
+                        <option value="" {{ empty(request('store_id')) ? 'selected' : '' }}>All Store Locations</option>
+                        @foreach($storeLocations ?? [] as $loc)
+                            <option value="{{ $loc->id }}" {{ request('store_id') == $loc->id ? 'selected' : '' }}>{{ $loc->store_location }}</option>
+                        @endforeach
+                    </select>
+                </div>
                 <div class="col-6 col-md-4 col-xl-2" id="aging_filter_col" style="{{ in_array(request('report_type'), ['brand-stock', 'brandwise-stock']) ? '' : 'display: none;' }}">
                     <label class="form-label small fw-bold text-muted">Stock Aging</label>
                     <select class="form-select select2" name="aging_filter" id="aging_filter" data-placeholder="Select Stock Aging">
@@ -128,11 +137,6 @@
                     <button type="button" id="btn-reset-report" class="btn btn-light rounded-pill border p-2">
                         <i class="ri ri-refresh-line"></i>
                     </button>
-                </div>
-                <div class="d-none">
-                    <select class="form-select" name="store_id">
-                        <option value=""></option>
-                    </select>
                 </div>
             </form>
         </div>
@@ -499,8 +503,10 @@ $(document).ready(function() {
             }
             if (targetTabId === 'stock-inward-sales') {
                 $('#store_type_filter_col').show();
+                $('#store_location_filter_col').show();
             } else {
                 $('#store_type_filter_col').hide();
+                $('#store_location_filter_col').hide();
             }
 
             if (targetTabId === 'brand-stock' || targetTabId === 'brandwise-stock') {

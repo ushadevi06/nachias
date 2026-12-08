@@ -953,13 +953,28 @@ $(document).ready(function() {
 
         Swal.fire({
             title: 'Finalize Stock Taking?',
-            text: 'Once finalized, barcode scanning will be locked for this session.',
+            html: `
+                <p class="mb-3">Once finalized, barcode scanning will be locked for this session.</p>
+                <div class="form-check text-start border rounded p-2 bg-light">
+                    <input class="form-check-input" type="checkbox" id="merge_open_qty_checkbox">
+                    <label class="form-check-label fw-semibold" for="merge_open_qty_checkbox">
+                        Merge Open Qty + Scanned Qty
+                    </label>
+                    <div class="text-muted small mt-1">
+                        Check this only if Open Stock items were NOT re-scanned (adds Open Qty to Scanned count).
+                    </div>
+                </div>
+            `,
             icon: 'warning',
             showCancelButton: true,
             confirmButtonText: 'Yes, Finalize',
             cancelButtonText: 'Cancel',
+            preConfirm: () => ({
+                mergeOpen: $('#merge_open_qty_checkbox').is(':checked') ? 1 : 0
+            })
         }).then((result) => {
             if (!result.isConfirmed) return;
+            const mergeOpen = result.value?.mergeOpen || 0;
 
             const $btn = $('#finalize_btn');
             const originalBtnHtml = $btn.html();
@@ -977,7 +992,8 @@ $(document).ready(function() {
             });
 
             $.post(baseUrl + '/session/' + currentSessionId + '/finalize', {
-                _token: csrfToken
+                _token: csrfToken,
+                merge_open: mergeOpen
             }, function(res) {
                 $btn.html(originalBtnHtml);
                 applySessionMeta(res.session);

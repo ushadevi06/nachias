@@ -1365,7 +1365,7 @@ $(document).ready(function () {
             }
         }).autocomplete("instance")._renderItem = function(ul, item) {
             if (item.noResult) {
-                return $("<li>").append(`<div class="ui-menu-item-wrapper text-danger fw-bold">Barcode not found</div>`).appendTo(ul);
+                return $("<li>").append(`<div class="ui-menu-item-wrapper text-danger fw-bold">${item.label || 'Barcode not found'}</div>`).appendTo(ul);
             }
 
             let skuInfo = item.sku ? ` | SKU: ${item.sku}` : '';

@@ -1098,52 +1098,70 @@ class SalesOrderController extends Controller
         return response()->json(['success' => false, 'message' => 'Item not found in stock']);
     }
 
-    private function applyBrandPrefixFilter($query, $brandId)
+    private function applyBrandPrefixFilter($query, $brandId, bool $includeMerged = false)
     {
         if (empty($brandId)) {
             return;
         }
-        $brand = Brand::find($brandId);
-        if (!$brand || empty($brand->code)) {
+        $brandIds = $includeMerged
+            ? \App\Http\Controllers\SalesInvoiceController::getCompatibleBrandIds($brandId)
+            : [(int) $brandId];
+        $brands = Brand::whereIn('id', $brandIds)->get();
+        if ($brands->isEmpty()) {
             return;
         }
-        $bCode = strtoupper(trim($brand->code));
-        $query->where(function($q) use ($bCode) {
-            if ($bCode === 'CB') {
-                $q->where(function($sub) {
-                    $sub->where('stock_entry_items.finished_item_code', 'LIKE', 'CB-%')
-                        ->orWhere('stock_entry_items.finished_item_code', 'LIKE', 'CB -%');
-                })->where('stock_entry_items.finished_item_code', 'NOT LIKE', 'CBC-%');
-            } elseif ($bCode === 'CF') {
-                $q->where(function($sub) {
-                    $sub->where('stock_entry_items.finished_item_code', 'LIKE', 'CF-%')
-                        ->orWhere('stock_entry_items.finished_item_code', 'LIKE', 'CF -%');
-                })->where('stock_entry_items.finished_item_code', 'NOT LIKE', 'CFC-%');
-            } elseif ($bCode === 'CBC') {
-                $q->where(function($sub) {
-                    $sub->where('stock_entry_items.finished_item_code', 'LIKE', 'CBC-%')
-                        ->orWhere('stock_entry_items.finished_item_code', 'LIKE', 'CBC -%');
-                });
-            } elseif ($bCode === 'CFC') {
-                $q->where(function($sub) {
-                    $sub->where('stock_entry_items.finished_item_code', 'LIKE', 'CFC-%')
-                        ->orWhere('stock_entry_items.finished_item_code', 'LIKE', 'CFC -%');
-                });
-            } elseif ($bCode === 'CC') {
-                $q->where(function($sub) {
-                    $sub->where('stock_entry_items.finished_item_code', 'LIKE', 'CC-%')
-                        ->orWhere('stock_entry_items.finished_item_code', 'LIKE', 'CC -%');
-                })->where('stock_entry_items.finished_item_code', 'NOT LIKE', 'CFC-%')
-                  ->where('stock_entry_items.finished_item_code', 'NOT LIKE', 'CDC-%');
-            } elseif ($bCode === 'CDW' || $bCode === 'CD') {
-                $q->where(function($sub) {
-                    $sub->where('stock_entry_items.finished_item_code', 'LIKE', 'CDW-%')
-                        ->orWhere('stock_entry_items.finished_item_code', 'LIKE', 'CD-%');
-                });
-            } else {
-                $q->where(function($sub) use ($bCode) {
-                    $sub->where('stock_entry_items.finished_item_code', 'LIKE', "{$bCode}-%")
-                        ->orWhere('stock_entry_items.finished_item_code', 'LIKE', "{$bCode} -%");
+        $query->where(function ($outer) use ($brands, $includeMerged) {
+            foreach ($brands as $brand) {
+                if (empty($brand->code)) {
+                    continue;
+                }
+                $bCode = strtoupper(trim($brand->code));
+                $outer->orWhere(function ($q) use ($bCode, $includeMerged) {
+                    if ($bCode === 'CB') {
+                        $q->where(function ($sub) {
+                            $sub->where('stock_entry_items.finished_item_code', 'LIKE', 'CB-%')
+                                ->orWhere('stock_entry_items.finished_item_code', 'LIKE', 'CB -%');
+                        });
+                        if (!$includeMerged) {
+                            $q->where('stock_entry_items.finished_item_code', 'NOT LIKE', 'CBC-%');
+                        }
+                    } elseif ($bCode === 'CF') {
+                        $q->where(function ($sub) {
+                            $sub->where('stock_entry_items.finished_item_code', 'LIKE', 'CF-%')
+                                ->orWhere('stock_entry_items.finished_item_code', 'LIKE', 'CF -%');
+                        });
+                        if (!$includeMerged) {
+                            $q->where('stock_entry_items.finished_item_code', 'NOT LIKE', 'CFC-%');
+                        }
+                    } elseif ($bCode === 'CBC') {
+                        $q->where(function ($sub) {
+                            $sub->where('stock_entry_items.finished_item_code', 'LIKE', 'CBC-%')
+                                ->orWhere('stock_entry_items.finished_item_code', 'LIKE', 'CBC -%');
+                        });
+                    } elseif ($bCode === 'CFC') {
+                        $q->where(function ($sub) {
+                            $sub->where('stock_entry_items.finished_item_code', 'LIKE', 'CFC-%')
+                                ->orWhere('stock_entry_items.finished_item_code', 'LIKE', 'CFC -%');
+                        });
+                    } elseif ($bCode === 'CC') {
+                        $q->where(function ($sub) {
+                            $sub->where('stock_entry_items.finished_item_code', 'LIKE', 'CC-%')
+                                ->orWhere('stock_entry_items.finished_item_code', 'LIKE', 'CC -%');
+                        })->where('stock_entry_items.finished_item_code', 'NOT LIKE', 'CFC-%');
+                        if (!$includeMerged) {
+                            $q->where('stock_entry_items.finished_item_code', 'NOT LIKE', 'CDC-%');
+                        }
+                    } elseif ($bCode === 'CDW' || $bCode === 'CD') {
+                        $q->where(function ($sub) {
+                            $sub->where('stock_entry_items.finished_item_code', 'LIKE', 'CDW-%')
+                                ->orWhere('stock_entry_items.finished_item_code', 'LIKE', 'CD-%');
+                        });
+                    } else {
+                        $q->where(function ($sub) use ($bCode) {
+                            $sub->where('stock_entry_items.finished_item_code', 'LIKE', "{$bCode}-%")
+                                ->orWhere('stock_entry_items.finished_item_code', 'LIKE', "{$bCode} -%");
+                        });
+                    }
                 });
             }
         });
@@ -1180,14 +1198,18 @@ class SalesOrderController extends Controller
             ->where('stock_type', 'finished_goods')
             ->whereNull('deleted_at');
         $this->applyStoreStockFilter($exactMatchQuery, $storeId, 'store_type_id');
+        $includeMerged = $request->boolean('include_merged');
+        $compatibleBrandIds = $brandId
+            ? ($includeMerged ? \App\Http\Controllers\SalesInvoiceController::getCompatibleBrandIds($brandId) : [(int) $brandId])
+            : [];
         if ($brandId) {
-            $exactMatchQuery->where(function($q) use ($brandId) {
-                $q->where('stock_entry_items.brand_id', $brandId)
-                  ->orWhereExists(function($sq) use ($brandId) {
-                      $sq->select(DB::raw(1))->from('items')->whereColumn('items.id', 'stock_entry_items.item_id')->where('items.brand_id', $brandId);
+            $exactMatchQuery->where(function($q) use ($compatibleBrandIds) {
+                $q->whereIn('stock_entry_items.brand_id', $compatibleBrandIds)
+                  ->orWhereExists(function($sq) use ($compatibleBrandIds) {
+                      $sq->select(DB::raw(1))->from('items')->whereColumn('items.id', 'stock_entry_items.item_id')->whereIn('items.brand_id', $compatibleBrandIds);
                   });
             });
-            $this->applyBrandPrefixFilter($exactMatchQuery, $brandId);
+            $this->applyBrandPrefixFilter($exactMatchQuery, $brandId, $includeMerged);
         }
         if ($itemCode) {
             $exactMatchQuery->where('finished_item_code', $itemCode);
@@ -1233,11 +1255,11 @@ class SalesOrderController extends Controller
         $this->applyStoreStockFilter($query, $storeId);
 
         if ($brandId) {
-            $query->where(function($q) use ($brandId) {
-                $q->where('stock_entry_items.brand_id', $brandId)
-                  ->orWhere('items.brand_id', $brandId);
+            $query->where(function($q) use ($compatibleBrandIds) {
+                $q->whereIn('stock_entry_items.brand_id', $compatibleBrandIds)
+                  ->orWhereIn('items.brand_id', $compatibleBrandIds);
             });
-            $this->applyBrandPrefixFilter($query, $brandId);
+            $this->applyBrandPrefixFilter($query, $brandId, $includeMerged);
         }
 
         if ($exactMatch) {
@@ -1475,12 +1497,16 @@ class SalesOrderController extends Controller
 
         $this->applyStoreStockFilter($query, $storeId);
 
+        $includeMerged = $request->boolean('include_merged');
         if (!empty($brandId)) {
-            $query->where(function($q) use ($brandId) {
-                $q->where('stock_entry_items.brand_id', $brandId)
-                  ->orWhere('items.brand_id', $brandId);
+            $compatibleBrandIds = $includeMerged
+                ? \App\Http\Controllers\SalesInvoiceController::getCompatibleBrandIds($brandId)
+                : [(int) $brandId];
+            $query->where(function($q) use ($compatibleBrandIds) {
+                $q->whereIn('stock_entry_items.brand_id', $compatibleBrandIds)
+                  ->orWhereIn('items.brand_id', $compatibleBrandIds);
             });
-            $this->applyBrandPrefixFilter($query, $brandId);
+            $this->applyBrandPrefixFilter($query, $brandId, $includeMerged);
         }
 
         $results = $query->where(function ($query) use ($term, $searchTerms) {

@@ -572,6 +572,9 @@ Route::middleware(['auth.admin', 'auth.session', 'role.active', 'employee.active
     Route::post('fg_stock_taking/quick-check', [FgStockTakingController::class, 'quickCheck']);
     Route::post('fg_stock_taking/session/{id}/scan', [FgStockTakingController::class, 'scan']);
     Route::post('fg_stock_taking/session/{id}/finalize', [FgStockTakingController::class, 'finalize']);
+    Route::get('fg_stock_taking/split-finalized-locations', [FgStockTakingController::class, 'splitFinalizedLocations']);
+    Route::get('fg_stock_taking/fix-half-invoice-skus', [FgStockTakingController::class, 'fixHalfInvoiceSkus']);
+    Route::get('fg_stock_taking/merge-finalized-open-stock', [FgStockTakingController::class, 'mergeFinalizedOpenStock']);
     Route::post('fg_stock_taking/session/{id}/undo', [FgStockTakingController::class, 'undoScan']);
     Route::post('fg_stock_taking/session/{id}/reset', [FgStockTakingController::class, 'resetSession']);
     Route::delete('fg_stock_taking/session/{id}', [FgStockTakingController::class, 'deleteSession']);

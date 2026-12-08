@@ -997,11 +997,28 @@ class SalesInvoiceController extends Controller
                     }
                     $itemAmount = round($itemQty * $itemRate, 2);
 
+                    $itemSku = $item['sku'] ?? null;
+                    $itemSleeveUpper = strtoupper(trim((string)($item['sleeve_type'] ?? '')));
+                    $isHalfSleeveItem = in_array($itemSleeveUpper, ['HS', 'H/S', 'HALF', 'HALF SLEEVE', 'H/S SLEEVE'], true)
+                        || str_contains($itemSleeveUpper, 'HALF')
+                        || str_contains($itemSleeveUpper, 'H/S');
+                    if ($isHalfSleeveItem && !empty($itemSku) && preg_match('/^BC.+01$/i', $itemSku)) {
+                        $correctedSku = \App\Http\Controllers\FgStockTakingController::resolveMasterBarcode(
+                            $item['art_no'] ?? null,
+                            $item['size'] ?? null,
+                            $item['sleeve_type'] ?? null,
+                            $request->brand_id ?? null
+                        );
+                        $itemSku = (!empty($correctedSku) && preg_match('/02$/', $correctedSku))
+                            ? $correctedSku
+                            : (substr($itemSku, 0, -2) . '02');
+                    }
+
                     SalesInvoiceItem::updateOrCreate(
                         ['id' => !empty($item['id']) ? $item['id'] : null],
                         [
                             'sales_invoice_id' => $invoiceId,
-                            'sku' => $item['sku'] ?? null,
+                            'sku' => $itemSku,
                             'uom_id' => $item['uom_id'] ?? null,
                             'quantity' => $itemQty,
                             'rate' => $itemRate,
@@ -1296,14 +1313,21 @@ class SalesInvoiceController extends Controller
             $brandNameUpper = strtoupper(trim($selectedBrand->brand_name ?? ''));
             $brandCodeUpper = strtoupper(trim($selectedBrand->code ?? ''));
 
-            // Condition: When CASINO CORE (CC) is selected, also allow CASINO DHOTI SHIRT (CDC) sales orders
-            if ($brandNameUpper === 'CASINO CORE' || $brandCodeUpper === 'CC') {
-                $dhotiBrandIds = Brand::where(function($b) {
-                    $b->whereRaw("UPPER(TRIM(brand_name)) = 'CASINO DHOTI SHIRT'")
-                      ->orWhereRaw("UPPER(TRIM(code)) = 'CDC'");
-                })->pluck('id')->toArray();
+            $mergeRules = [
+                ['match_names' => ['CASINO FORMAL'], 'match_codes' => ['CF'], 'extra_names' => ['CASINO FORMAL CORE'], 'extra_codes' => ['CFC']],
+                ['match_names' => ['CASINO BRAVO'], 'match_codes' => ['CB'], 'extra_names' => ['CASINO BRAVO CORE', 'CASINO GOLD'], 'extra_codes' => ['CBC', 'CG']],
+                ['match_names' => ['CASINO CORE'], 'match_codes' => ['CC'], 'extra_names' => ['CASINO DHOTI SHIRT'], 'extra_codes' => ['CDC']],
+            ];
 
-                $brandIds = array_values(array_unique(array_merge($brandIds, array_map('intval', $dhotiBrandIds))));
+            foreach ($mergeRules as $rule) {
+                if (in_array($brandNameUpper, $rule['match_names'], true) || in_array($brandCodeUpper, $rule['match_codes'], true)) {
+                    $extraIds = Brand::where(function ($b) use ($rule) {
+                        $b->whereIn(DB::raw('UPPER(TRIM(brand_name))'), $rule['extra_names'])
+                          ->orWhereIn(DB::raw('UPPER(TRIM(code))'), $rule['extra_codes']);
+                    })->pluck('id')->toArray();
+
+                    $brandIds = array_values(array_unique(array_merge($brandIds, array_map('intval', $extraIds))));
+                }
             }
         }
 
