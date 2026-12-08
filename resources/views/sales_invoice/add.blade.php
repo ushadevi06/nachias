@@ -726,9 +726,19 @@
                                                             $openSkuCandidates = array_unique(array_merge($openSkuCandidates, $aliasOld, $aliasNew));
                                                         }
 
+                                                        $selectedStoreId = (int) old('store_id', isset($invoice) ? ($invoice->store_id ?? 3) : 3);
                                                         $openStockQuery = \Illuminate\Support\Facades\DB::table('stock_entry_items')
                                                             ->where('stock_type', 'finished_goods')
-                                                            ->whereNull('deleted_at');
+                                                            ->whereNull('deleted_at')
+                                                            ->where(function ($sq) use ($selectedStoreId) {
+                                                                if ($selectedStoreId === 3) {
+                                                                    $sq->where('store_type_id', 3)->orWhereNull('store_type_id');
+                                                                } elseif ($selectedStoreId > 0) {
+                                                                    $sq->where('store_type_id', $selectedStoreId);
+                                                                } else {
+                                                                    $sq->whereNull('store_type_id')->orWhereNotIn('store_type_id', [6, 12, 14]);
+                                                                }
+                                                            });
 
                                                         if (!empty($openSku)) {
                                                             $openStockQuery->where(function($q) use ($openSkuCandidates, $openArtNo, $openSize) {

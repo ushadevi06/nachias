@@ -1527,7 +1527,8 @@ class SalesInvoiceController extends Controller
                         $stockQtyQuery = DB::table('stock_entry_items')
                             ->where('stock_type', 'finished_goods')
                             ->whereNull('deleted_at');
-                        $this->applyFgStoreStockFilter($stockQtyQuery, (int)($so->store_id ?: 3));
+                        $targetStoreId = (int)(request()->input('store_id') ?: ($so->store_id ?: 3));
+                        $this->applyFgStoreStockFilter($stockQtyQuery, $targetStoreId);
 
                         $stockQtyQuery->where(function($q) use ($itemMatchingSkus, $artNo, $item, $sleeveType) {
                             $q->whereIn('sku', $itemMatchingSkus)
@@ -1832,7 +1833,8 @@ class SalesInvoiceController extends Controller
                 $stockQtyQuery = DB::table('stock_entry_items')
                     ->where('stock_type', 'finished_goods')
                     ->whereNull('deleted_at');
-                $this->applyFgStoreStockFilter($stockQtyQuery, (int)($so->store_id ?: 3));
+                $targetStoreId = (int)(request()->input('store_id') ?: ($so->store_id ?: 3));
+                $this->applyFgStoreStockFilter($stockQtyQuery, $targetStoreId);
 
                 $stockQtyQuery->where(function($q) use ($itemMatchingSkus, $artNo, $item, $sleeveType) {
                     $q->whereIn('sku', $itemMatchingSkus)
