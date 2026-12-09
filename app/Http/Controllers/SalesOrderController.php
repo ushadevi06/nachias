@@ -1522,6 +1522,7 @@ class SalesOrderController extends Controller
                 'stock_entry_items.sku',
                 'items.name as item_name',
                 'brands.brand_name',
+                DB::raw('MAX(stock_entry_items.brand_id) as brand_id'),
                 'stock_entry_items.art_no',
                 'stock_entry_items.size',
                 DB::raw('MAX(stock_entry_items.price) as fallback_price'),
@@ -1557,7 +1558,7 @@ class SalesOrderController extends Controller
                 $brandIdForResolution ? (int)$brandIdForResolution : null
             );
             $finalSku = !empty($masterBarcode) ? $masterBarcode : $item->sku;
-            $groupKey = ($item->finished_item_code ?: $finalSku) . '_' . ($item->art_no ?? '') . '_' . ($item->size ?? '') . '_' . $normSleeve;
+            $groupKey = $finalSku . '_' . ($item->art_no ?? '') . '_' . ($item->size ?? '') . '_' . $normSleeve;
 
             if (!isset($mergedResults[$groupKey])) {
                 $item->sleeve_type = $normSleeve ?: $item->sleeve_type;
@@ -1572,38 +1573,56 @@ class SalesOrderController extends Controller
             }
         }
 
-        // Recalculate true balance across all batches for each merged item
-        foreach ($mergedResults as $k => &$entry) {
+        // Recalculate true balance across all batches in a single bulk query
+        $artNosMap = [];
+        $sizesMap = [];
+        $finishedCodesMap = [];
+        foreach ($mergedResults as $entry) {
             $it = $entry['item'];
-            $ns = $entry['normSleeve'];
             if (!empty($it->art_no) && !empty($it->size)) {
-                $trueBalQuery = DB::table('stock_entry_items as sei')
-                    ->leftJoin('stock_entries as se', 'se.id', '=', 'sei.stock_entry_id')
-                    ->where('sei.stock_type', 'finished_goods')
-                    ->whereNull('sei.deleted_at')
-                    ->where(function ($q) {
-                        $q->whereNull('sei.stock_entry_id')->orWhereNull('se.deleted_at');
-                    })
-                    ->where('sei.art_no', $it->art_no)
-                    ->where('sei.size', $it->size);
-                $this->applyStoreStockFilter($trueBalQuery, $storeId, 'sei.store_type_id');
-                $trueBal = $trueBalQuery->when($ns !== '', function($q) use ($ns) {
-                        if ($ns === 'Full') {
-                            $q->whereIn(DB::raw("UPPER(TRIM(COALESCE(sei.sleeve_type,'')))"), ['FULL', 'F/S', 'FULL SLEEVE']);
-                        } elseif ($ns === 'Half') {
-                            $q->whereIn(DB::raw("UPPER(TRIM(COALESCE(sei.sleeve_type,'')))"), ['HALF', 'H/S', 'HALF SLEEVE']);
-                        } else {
-                            $q->where('sei.sleeve_type', $ns);
-                        }
-                    })
-                    ->when(!empty($it->finished_item_code), function($q) use ($it) {
-                        $q->where('sei.finished_item_code', $it->finished_item_code);
-                    })
-                    ->sum(DB::raw('COALESCE(sei.qty_in, 0) - COALESCE(sei.qty_out, 0)'));
-                $entry['balance'] = (float)$trueBal;
+                $artNosMap[$it->art_no] = true;
+                $sizesMap[(string)$it->size] = true;
+            }
+            if (!empty($it->finished_item_code) && !empty($it->art_no)) {
+                $finishedCodesMap[$it->finished_item_code] = true;
             }
         }
-        unset($entry);
+
+        if (!empty($artNosMap) && !empty($sizesMap)) {
+            $trueBalQuery = DB::table('stock_entry_items as sei')
+                ->leftJoin('stock_entries as se', 'se.id', '=', 'sei.stock_entry_id')
+                ->where('sei.stock_type', 'finished_goods')
+                ->whereNull('sei.deleted_at')
+                ->where(function ($q) {
+                    $q->whereNull('sei.stock_entry_id')->orWhereNull('se.deleted_at');
+                })
+                ->whereIn('sei.art_no', array_keys($artNosMap))
+                ->whereIn('sei.size', array_keys($sizesMap));
+            $this->applyStoreStockFilter($trueBalQuery, $storeId, 'sei.store_type_id');
+            $balRows = $trueBalQuery->select(
+                    'sei.art_no',
+                    'sei.size',
+                    'sei.sleeve_type',
+                    DB::raw('SUM(COALESCE(sei.qty_in, 0) - COALESCE(sei.qty_out, 0)) as net_qty')
+                )
+                ->groupBy('sei.art_no', 'sei.size', 'sei.sleeve_type')
+                ->get();
+
+            $balMap = [];
+            foreach ($balRows as $br) {
+                $bKey = $br->art_no . '|' . (string)$br->size . '|' . $normalizeSleeve($br->sleeve_type);
+                $balMap[$bKey] = ($balMap[$bKey] ?? 0.0) + (float)$br->net_qty;
+            }
+
+            foreach ($mergedResults as &$entry) {
+                $it = $entry['item'];
+                if (!empty($it->art_no) && !empty($it->size)) {
+                    $bKey = $it->art_no . '|' . (string)$it->size . '|' . $entry['normSleeve'];
+                    $entry['balance'] = $balMap[$bKey] ?? 0.0;
+                }
+            }
+            unset($entry);
+        }
 
         uasort($mergedResults, static function ($a, $b) {
             $aIn = ($a['balance'] ?? 0) > 0 ? 1 : 0;
@@ -1615,6 +1634,35 @@ class SalesOrderController extends Controller
                 ?: strcmp((string)($a['normSleeve'] ?? ''), (string)($b['normSleeve'] ?? ''))
                 ?: strcmp((string)($a['item']->size ?? ''), (string)($b['item']->size ?? ''));
         });
+
+        // Bulk-load active item_prices for all matched items
+        $priceExactMap = [];
+        $priceFallbackMap = [];
+        if (!empty($finishedCodesMap) && !empty($artNosMap)) {
+            $priceRows = DB::table('item_prices')
+                ->whereIn('finished_item_code', array_keys($finishedCodesMap))
+                ->whereIn('art_no', array_keys($artNosMap))
+                ->where('status', 'Active')
+                ->whereNull('deleted_at')
+                ->whereDate('effective_from', '<=', now())
+                ->orderBy('effective_from', 'desc')
+                ->orderBy('id', 'desc')
+                ->get(['finished_item_code', 'art_no', 'size', 'unit_price', 'selling_price']);
+
+            foreach ($priceRows as $pr) {
+                if ($pr->size !== null && $pr->size !== '') {
+                    $pk = $pr->finished_item_code . '|' . $pr->art_no . '|' . (string)$pr->size;
+                    if (!isset($priceExactMap[$pk])) {
+                        $priceExactMap[$pk] = $pr;
+                    }
+                } else {
+                    $fk = $pr->finished_item_code . '|' . $pr->art_no;
+                    if (!isset($priceFallbackMap[$fk])) {
+                        $priceFallbackMap[$fk] = $pr;
+                    }
+                }
+            }
+        }
 
         $formattedResults = [];
         foreach ($mergedResults as $entry) {
@@ -1637,12 +1685,10 @@ class SalesOrderController extends Controller
             if ($netBalance <= 0) {
                 $label .= ' [OUT OF STOCK]';
             }
-            
-            $itemPrice = DB::table('item_prices')->where('finished_item_code', $item->finished_item_code)->where('art_no', $item->art_no)->where('size', $item->size)->where('status', 'Active')->whereNull('deleted_at')->whereDate('effective_from', '<=', now())->orderBy('effective_from', 'desc')->orderBy('id', 'desc')->first();
 
-            if (!$itemPrice) {
-                $itemPrice = DB::table('item_prices')->where('finished_item_code', $item->finished_item_code)->where('art_no', $item->art_no)->whereNull('size')->where('status', 'Active')->whereNull('deleted_at')->whereDate('effective_from', '<=', now())->orderBy('effective_from', 'desc')->orderBy('id', 'desc')->first();
-            }
+            $pk = ($item->finished_item_code ?? '') . '|' . ($item->art_no ?? '') . '|' . (string)($item->size ?? '');
+            $fk = ($item->finished_item_code ?? '') . '|' . ($item->art_no ?? '');
+            $itemPrice = $priceExactMap[$pk] ?? $priceFallbackMap[$fk] ?? null;
 
             $finalPrice = $itemPrice ? $itemPrice->unit_price : 0;
             $finalMrp = $itemPrice ? $itemPrice->selling_price : 0;

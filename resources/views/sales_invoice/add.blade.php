@@ -41,6 +41,15 @@
         text-overflow: ellipsis;
         border: none !important;
     }
+    .open-order-search-item .search-item-balance {
+        top: auto !important;
+        bottom: 4px !important;
+        right: 12px !important;
+        transform: none !important;
+        padding: 2px 8px !important;
+        font-size: 0.78em !important;
+        line-height: 1.2;
+    }
     .ui-menu-item .ui-menu-item-wrapper.ui-state-active,
     .ui-menu-item .ui-menu-item-wrapper:hover {
         background-color: #7367f0 !important;
@@ -3487,10 +3496,10 @@
 
                 let skuInfo = item.sku ? ` | SKU: ${item.sku}` : '';
                 let stockHtml = outOfStock ?
-                    `<span class="search-item-balance text-center text-danger fw-bold">Stock: ${balance.toFixed(2)}<br>OUT OF STOCK</span>` :
-                    `<span class="search-item-balance text-center">Stock: ${balance.toFixed(2)}</span>`;
+                    `<span class="search-item-balance text-center text-danger fw-bold" style="top: auto; bottom: 4px; right: 12px; transform: none; padding: 2px 8px; font-size: 0.78em; line-height: 1.2;">Stock: ${balance.toFixed(2)}<br>OUT OF STOCK</span>` :
+                    `<span class="search-item-balance text-center" style="top: auto; bottom: 4px; right: 12px; transform: none; padding: 2px 8px; font-size: 0.78em; line-height: 1.2;">Stock: ${balance.toFixed(2)}</span>`;
 
-                let $li = $("<li>").append(`<div class="ui-menu-item-wrapper">
+                let $li = $("<li>").append(`<div class="ui-menu-item-wrapper open-order-search-item">
                     <span class="search-item-title">${item.label}</span>
                     ${stockHtml}
                     <div class="search-item-info">
