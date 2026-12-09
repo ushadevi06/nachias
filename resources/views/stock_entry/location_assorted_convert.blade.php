@@ -85,10 +85,11 @@
     <!-- Step 2: Preview Table -->
     <div id="previewCard" class="card shadow-sm border-0 mb-4" style="display: none;">
         <div class="card-header bg-white py-3 border-bottom d-flex justify-content-between align-items-center flex-wrap gap-2">
-            <h5 class="card-title mb-0 fw-semibold text-dark">
-                <i class="ri-table-line me-2 text-primary"></i> 2. Stock Preview
+            <h5 class="card-title mb-0 fw-semibold text-dark d-flex align-items-center flex-wrap gap-2">
+                <span><i class="ri-table-line me-2 text-primary"></i> 2. Stock Preview</span>
             </h5>
             <div class="d-flex gap-2 flex-wrap">
+                <span class="badge bg-warning-subtle text-warning border border-warning fs-6 text-wrap text-start" id="badgePendingArtNos">0 Pending Art Nos</span>
                 <span class="badge bg-info-subtle text-info fs-6 border border-info" id="badgeLocations">0 Locations</span>
                 <span class="badge bg-secondary-subtle text-secondary fs-6 border border-secondary" id="badgeSkus">0 SKUs</span>
                 <span class="badge bg-primary-subtle text-primary fs-6 border border-primary" id="badgeSelectedQty">0 Pcs Selected</span>
@@ -253,6 +254,27 @@ $(document).ready(function() {
             if (loc) locSet.add(loc);
         });
 
+        let artByLoc = {};
+        $('#storeLocationSelect option:selected').each(function() {
+            let locName = $(this).text().trim();
+            if (locName) {
+                artByLoc[locName] = new Set();
+            }
+        });
+        previewItems.forEach(function(item) {
+            let locName = item.store_location || '-';
+            if (!artByLoc[locName]) {
+                artByLoc[locName] = new Set();
+            }
+            if (item.art_no && item.art_no !== '-') {
+                artByLoc[locName].add(item.art_no);
+            }
+        });
+        let pendingArtText = Object.keys(artByLoc).map(function(loc) {
+            return loc + ' - ' + artByLoc[loc].size;
+        }).join(', ');
+
+        $('#badgePendingArtNos').text(pendingArtText || '0 Pending Art Nos');
         $('#badgeLocations').text(locSet.size + ' Locations');
         $('#badgeSkus').text(selectedCount + ' / ' + previewItems.length + ' SKUs');
         $('#badgeSelectedQty').text(selectedQty.toFixed(2).replace(/\.00$/, '') + ' Pcs Selected');

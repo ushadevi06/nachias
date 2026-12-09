@@ -234,9 +234,13 @@
 
                     if ($vals) {
                         $hasValue = false;
-                        foreach ($vals as $v)
-                            if ($v != '' && $v != '-')
+                        foreach ($allSizes as $s) {
+                            $v = $vals[$s] ?? null;
+                            if ($v !== '' && $v !== '-' && $v !== null && (int) $v > 0) {
                                 $hasValue = true;
+                                break;
+                            }
+                        }
                         if ($hasValue) {
                             if ($type === 'fs')
                                 $fsRows[] = ['id' => $id, 'values' => $vals];
@@ -252,9 +256,13 @@
                     $vals = $valArr[$id] ?? [];
 
                     $hasValue = false;
-                    foreach ($vals as $v)
-                        if ($v != '' && $v != '-')
+                    foreach ($allSizes as $s) {
+                        $v = $vals[$s] ?? null;
+                        if ($v !== '' && $v !== '-' && $v !== null && (int) $v > 0) {
                             $hasValue = true;
+                            break;
+                        }
+                    }
                     if ($hasValue) {
                         if ($type === 'fs')
                             $fsRows[] = ['id' => $id, 'values' => $vals];
@@ -267,17 +275,25 @@
                 $rawHs = $sleeveInstances['hs'] ?? [];
                 foreach ($rawFs as $id => $vals) {
                     $hasValue = false;
-                    foreach ($vals as $v)
-                        if ($v != '' && $v != '-')
+                    foreach ($allSizes as $s) {
+                        $v = $vals[$s] ?? null;
+                        if ($v !== '' && $v !== '-' && $v !== null && (int) $v > 0) {
                             $hasValue = true;
+                            break;
+                        }
+                    }
                     if ($hasValue)
                         $fsRows[] = ['id' => $id, 'values' => $vals];
                 }
                 foreach ($rawHs as $id => $vals) {
                     $hasValue = false;
-                    foreach ($vals as $v)
-                        if ($v != '' && $v != '-')
+                    foreach ($allSizes as $s) {
+                        $v = $vals[$s] ?? null;
+                        if ($v !== '' && $v !== '-' && $v !== null && (int) $v > 0) {
                             $hasValue = true;
+                            break;
+                        }
+                    }
                     if ($hasValue)
                         $hsRows[] = ['id' => $id, 'values' => $vals];
                 }
@@ -457,9 +473,20 @@
                     <td class="fw-bold text-end" style="width: 12%; font-size: 9px;">H.O / D.C /DATE</td>
                 </tr>
                 @php 
-                    $totalRatioRows = max(4, (count($fsRows) ?: 1) + (count($hsRows) ?: 1)) + 1;
+                    $hasFsFallback = false;
+                    $hasHsFallback = false;
+                    foreach ($allSizes as $s) {
+                        $ratio = $jobCard->cuttingSizeRatios->where('size', $s)->first();
+                        if ($ratio && (int) ($ratio->qty_fs ?? 0) > 0) $hasFsFallback = true;
+                        if (!$isCanvas && $ratio && (int) ($ratio->qty_hs ?? 0) > 0) $hasHsFallback = true;
+                    }
+                    $fsRenderedCount = count($fsRows) > 0 ? count($fsRows) : ($hasFsFallback ? 1 : 0);
+                    $hsRenderedCount = !$isCanvas ? (count($hsRows) > 0 ? count($hsRows) : ($hasHsFallback ? 1 : 0)) : 0;
+                    $rowsRendered = $fsRenderedCount + $hsRenderedCount;
+                    $totalRatioRows = max(4, $rowsRendered) + 1;
                     $sidebarRowspan = $totalRatioRows + 2;
                     $currentRow = 0;
+                    $layMarksRendered = false;
                 @endphp
                 <tr>
                     <td class="fw-bold" style="font-size:8px;">WIDTH</td>
@@ -488,7 +515,8 @@
                                 {{ (isset($row['values'][$s]) && $row['values'][$s] != '' && $row['values'][$s] != '-' && (int)$row['values'][$s] > 0) ? (int) $row['values'][$s] : '' }}
                             </td>
                         @endforeach
-                        @if($fIdx === 0)
+                        @if(!$layMarksRendered)
+                            @php $layMarksRendered = true; @endphp
                             <td rowspan="{{ $totalRatioRows }}" colspan="3" style="padding: 0; vertical-align:top;">
                                 <table class="table table-bordered mb-0" style="border: none;">
                                     @if(!$isCanvas)
@@ -516,7 +544,7 @@
                         <td class="text-center fw-bold" style="font-size: 8px;">{{ $currentRow === 3 ? 'UNIT D.C NO' : '' }}</td>
                     </tr>
                     @endforeach
-                @else
+                @elseif($hasFsFallback)
                     <tr>
                         <td class="fw-bold"></td>
                         <td class="text-center">&nbsp;</td>
@@ -525,28 +553,31 @@
                             @php $ratio = $jobCard->cuttingSizeRatios->where('size', $s)->first(); @endphp
                             <td class="text-center">{{ ($ratio && (int)$ratio->qty_fs > 0) ? (int) $ratio->qty_fs : '' }}</td>
                         @endforeach
-                        <td rowspan="{{ $totalRatioRows }}" colspan="3" style="padding: 0; vertical-align:top;">
-                            <table class="table table-bordered mb-0 w-100" style="border:none;height:100%;">
-                                @if(!$isCanvas)
-                                @for($i = 0; $i < count($allLayMarks); $i++)
-                                    @php $lm = $allLayMarks[$i] ?? null; @endphp
-                                    @if($lm)
-                                        <tr style="height:15px;">
-                                            <td class="text-center" style="width: 35%; font-size: 7px; border: none; border-bottom: 0.5px solid #ddd; border-right: 0.5px solid #ddd;">
-                                                {{ is_array($lm->sizes) ? implode(',', $lm->sizes) : $lm->sizes }}
-                                            </td>
-                                            <td class="text-center" style="width: 30%; font-size: 7px; border: none; border-bottom: 0.5px solid #ddd; border-right: 0.5px solid #ddd;">
-                                                {{ $lm->sleeve_type ?? $lm->sleeve ?? 'F/S' }}
-                                            </td>
-                                            <td class="text-center" style="width: 35%; font-size: 7px; border: none; border-bottom: 0.5px solid #ddd;">
-                                                {{ $lm->lay_mark_meter }}
-                                            </td>
-                                        </tr>
+                        @if(!$layMarksRendered)
+                            @php $layMarksRendered = true; @endphp
+                            <td rowspan="{{ $totalRatioRows }}" colspan="3" style="padding: 0; vertical-align:top;">
+                                <table class="table table-bordered mb-0" style="border: none;">
+                                    @if(!$isCanvas)
+                                    @for($i = 0; $i < count($allLayMarks); $i++)
+                                        @php $lm = $allLayMarks[$i] ?? null; @endphp
+                                        @if($lm)
+                                            <tr style="height:15px;">
+                                                <td class="text-center" style="width: 35%; font-size: 7px; border: none; border-bottom: 0.5px solid #ddd; border-right: 0.5px solid #ddd;">
+                                                    {{ is_array($lm->sizes) ? implode(',', $lm->sizes) : $lm->sizes }}
+                                                </td>
+                                                <td class="text-center" style="width: 30%; font-size: 7px; border: none; border-bottom: 0.5px solid #ddd; border-right: 0.5px solid #ddd;">
+                                                    {{ $lm->sleeve_type ?? $lm->sleeve ?? 'F/S' }}
+                                                </td>
+                                                <td class="text-center" style="width: 35%; font-size: 7px; border: none; border-bottom: 0.5px solid #ddd;">
+                                                    {{ $lm->lay_mark_meter }}
+                                                </td>
+                                            </tr>
+                                        @endif
+                                    @endfor
                                     @endif
-                                @endfor
-                                @endif
-                            </table>
-                        </td>
+                                </table>
+                            </td>
+                        @endif
                         @php $currentRow++; @endphp
                         <td class="text-center fw-bold" style="font-size: 7px;">{{ $currentRow === 3 ? 'UNIT D.C NO' : '' }}</td>
                     </tr>
@@ -566,11 +597,34 @@
                                 {{ (isset($row['values'][$s]) && $row['values'][$s] != '' && $row['values'][$s] != '-' && (int)$row['values'][$s] > 0) ? (int) $row['values'][$s] : '' }}
                             </td>
                         @endforeach
+                        @if(!$layMarksRendered)
+                            @php $layMarksRendered = true; @endphp
+                            <td rowspan="{{ $totalRatioRows }}" colspan="3" style="padding: 0; vertical-align:top;">
+                                <table class="table table-bordered mb-0" style="border: none;">
+                                    @for($i = 0; $i < count($allLayMarks); $i++)
+                                        @php $lm = $allLayMarks[$i] ?? null; @endphp
+                                        @if($lm)
+                                            <tr style="height:15px;">
+                                                <td class="text-center" style="width: 35%; font-size: 7px; border: none; border-bottom: 0.5px solid #ddd; border-right: 0.5px solid #ddd;">
+                                                    {{ is_array($lm->sizes) ? implode(',', $lm->sizes) : $lm->sizes }}
+                                                </td>
+                                                <td class="text-center" style="width: 30%; font-size: 7px; border: none; border-bottom: 0.5px solid #ddd; border-right: 0.5px solid #ddd;">
+                                                    {{ $lm->sleeve_type ?? $lm->sleeve ?? 'F/S' }}
+                                                </td>
+                                                <td class="text-center" style="width: 35%; font-size: 7px; border: none; border-bottom: 0.5px solid #ddd;">
+                                                    {{ $lm->lay_mark_meter }}
+                                                </td>
+                                            </tr>
+                                        @endif
+                                    @endfor
+                                </table>
+                            </td>
+                        @endif
                         @php $currentRow++; @endphp
                         <td class="text-center fw-bold" style="font-size: 7px;">{{ $currentRow === 3 ? 'UNIT D.C NO' : '' }}</td>
                     </tr>
                     @endforeach
-                @else
+                @elseif($hasHsFallback)
                     <tr>
                         <td class="fw-bold"></td>
                         <td class="text-center">&nbsp;</td>
@@ -579,15 +633,35 @@
                             @php $ratio = $jobCard->cuttingSizeRatios->where('size', $s)->first(); @endphp
                             <td class="text-center">{{ ($ratio && (int)$ratio->qty_hs > 0) ? (int) $ratio->qty_hs : '' }}</td>
                         @endforeach
+                        @if(!$layMarksRendered)
+                            @php $layMarksRendered = true; @endphp
+                            <td rowspan="{{ $totalRatioRows }}" colspan="3" style="padding: 0; vertical-align:top;">
+                                <table class="table table-bordered mb-0" style="border: none;">
+                                    @for($i = 0; $i < count($allLayMarks); $i++)
+                                        @php $lm = $allLayMarks[$i] ?? null; @endphp
+                                        @if($lm)
+                                            <tr style="height:15px;">
+                                                <td class="text-center" style="width: 35%; font-size: 7px; border: none; border-bottom: 0.5px solid #ddd; border-right: 0.5px solid #ddd;">
+                                                    {{ is_array($lm->sizes) ? implode(',', $lm->sizes) : $lm->sizes }}
+                                                </td>
+                                                <td class="text-center" style="width: 30%; font-size: 7px; border: none; border-bottom: 0.5px solid #ddd; border-right: 0.5px solid #ddd;">
+                                                    {{ $lm->sleeve_type ?? $lm->sleeve ?? 'F/S' }}
+                                                </td>
+                                                <td class="text-center" style="width: 35%; font-size: 7px; border: none; border-bottom: 0.5px solid #ddd;">
+                                                    {{ $lm->lay_mark_meter }}
+                                                </td>
+                                            </tr>
+                                        @endif
+                                    @endfor
+                                </table>
+                            </td>
+                        @endif
                         @php $currentRow++; @endphp
                         <td class="text-center fw-bold" style="font-size: 7px;">{{ $currentRow === 3 ? 'UNIT D.C NO' : '' }}</td>
                     </tr>
                 @endif
                 @endif
 
-                @php 
-                    $rowsRendered = (count($fsRows) ?: 1) + (count($hsRows) ?: 1);
-                @endphp
                 @for($i = $rowsRendered; $i < 4; $i++)
                     <tr style="height: 14pt;">
                         <td class="fw-bold">&nbsp;</td>
@@ -596,6 +670,31 @@
                         @foreach($allSizes as $s)
                             <td>&nbsp;</td>
                         @endforeach
+                        @if(!$layMarksRendered)
+                            @php $layMarksRendered = true; @endphp
+                            <td rowspan="{{ $totalRatioRows }}" colspan="3" style="padding: 0; vertical-align:top;">
+                                <table class="table table-bordered mb-0" style="border: none;">
+                                    @if(!$isCanvas)
+                                    @for($j = 0; $j < count($allLayMarks); $j++)
+                                        @php $lm = $allLayMarks[$j] ?? null; @endphp
+                                        @if($lm)
+                                            <tr style="height:15px;">
+                                                <td class="text-center" style="width: 35%; font-size: 7px; border: none; border-bottom: 0.5px solid #ddd; border-right: 0.5px solid #ddd;">
+                                                    {{ is_array($lm->sizes) ? implode(',', $lm->sizes) : $lm->sizes }}
+                                                </td>
+                                                <td class="text-center" style="width: 30%; font-size: 7px; border: none; border-bottom: 0.5px solid #ddd; border-right: 0.5px solid #ddd;">
+                                                    {{ $lm->sleeve_type ?? $lm->sleeve ?? 'F/S' }}
+                                                </td>
+                                                <td class="text-center" style="width: 35%; font-size: 7px; border: none; border-bottom: 0.5px solid #ddd;">
+                                                    {{ $lm->lay_mark_meter }}
+                                                </td>
+                                            </tr>
+                                        @endif
+                                    @endfor
+                                    @endif
+                                </table>
+                            </td>
+                        @endif
                         @php $currentRow++; @endphp
                         <td class="text-center fw-bold" style="font-size: 7px;">{{ $currentRow === 3 ? 'UNIT D.C NO' : '' }}</td>
                     </tr>

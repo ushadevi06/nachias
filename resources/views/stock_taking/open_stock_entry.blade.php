@@ -39,7 +39,7 @@
                         </div>
 
                         <div class="row g-4 mb-4">
-                            <div class="col-md-6 col-lg-3">
+                            <div class="col-md-4">
                                 <div class="form-floating form-floating-outline">
                                     <select name="warehouse_id" id="ose_warehouse_id" class="select2 form-select @error('warehouse_id') is-invalid @enderror" data-placeholder="Select Warehouse">
                                         <option value=""></option>
@@ -54,7 +54,7 @@
                                 @enderror
                             </div>
 
-                            <div class="col-md-6 col-lg-3">
+                            <div class="col-md-4">
                                 <div class="form-floating form-floating-outline">
                                     <select name="store_type_id" id="ose_store_type_id" class="select2 form-select @error('store_type_id') is-invalid @enderror" data-placeholder="Select Store Type">
                                         <option value=""></option>
@@ -72,22 +72,7 @@
                                 @enderror
                             </div>
 
-                            <div class="col-md-6 col-lg-3">
-                                <div class="form-floating form-floating-outline">
-                                    <select name="default_store_location_id" id="ose_default_location_id" class="select2 form-select @error('default_store_location_id') is-invalid @enderror" data-placeholder="Select Store Location">
-                                        <option value=""></option>
-                                        @foreach($storeLocations as $loc)
-                                            <option value="{{ $loc->id }}" {{ old('default_store_location_id', $selectedStoreLocationId ?? '') == $loc->id ? 'selected' : '' }}>{{ trim($loc->store_location) }}</option>
-                                        @endforeach
-                                    </select>
-                                    <label for="ose_default_location_id">Default Store Location</label>
-                                </div>
-                                @error('default_store_location_id')
-                                    <div class="text-danger small mt-1">{{ $message }}</div>
-                                @enderror
-                            </div>
-
-                            <div class="col-md-6 col-lg-3">
+                            <div class="col-md-4">
                                 <div class="form-floating form-floating-outline">
                                     <input type="text" name="entry_date" id="ose_entry_date" class="form-control flatpickr @error('entry_date') is-invalid @enderror" value="{{ old('entry_date', $entryDate ?? date('d-m-Y')) }}" placeholder="DD-MM-YYYY">
                                     <label for="ose_entry_date">Stock Date <span class="text-danger">*</span></label>
@@ -128,8 +113,9 @@
                                 <thead class="table">
                                     <tr class="text-uppercase small">
                                         <th style="width: 50px;" class="text-center">S.No</th>
-                                        <th style="min-width: 200px;">Product Name <span class="text-danger">*</span></th>
+                                        <th style="min-width: 200px;">Item Name <span class="text-danger">*</span></th>
                                         <th style="min-width: 160px;">Art No <span class="text-danger">*</span></th>
+                                        <th style="min-width: 180px;">Brand</th>
                                         <th style="min-width: 220px;">Style <span class="text-danger">*</span></th>
                                         <th style="min-width: 150px;">Size <span class="text-danger">*</span></th>
                                         <th style="min-width: 160px;">Sleeve</th>
@@ -213,6 +199,16 @@
         padding: 0.5rem 0.875rem;
         border: 1px solid #d9dee3;
         border-radius: 0.375rem;
+    }
+    #ose_items_table input.ose-qty::-webkit-outer-spin-button,
+    #ose_items_table input.ose-qty::-webkit-inner-spin-button {
+        -webkit-appearance: none;
+        margin: 0;
+    }
+    #ose_items_table input.ose-qty {
+        -moz-appearance: textfield;
+        appearance: textfield;
+    }
     }
     #ose_items_table th {
         font-size: 0.8rem;
@@ -383,6 +379,67 @@ $(document).ready(function() {
     const SERVER_ERRORS = @json(isset($errors) ? $errors->toArray() : []);
     let oseRowCounter = 0;
 
+    function setSelectReadonly($select, isLocked) {
+        const $container = $select.next('.select2-container');
+        if (isLocked) {
+            $container.css({ 'pointer-events': 'none', 'background-color': '#f8f9fa' });
+            $container.find('.select2-selection').css('background-color', '#f8f9fa');
+        } else {
+            $container.css({ 'pointer-events': '', 'background-color': '' });
+            $container.find('.select2-selection').css('background-color', '');
+        }
+    }
+
+    const OSE_ART_NO_RULES = {
+        'CDW-PLN': { pattern: /^CDW4\d{4}(?:-\d+)?$/, label: 'CDW40001–CDW49999' },
+        'CDW-PRT': { pattern: /^CDW5\d{4}(?:-\d+)?$/, label: 'CDW50001–CDW59999' },
+        'CDW-CKD': { pattern: /^CDW6\d{4}(?:-\d+)?$/, label: 'CDW60001–CDW69999' },
+        'CF-PLN':  { pattern: /^CF1\d{4}(?:-\d+)?$/,  label: 'CF10001–CF19999' },
+        'CF-PRT':  { pattern: /^CF2\d{4}(?:-\d+)?$/,  label: 'CF20001–CF29999' },
+        'CF-CKD':  { pattern: /^CF3\d{4}(?:-\d+)?$/,  label: 'CF30001–CF39999' },
+        'CFC-PLN': { pattern: /^CFC7\d{3}(?:-\d+)?$/, label: 'CFC7001–CFC7999' },
+        'CB-PLN':  { pattern: /^(?:CB1\d{3}|CBC8\d{3})(?:-\d+)?$/, label: 'CB1001–CB1999 or CBC8001–CBC8999' },
+        'CB-PRT':  { pattern: /^CB2\d{3}(?:-\d+)?$/,  label: 'CB2001–CB2999' },
+        'CB-CKD':  { pattern: /^CB3\d{3}(?:-\d+)?$/,  label: 'CB3001–CB3999' },
+        'CC-PLN':  { pattern: /^CC[56]\d{3}(?:-\d+)?$/, label: 'CC5001–CC6999' },
+        'CDC-PLN': { pattern: /^CDC6\d{3}(?:-\d+)?$/, label: 'CDC6001–CDC6999' }
+    };
+
+    function validateArtNoForItemCode(prodVal, artVal) {
+        const prod = String(prodVal || '').trim().toUpperCase();
+        const art = String(artVal || '').trim().toUpperCase();
+        if (!prod || !art) return null;
+
+        const itemCode = prod.replace(/-(FS|HS)$/i, '');
+        if (OSE_ART_NO_RULES[itemCode]) {
+            if (!OSE_ART_NO_RULES[itemCode].pattern.test(art)) {
+                return `Art No '${art}' does not match Item Code '${itemCode}' (Expected: ${OSE_ART_NO_RULES[itemCode].label}).`;
+            }
+        } else if (itemCode === 'CW-WHT' || itemCode === 'CDS-PLN') {
+            if (/^(CDW|CF|CFC|CB|CBC|CC|CDC)\d/.test(art)) {
+                return `Art No '${art}' is a numeric code belonging to another brand, not valid for '${itemCode}'.`;
+            }
+        }
+        return null;
+    }
+
+    function applyRowArtRangeValidation($row) {
+        const prod = $row.find('.ose-product-name').val();
+        const $artInput = $row.find('.ose-art-no');
+        const $errArt = $row.find('.ose-err-art-no');
+        const rangeErr = validateArtNoForItemCode(prod, $artInput.val());
+        if (rangeErr) {
+            $artInput.addClass('is-invalid');
+            $errArt.text(rangeErr);
+            return false;
+        }
+        if ($errArt.text().includes('does not match Item Code') || $errArt.text().includes('numeric code belonging to another brand')) {
+            $artInput.removeClass('is-invalid');
+            $errArt.text('');
+        }
+        return true;
+    }
+
     function stripInvisible(str) {
         if (!str) return '';
         return String(str).replace(/[\u00A0\u200B\u200E\u200F\uFEFF]/g, ' ').trim();
@@ -397,19 +454,19 @@ $(document).ready(function() {
         if (idx >= oseRowCounter) {
             oseRowCounter = idx + 1;
         }
-        const defaultLoc = $('#ose_default_location_id').val() || '';
-
         const productName = prefill ? (prefill.product_name || '') : '';
         const artNo = prefill ? (prefill.art_no || '') : '';
+        const brandId = prefill ? (prefill.brand_id || '') : '';
+        const brandName = prefill ? (prefill.brand_name || '') : '';
         const styleId = prefill ? (prefill.style_id || '') : (OSE_STYLES[0]?.id || '');
         const size = prefill ? (prefill.size || '38') : '38';
         const colorId = prefill ? (prefill.color_id || '') : '';
         const sleeveRaw = prefill ? String(prefill.sleeve_type || 'FULL').trim().toUpperCase() : 'FULL';
         const sleeve = (sleeveRaw === 'HALF' || sleeveRaw === 'HS' || sleeveRaw === '02') ? 'HALF' : 'FULL';
-        const qtyIn = prefill ? (prefill.qty_in !== undefined ? prefill.qty_in : 1) : 1;
+        const qtyIn = prefill ? (prefill.qty_in !== undefined ? parseInt(prefill.qty_in, 10) || 1 : 1) : 1;
         const mrp = prefill ? (prefill.mrp !== undefined ? prefill.mrp : '0.00') : '0.00';
         const price = prefill ? (prefill.price !== undefined ? prefill.price : '0.00') : '0.00';
-        const locId = prefill ? (prefill.store_location_id || defaultLoc) : defaultLoc;
+        const locId = prefill ? (prefill.store_location_id || '') : '';
         const sku = prefill ? (prefill.sku || '') : '';
         const uomId = prefill ? (prefill.uom_id || '') : '';
         const remarks = prefill ? (prefill.remarks || '') : '';
@@ -457,8 +514,12 @@ $(document).ready(function() {
                     <div class="text-danger small ose-err ose-err-product-name">${escapeHtml(errProd)}</div>
                 </td>
                 <td>
-                    <input type="text" name="items[${idx}][art_no]" class="form-control ose-art-no ${errArt ? 'is-invalid' : ''}" value="${escapeHtml(artNo)}" placeholder="e.g. CBC8001">
+                    <input type="text" name="items[${idx}][art_no]" class="form-control ose-art-no text-uppercase ${errArt ? 'is-invalid' : ''}" value="${escapeHtml(artNo)}" placeholder="e.g. CF21277-1">
                     <div class="text-danger small ose-err ose-err-art-no">${escapeHtml(errArt)}</div>
+                </td>
+                <td>
+                    <input type="hidden" name="items[${idx}][brand_id]" class="ose-brand-id" value="${escapeHtml(brandId)}">
+                    <input type="text" class="form-control ose-brand-name bg-light" value="${escapeHtml(brandName)}" placeholder="Auto Brand" readonly>
                 </td>
                 <td>
                     <select name="items[${idx}][style_id]" class="form-select select2 ose-style ${errStyle ? 'is-invalid' : ''}" data-placeholder="Select Style">
@@ -480,7 +541,7 @@ $(document).ready(function() {
                     <div class="text-danger small ose-err ose-err-sleeve-type">${escapeHtml(errSleeve)}</div>
                 </td>
                 <td>
-                    <input type="number" name="items[${idx}][qty_in]" class="form-control ose-qty text-end ${errQty ? 'is-invalid' : ''}" min="0.01" step="any" value="${qtyIn}">
+                    <input type="text" inputmode="numeric" name="items[${idx}][qty_in]" class="form-control ose-qty text-end ${errQty ? 'is-invalid' : ''}" value="${qtyIn}">
                     <div class="text-danger small ose-err ose-err-qty">${escapeHtml(errQty)}</div>
                 </td>
                 <td>
@@ -495,7 +556,7 @@ $(document).ready(function() {
                     </select>
                 </td>
                 <td>
-                    <input type="text" name="items[${idx}][sku]" class="form-control ose-sku ${errSku ? 'is-invalid' : ''}" value="${escapeHtml(sku)}" placeholder="Scan / Enter SKU">
+                    <input type="text" name="items[${idx}][sku]" class="form-control ose-sku bg-light ${errSku ? 'is-invalid' : ''}" value="${escapeHtml(sku)}" placeholder="Auto SKU" readonly>
                     <div class="text-danger small ose-err ose-err-sku">${escapeHtml(errSku)}</div>
                 </td>
                 <td>
@@ -761,9 +822,13 @@ $(document).ready(function() {
             if (!brandObj) {
                 $(this).addClass('is-invalid');
                 $errProd.text(`Brand prefix '${brandPart}' does not exist in Brands master.`);
+                $row.find('.ose-brand-id').val('');
+                $row.find('.ose-brand-name').val('');
             } else {
                 $(this).removeClass('is-invalid');
                 $errProd.text('');
+                $row.find('.ose-brand-id').val(brandObj.id);
+                $row.find('.ose-brand-name').val(brandObj.name);
 
                 // Cross-check with Art No brand if already entered
                 const artVal = ($row.find('.ose-art-no').val() || '').trim().toUpperCase();
@@ -790,29 +855,45 @@ $(document).ready(function() {
                 if ($styleSelect.val() != styleObj.id) {
                     $styleSelect.val(styleObj.id).trigger('change');
                 }
+                setSelectReadonly($styleSelect, true);
                 $styleSelect.removeClass('is-invalid');
                 $styleSelect.next('.select2-container').removeClass('is-invalid');
                 $errStyle.text('');
             } else if (stylePart) {
+                setSelectReadonly($styleSelect, false);
                 $(this).addClass('is-invalid');
                 $errProd.text(`Style '${stylePart}' from Product Name does not exist in Styles master.`);
+            } else {
+                setSelectReadonly($styleSelect, false);
             }
         } else {
             $(this).removeClass('is-invalid');
             $errProd.text('');
+            $row.find('.ose-brand-id').val('');
+            $row.find('.ose-brand-name').val('');
+            setSelectReadonly($styleSelect, false);
         }
 
         // Sleeve auto-select & check
         const isFs = /(^|[-_\s])FS($|[-_\s])/i.test(prod) || prod.endsWith('-FS') || prod.endsWith(' FS');
         const isHs = /(^|[-_\s])HS($|[-_\s])/i.test(prod) || prod.endsWith('-HS') || prod.endsWith(' HS');
 
-        if (isFs && $sleeveSelect.val() !== 'FULL') {
-            $sleeveSelect.val('FULL').trigger('change');
-        } else if (isHs && $sleeveSelect.val() !== 'HALF') {
-            $sleeveSelect.val('HALF').trigger('change');
+        if (isFs) {
+            if ($sleeveSelect.val() !== 'FULL') {
+                $sleeveSelect.val('FULL').trigger('change');
+            }
+            setSelectReadonly($sleeveSelect, true);
+        } else if (isHs) {
+            if ($sleeveSelect.val() !== 'HALF') {
+                $sleeveSelect.val('HALF').trigger('change');
+            }
+            setSelectReadonly($sleeveSelect, true);
         } else {
+            setSelectReadonly($sleeveSelect, false);
             checkSleeveConsistency($row);
         }
+
+        applyRowArtRangeValidation($row);
 
         // Auto fetch selling price
         fetchItemSellingPrice($row);
@@ -864,6 +945,7 @@ $(document).ready(function() {
         } else {
             $(this).removeClass('is-invalid');
             $errArt.text('');
+            applyRowArtRangeValidation($row);
         }
 
         // Auto generate barcode
@@ -898,18 +980,29 @@ $(document).ready(function() {
                     art_no: art,
                     product_name: prod,
                     size: size,
-                    sleeve: sleeve
+                    sleeve: sleeve,
+                    stock_date: $.trim($('#ose_entry_date').val())
                 },
                 dataType: 'json',
                 success: function(res) {
+                    const $mrp = $row.find('.ose-mrp');
+                    const $wsp = $row.find('.ose-price');
+                    if (res && res.success && res.sku) {
+                        $row.find('.ose-sku').val(res.sku).trigger('input');
+                    }
                     if (res && res.success && res.found) {
                         if (res.mrp !== undefined && res.mrp !== null) {
-                            $row.find('.ose-mrp').val(res.mrp);
+                            $mrp.val(res.mrp);
                         }
                         const wspVal = res.wsp || res.selling_price || res.unit_price;
                         if (wspVal) {
-                            $row.find('.ose-price').val(wspVal).trigger('input');
+                            $wsp.val(wspVal).trigger('input');
                         }
+                        $mrp.prop('readonly', true).addClass('bg-light');
+                        $wsp.prop('readonly', true).addClass('bg-light');
+                    } else {
+                        $mrp.prop('readonly', false).removeClass('bg-light');
+                        $wsp.prop('readonly', false).removeClass('bg-light');
                     }
                 }
             });
@@ -1045,6 +1138,8 @@ $(document).ready(function() {
         const nextSku = computeBarcode(artVal, lastSize, sleeveVal);
 
         const prefill = {
+            brand_id: $lastRow.find('.ose-brand-id').val(),
+            brand_name: $lastRow.find('.ose-brand-name').val(),
             product_name: $lastRow.find('.ose-product-name').val(),
             art_no: artVal,
             style_id: $lastRow.find('.ose-style').val(),
@@ -1097,23 +1192,85 @@ $(document).ready(function() {
         }
     });
 
+    $(document).on('input', '#ose_items_table .ose-qty', function() {
+        const cleaned = this.value.replace(/[^0-9]/g, '');
+        if (this.value !== cleaned) {
+            this.value = cleaned;
+        }
+    });
+
     $(document).on('input change', '.ose-qty, .ose-price, .ose-mrp', function() {
         calculateOseSummary();
     });
 
-    $('#ose_default_location_id').on('change', function() {
-        const newLoc = $(this).val();
-        if (!newLoc) return;
-        const locName = getOseLocationName(newLoc);
+    $('form').on('submit', function(e) {
+        let hasError = false;
+        if (!$('#ose_warehouse_id').val()) {
+            $('#ose_warehouse_id').next('.select2-container').addClass('is-invalid');
+            hasError = true;
+        }
+        if (!$('#ose_store_type_id').val()) {
+            $('#ose_store_type_id').next('.select2-container').addClass('is-invalid');
+            hasError = true;
+        }
+        if (!$.trim($('#ose_entry_date').val())) {
+            $('#ose_entry_date').addClass('is-invalid');
+            hasError = true;
+        }
+
         $('#ose_items_tbody tr').each(function() {
-            const $loc = $(this).find('.ose-location');
-            if (!$loc.val()) {
-                if (locName && !$loc.find(`option[value="${newLoc}"]`).length) {
-                    $loc.append(new Option(locName, newLoc, true, true));
-                }
-                $loc.val(newLoc).trigger('change');
+            const $row = $(this);
+            const prod = $.trim($row.find('.ose-product-name').val());
+            const art = $.trim($row.find('.ose-art-no').val());
+            const style = $row.find('.ose-style').val();
+            const size = $row.find('.ose-size').val();
+            const qty = parseInt($row.find('.ose-qty').val(), 10);
+            const sku = $.trim($row.find('.ose-sku').val());
+
+            if (!prod) {
+                $row.find('.ose-product-name').addClass('is-invalid');
+                $row.find('.ose-err-product-name').text('Item Name is required.');
+                hasError = true;
+            }
+            if (!art) {
+                $row.find('.ose-art-no').addClass('is-invalid');
+                $row.find('.ose-err-art-no').text('Art No is required.');
+                hasError = true;
+            } else if (!applyRowArtRangeValidation($row)) {
+                hasError = true;
+            }
+            if (!style) {
+                $row.find('.ose-style').next('.select2-container').addClass('is-invalid');
+                $row.find('.ose-err-style').text('Style is required.');
+                hasError = true;
+            }
+            if (!size) {
+                $row.find('.ose-size').next('.select2-container').addClass('is-invalid');
+                $row.find('.ose-err-size').text('Size is required.');
+                hasError = true;
+            }
+            if (!qty || qty < 1) {
+                $row.find('.ose-qty').addClass('is-invalid');
+                $row.find('.ose-err-qty').text('Qty In must be a whole number >= 1.');
+                hasError = true;
+            }
+            if (!sku) {
+                $row.find('.ose-sku').addClass('is-invalid');
+                $row.find('.ose-err-sku').text('SKU is required.');
+                hasError = true;
+            }
+            if ($row.find('.is-invalid').length) {
+                hasError = true;
             }
         });
+
+        if (hasError) {
+            e.preventDefault();
+            const $firstErr = $('.is-invalid').first();
+            if ($firstErr.length) {
+                $firstErr[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+        }
     });
 
     $(document).on('keydown', function(e) {

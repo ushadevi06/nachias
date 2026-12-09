@@ -139,6 +139,9 @@
                         .jc-filler-row {
                             display: none;
                         }
+                        .jc-screen-only {
+                            display: inline;
+                        }
                         .fw-bold {
                             padding: 10px !important;
                         }
@@ -149,6 +152,9 @@
                             }
                             .jc-filler-row {
                                 display: table-row !important;
+                            }
+                            .jc-screen-only {
+                                display: none !important;
                             }
                             body {
                                 padding: 0 !important;
@@ -373,7 +379,7 @@
                                                     if ($vals) {
                                                         $hasValue = false;
                                                         foreach ($vals as $v)
-                                                            if ($v != '' && $v != '-')
+                                                            if ($v !== '' && $v !== '-' && $v !== null && (int) $v > 0)
                                                                 $hasValue = true;
                                                         if ($hasValue) {
                                                             if ($type === 'fs')
@@ -391,7 +397,7 @@
 
                                                     $hasValue = false;
                                                     foreach ($vals as $v)
-                                                        if ($v != '' && $v != '-')
+                                                        if ($v !== '' && $v !== '-' && $v !== null && (int) $v > 0)
                                                             $hasValue = true;
                                                     if ($hasValue) {
                                                         if ($type === 'fs')
@@ -406,7 +412,7 @@
                                                 foreach ($rawFs as $id => $vals) {
                                                     $hasValue = false;
                                                     foreach ($vals as $v)
-                                                        if ($v != '' && $v != '-')
+                                                        if ($v !== '' && $v !== '-' && $v !== null && (int) $v > 0)
                                                             $hasValue = true;
                                                     if ($hasValue)
                                                         $fsRows[] = ['id' => $id, 'values' => $vals];
@@ -414,7 +420,7 @@
                                                 foreach ($rawHs as $id => $vals) {
                                                     $hasValue = false;
                                                     foreach ($vals as $v)
-                                                        if ($v != '' && $v != '-')
+                                                        if ($v !== '' && $v !== '-' && $v !== null && (int) $v > 0)
                                                             $hasValue = true;
                                                     if ($hasValue)
                                                         $hsRows[] = ['id' => $id, 'values' => $vals];
@@ -427,6 +433,11 @@
                                         if ($firstFabric) {
                                             $allLayMarks = $firstFabric->layMarks;
                                         }
+                                        $hasFsFallback = $jobCard->cuttingSizeRatios->whereIn('size', $sizes)->contains(fn($r) => (int) ($r->qty_fs ?? 0) > 0);
+                                        $hasHsFallback = !$isCanvas && $jobCard->cuttingSizeRatios->whereIn('size', $sizes)->contains(fn($r) => (int) ($r->qty_hs ?? 0) > 0);
+                                        $fsRenderedCount = count($fsRows) > 0 ? count($fsRows) : ($hasFsFallback ? 1 : 0);
+                                        $hsRenderedCount = !$isCanvas ? (count($hsRows) > 0 ? count($hsRows) : ($hasHsFallback ? 1 : 0)) : 0;
+                                        $rowsRendered = $fsRenderedCount + $hsRenderedCount;
                                         @endphp
 
                                     {{-- Row 6 - QTY F/S --}}
@@ -473,10 +484,16 @@
                                                     @endif
                                                 </td>
                                                 @php $currentRow++; @endphp
-                                                <td class="py-1 text-center fw-bold">{{ $currentRow === 3 ? 'UNIT D.C NO' : '' }}</td>
+                                                <td class="py-1 text-center fw-bold">
+                                                    @if($currentRow === 3)
+                                                        UNIT D.C NO
+                                                    @elseif($rowsRendered === 1 && $currentRow === 2)
+                                                        <span class="jc-screen-only">UNIT D.C NO</span>
+                                                    @endif
+                                                </td>
                                             </tr>
                                         @endforeach
-                                    @else
+                                     @elseif($hasFsFallback)
                                         <tr>
                                             <td class="fw-bold py-1"></td>
                                             <td class="py-1"></td>
@@ -512,7 +529,13 @@
                                                 @endif
                                             </td>
                                             @php $currentRow++; @endphp
-                                            <td class="py-1 text-center fw-bold">{{ $currentRow === 3 ? 'UNIT D.C NO' : '' }}</td>
+                                            <td class="py-1 text-center fw-bold">
+                                                @if($currentRow === 3)
+                                                    UNIT D.C NO
+                                                @elseif($rowsRendered === 1 && $currentRow === 2)
+                                                    <span class="jc-screen-only">UNIT D.C NO</span>
+                                                @endif
+                                            </td>
                                         </tr>
                                     @endif
 
@@ -543,7 +566,7 @@
                                                         </table>
                                                     </td>
                                                     <td class="py-1" colspan="2">
-                                                        @php $lmIndex = count($fsRows) + $index; @endphp
+                                                        @php $lmIndex = $fsRenderedCount + $index; @endphp
                                                         @php $lm = $allLayMarks[$lmIndex] ?? null; @endphp
                                                         @if($lm)
                                                             <table class="table mb-0 job-card-table" style="border: none;">
@@ -562,10 +585,16 @@
                                                         @endif
                                                     </td>
                                                     @php $currentRow++; @endphp
-                                                    <td class="py-1 text-center fw-bold">{{ $currentRow === 3 ? 'UNIT D.C NO' : '' }}</td>
+                                                    <td class="py-1 text-center fw-bold">
+                                                        @if($currentRow === 3)
+                                                            UNIT D.C NO
+                                                        @elseif($rowsRendered === 1 && $currentRow === 2)
+                                                            <span class="jc-screen-only">UNIT D.C NO</span>
+                                                        @endif
+                                                    </td>
                                                 </tr>
                                             @endforeach
-                                        @else
+                                        @elseif($hasHsFallback)
                                             <tr>
                                                 <td class="fw-bold py-1"></td>
                                                 <td class="py-1"></td>
@@ -584,7 +613,7 @@
                                                 </td>
                                                 <td class="py-1" colspan="2">
                                                     {{-- If no fsRows, we use index 1 (0 was used by fs fallback) --}}
-                                                    @php $lmIndex = (count($fsRows) > 0) ? count($fsRows) : 1; @endphp
+                                                    @php $lmIndex = $fsRenderedCount; @endphp
                                                     @php $lm = $allLayMarks[$lmIndex] ?? null; @endphp
                                                     @if($lm)
                                                         <table class="table mb-0 job-card-table" style="border: none;">
@@ -603,14 +632,18 @@
                                                     @endif
                                                 </td>
                                                 @php $currentRow++; @endphp
-                                                <td class="py-1 text-center fw-bold">{{ $currentRow === 3 ? 'UNIT D.C NO' : '' }}</td>
+                                                <td class="py-1 text-center fw-bold">
+                                                    @if($currentRow === 3)
+                                                        UNIT D.C NO
+                                                    @elseif($rowsRendered === 1 && $currentRow === 2)
+                                                        <span class="jc-screen-only">UNIT D.C NO</span>
+                                                    @endif
+                                                </td>
                                             </tr>
                                         @endif
                                     @endif
 
-                                    @php 
-                                        $rowsRendered = (count($fsRows) ?: 1) + (count($hsRows) ?: 1);
-                                    @endphp
+                                    
                                     @for($i = $rowsRendered; $i < 4; $i++)
                                         @php $currentRow++; @endphp
                                         <tr class="jc-filler-row" style="height: 40px;">
@@ -625,14 +658,14 @@
 
                                     {{-- Row 8 --}}
                                     @if(!$isCanvas)
-                                    <tr>
+                                    <tr style="height: 40px;">
                                         <td class="fw-bold py-1"></td>
                                         <td class="py-1"></td>
                                         <td class="fw-bold py-1 text-center"></td>
                                         <td colspan="3"></td>
                                         <td class="p-0" colspan="2">
                                             <table class="table mb-0 job-card-table" style="border: none;">
-                                                @for($i = max(1, (count($fsRows) + count($hsRows))); $i < count($allLayMarks); $i++)
+                                                @for($i = $rowsRendered; $i < count($allLayMarks); $i++)
                                                     @php $lm = $allLayMarks[$i] ?? null; @endphp
                                                     @if($lm)
                                                         <tr class="text-center" style="font-size: 0.75rem;">
@@ -650,7 +683,11 @@
                                                 @endfor
                                             </table>
                                         </td>
-                                        <td class="py-1 text-center fw-bold"></td>
+                                       <td class="py-1 text-center fw-bold">
+                                            @if($rowsRendered === 0)
+                                                <span class="jc-screen-only">UNIT D.C NO</span>
+                                            @endif
+                                        </td>
                                     </tr>
                                     @endif
                                 </tbody>

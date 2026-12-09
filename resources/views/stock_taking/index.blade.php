@@ -130,13 +130,14 @@
                             </div>
                             <div class="col-xl-2 col-lg-2 col-md-2">
                                 <select id="filter_store_location_id" class="form-select select2" data-placeholder="Select Store Location">
-                                    <option value="">Select Store Location</option>
+                                    <option value="" data-base-name="Select Store Location">Select Store Location</option>
                                     @foreach($storeLocations as $loc)
-                                        <option value="{{ $loc->id }}" {{ ($selectedStoreLocationId ?? null) == $loc->id ? 'selected' : '' }}>
+                                        <option value="{{ $loc->id }}" data-base-name="{{ $loc->store_location }}" {{ ($selectedStoreLocationId ?? null) == $loc->id ? 'selected' : '' }}>
                                             {{ $loc->store_location }}
                                         </option>
                                     @endforeach
                                 </select>
+                                <div id="top_location_count_badge" class="small mt-1 d-none"></div>
                             </div>
                             <div class="col-xl-2 col-lg-2 col-md-2 d-flex gap-2">
                                 <button type="button" id="btn_apply_filter" class="btn btn-primary text-uppercase">Filter</button>
@@ -212,6 +213,36 @@
                                 <h6 style="color: #b45309;">Excess</h6>
                                 <h3 id="stat_excess_qty" style="color: #b45309;">0</h3>
                                 <div class="small fw-semibold mt-1" id="stat_excess_skus" style="color: #b45309;">0 SKUs</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-4 col-12">
+                            <div class="stat-card py-2 px-3 d-flex align-items-center justify-content-between text-start stat-card-filter" id="card_total_locations" title="Click to view Scanned & Not Scanned Store Locations">
+                                <div>
+                                    <h6 class="mb-0">Total Store Locations</h6>
+                                    <small class="text-muted">Active Locations</small>
+                                </div>
+                                <h4 id="stat_total_locations" class="mb-0 fw-bold text-primary">{{ $storeLocations->count() }}</h4>
+                            </div>
+                        </div>
+                        <div class="col-md-4 col-6">
+                            <div class="stat-card border-success py-2 px-3 d-flex align-items-center justify-content-between text-start stat-card-filter" id="card_scanned_locations" title="Click to view Scanned Store Locations" style="background: #f0fdf4;">
+                                <div>
+                                    <h6 class="mb-0 text-success">Scanned Store Locations</h6>
+                                    <small class="text-muted">Click to view list</small>
+                                </div>
+                                <h4 id="stat_scanned_locations" class="mb-0 fw-bold text-success">0</h4>
+                            </div>
+                        </div>
+                        <div class="col-md-4 col-6">
+                            <div class="stat-card border-danger py-2 px-3 d-flex align-items-center justify-content-between text-start stat-card-filter" id="card_not_scanned_locations" title="Click to view Not Scanned Store Locations" style="background: #fff5f5;">
+                                <div>
+                                    <h6 class="mb-0 text-danger">Not Scanned Locations</h6>
+                                    <small class="text-muted">Click to view list</small>
+                                </div>
+                                <h4 id="stat_not_scanned_locations" class="mb-0 fw-bold text-danger">{{ $storeLocations->count() }}</h4>
                             </div>
                         </div>
                     </div>
@@ -302,15 +333,29 @@
                             </div>
                             <div class="col-md-3">
                                 <select id="table_location_filter" class="form-select select2" data-placeholder="All Store Locations">
-                                    <option value="" selected>All Store Locations</option>
+                                    <option value="" data-base-name="All Store Locations" selected>All Store Locations</option>
                                     @foreach($storeLocations as $loc)
-                                        <option value="{{ $loc->id }}">{{ $loc->store_location }}</option>
+                                        <option value="{{ $loc->id }}" data-base-name="{{ $loc->store_location }}">{{ $loc->store_location }}</option>
                                     @endforeach
                                 </select>
                             </div>
                             <div class="col-md-3 d-flex gap-2">
                                 <button type="button" id="btn_table_filter" class="btn btn-primary text-uppercase">Filter</button>
                                 <button type="button" id="btn_table_reset" class="btn btn-secondary text-uppercase">Reset</button>
+                            </div>
+                        </div>
+                        <div id="filtered_location_summary" class="alert alert-info py-2 px-3 mt-3 mb-0 d-none">
+                            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 small">
+                                <div class="d-flex flex-wrap align-items-center gap-2">
+                                    <i class="ri ri-map-pin-2-fill text-primary fs-5"></i>
+                                    <span><strong>Location:</strong> <span id="fl_loc_name" class="fw-bold text-dark">-</span></span>
+                                    <span id="fl_loc_status_badge" class="badge bg-secondary">-</span>
+                                </div>
+                                <div class="d-flex flex-wrap align-items-center gap-3">
+                                    <span><strong>Scanned Qty:</strong> <span id="fl_scanned_qty" class="fw-bold text-success">0</span> pcs</span>
+                                    <span><strong>Scanned SKUs:</strong> <span id="fl_scanned_skus" class="fw-bold text-primary">0</span></span>
+                                    <span><strong>Matching Table SKUs:</strong> <span id="fl_matching_skus" class="fw-bold text-dark">0</span></span>
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -370,6 +415,51 @@
                             </div>
                         </div>
                         <div class="modal-footer py-2 border-top">
+                            <button type="button" class="btn btn-secondary text-uppercase btn-sm" data-bs-dismiss="modal">Close</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Store Locations Breakdown Modal (Scanned vs Not Scanned) -->
+            <div class="modal fade" id="modalLocationScanStatus" tabindex="-1" aria-hidden="true">
+                <div class="modal-dialog modal-lg modal-dialog-centered">
+                    <div class="modal-content shadow border-0">
+                        <div class="modal-header border-bottom py-3">
+                            <h5 class="modal-title d-flex align-items-center gap-2">
+                                <i class="ri ri-map-pin-range-line text-primary fs-4"></i>
+                                <span>Store Locations Scan Status</span>
+                            </h5>
+                            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                        </div>
+                        <div class="modal-body py-3">
+                            <div class="row g-3">
+                                <div class="col-md-6">
+                                    <div class="border rounded p-2 h-100 bg-light">
+                                        <div class="d-flex justify-content-between align-items-center mb-2 pb-1 border-bottom">
+                                            <span class="fw-bold text-success"><i class="ri ri-checkbox-circle-line me-1"></i>Scanned Locations</span>
+                                            <span class="badge bg-success" id="modal_scanned_loc_count">0</span>
+                                        </div>
+                                        <div id="modal_scanned_loc_list" class="d-flex flex-column gap-1" style="max-height: 320px; overflow-y: auto;">
+                                            <span class="text-muted small">No scanned locations yet.</span>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="col-md-6">
+                                    <div class="border rounded p-2 h-100 bg-light">
+                                        <div class="d-flex justify-content-between align-items-center mb-2 pb-1 border-bottom">
+                                            <span class="fw-bold text-danger"><i class="ri ri-close-circle-line me-1"></i>Not Scanned Locations</span>
+                                            <span class="badge bg-danger" id="modal_not_scanned_loc_count">0</span>
+                                        </div>
+                                        <div id="modal_not_scanned_loc_list" class="d-flex flex-column gap-1" style="max-height: 320px; overflow-y: auto;">
+                                            <span class="text-muted small">All locations scanned.</span>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="modal-footer py-2 border-top">
+                            <small class="text-muted me-auto">Click any location to filter the Items Table.</small>
                             <button type="button" class="btn btn-secondary text-uppercase btn-sm" data-bs-dismiss="modal">Close</button>
                         </div>
                     </div>
@@ -696,6 +786,130 @@ $(document).ready(function() {
         } else {
             $('#detail_movement_badge').addClass('d-none').text('');
         }
+
+        updateLocationStatsUI(st);
+    }
+
+    let latestLocationStats = {
+        total_store_locations: {{ $storeLocations->count() }},
+        scanned_store_locations: 0,
+        not_scanned_store_locations: {{ $storeLocations->count() }},
+        location_counts: {},
+        scanned_locations_list: [],
+        not_scanned_locations_list: []
+    };
+
+    function updateLocationStatsUI(st) {
+        const defaultTotal = {{ $storeLocations->count() }};
+        const hasSessionLocData = st && st.total_store_locations !== undefined;
+
+        const totalLocs = hasSessionLocData ? Number(st.total_store_locations || 0) : defaultTotal;
+        const scannedLocs = hasSessionLocData ? Number(st.scanned_store_locations || 0) : 0;
+        const notScannedLocs = hasSessionLocData ? Number(st.not_scanned_store_locations ?? Math.max(0, totalLocs - scannedLocs)) : totalLocs;
+
+        latestLocationStats = {
+            total_store_locations: totalLocs,
+            scanned_store_locations: scannedLocs,
+            not_scanned_store_locations: notScannedLocs,
+            location_counts: (st && st.location_counts && typeof st.location_counts === 'object') ? st.location_counts : {},
+            scanned_locations_list: Array.isArray(st?.scanned_locations_list) ? st.scanned_locations_list : [],
+            not_scanned_locations_list: Array.isArray(st?.not_scanned_locations_list) ? st.not_scanned_locations_list : []
+        };
+
+        $('#stat_total_locations').text(totalLocs.toLocaleString());
+        $('#stat_scanned_locations').text(scannedLocs.toLocaleString());
+        $('#stat_not_scanned_locations').text(notScannedLocs.toLocaleString());
+
+        updateLocationDropdownCounts('#filter_store_location_id', hasSessionLocData ? latestLocationStats.location_counts : null);
+        updateLocationDropdownCounts('#table_location_filter', hasSessionLocData ? latestLocationStats.location_counts : null);
+        updateTopLocationBadge();
+        if (!currentSessionId) {
+            $('#filtered_location_summary').addClass('d-none');
+        }
+    }
+
+    function updateLocationDropdownCounts(selector, locationCounts) {
+        const $select = $(selector);
+        if (!$select.length) return;
+        const curVal = $select.val();
+
+        $select.find('option').each(function() {
+            const $opt = $(this);
+            const val = $opt.val();
+            let baseName = $opt.attr('data-base-name');
+            if (!baseName) {
+                baseName = $opt.text().replace(/\s*\([\d,.]+\s*pcs\)\s*$/i, '').trim();
+                $opt.attr('data-base-name', baseName);
+            }
+
+            if (!val) {
+                $opt.text(baseName);
+            } else if (locationCounts && typeof locationCounts === 'object') {
+                const entry = locationCounts[val];
+                const qty = entry ? Number(entry.scanned_qty || 0) : 0;
+                $opt.text(baseName + ' (' + qty.toLocaleString() + ' pcs)');
+            } else {
+                $opt.text(baseName);
+            }
+        });
+
+        if (typeof $select.select2 === 'function') {
+            if ($select.data('select2')) {
+                $select.select2('destroy');
+            }
+            $select.select2({
+                placeholder: $select.data('placeholder') || 'Select Store Location',
+                width: '100%',
+                allowClear: true,
+                dropdownParent: $('body')
+            });
+            if (curVal !== undefined && curVal !== null && curVal !== '') {
+                $select.val(curVal).trigger('change.select2');
+            }
+        }
+    }
+
+    function updateTopLocationBadge() {
+        const locId = $('#filter_store_location_id').val();
+        const $badgeWrap = $('#top_location_count_badge');
+        if (!locId || !currentSessionId) {
+            $badgeWrap.addClass('d-none').empty();
+            return;
+        }
+        const entry = latestLocationStats.location_counts?.[locId];
+        const qty = entry ? Number(entry.scanned_qty || 0) : 0;
+        const skus = entry ? Number(entry.sku_count || 0) : 0;
+        if (qty > 0) {
+            $badgeWrap.removeClass('d-none').html(`<span class="badge bg-success-subtle text-success border border-success">Scanned: <strong>${qty.toLocaleString()} pcs</strong> (${skus} SKUs)</span>`);
+        } else {
+            $badgeWrap.removeClass('d-none').html(`<span class="badge bg-danger-subtle text-danger border border-danger">Not Scanned (0 pcs)</span>`);
+        }
+    }
+
+    function updateFilteredLocationSummary(summary) {
+        const $wrap = $('#filtered_location_summary');
+        const selectedLoc = $('#table_location_filter').val();
+        if (!selectedLoc || !summary || !currentSessionId) {
+            $wrap.addClass('d-none');
+            return;
+        }
+
+        const scannedQty = Number(summary.scanned_qty || 0);
+        const scannedSkus = Number(summary.scanned_skus || 0);
+        const matchingSkus = Number(summary.matching_skus || 0);
+
+        $('#fl_loc_name').text(summary.name || '-');
+        $('#fl_scanned_qty').text(scannedQty.toLocaleString());
+        $('#fl_scanned_skus').text(scannedSkus.toLocaleString());
+        $('#fl_matching_skus').text(matchingSkus.toLocaleString());
+
+        if (summary.is_scanned) {
+            $('#fl_loc_status_badge').removeClass('bg-danger bg-secondary').addClass('bg-success').text('Scanned');
+        } else {
+            $('#fl_loc_status_badge').removeClass('bg-success bg-secondary').addClass('bg-danger').text('Not Scanned');
+        }
+
+        $wrap.removeClass('d-none');
     }
 
     function showScanAlert(typeClass, htmlMsg) {
@@ -1094,6 +1308,10 @@ $(document).ready(function() {
                 data: function (d) {
                     d.filter = $('#table_filter_select').val() || 'all';
                     d.store_location_id = $('#table_location_filter').val() || '';
+                },
+                dataSrc: function (json) {
+                    updateFilteredLocationSummary(json?.location_summary || null);
+                    return json.data || [];
                 }
             },
             columns: [
@@ -1308,7 +1526,58 @@ $(document).ready(function() {
         loadBrandSession(null, false);
     });
     $('#filter_brand_id, #filter_store_type_id, #filter_warehouse_id').on('change', () => loadBrandSession(null, false));
-    $('#filter_store_location_id').on('change', () => refocusScanner());
+    $('#filter_store_location_id').on('change', () => {
+        updateTopLocationBadge();
+        refocusScanner();
+    });
+
+    $(document).on('click', '#card_total_locations, #card_scanned_locations, #card_not_scanned_locations', function() {
+        const scanned = latestLocationStats.scanned_locations_list || [];
+        const notScanned = latestLocationStats.not_scanned_locations_list || [];
+
+        $('#modal_scanned_loc_count').text(scanned.length.toLocaleString());
+        $('#modal_not_scanned_loc_count').text(notScanned.length.toLocaleString());
+
+        if (scanned.length > 0) {
+            const scannedHtml = scanned.map(l => `
+                <button type="button" class="btn btn-sm btn-outline-success text-start d-flex justify-content-between align-items-center btn-pick-modal-location" data-loc-id="${l.id}">
+                    <span class="fw-semibold"><i class="ri ri-map-pin-2-fill me-1"></i>${escapeHtml(l.name)}</span>
+                    <span class="badge bg-success">${Number(l.scanned_qty || 0).toLocaleString()} pcs (${Number(l.sku_count || 0)} SKUs)</span>
+                </button>
+            `).join('');
+            $('#modal_scanned_loc_list').html(scannedHtml);
+        } else {
+            $('#modal_scanned_loc_list').html('<span class="text-muted small p-2">No locations scanned yet.</span>');
+        }
+
+        if (notScanned.length > 0) {
+            const notScannedHtml = notScanned.map(l => `
+                <button type="button" class="btn btn-sm btn-outline-danger text-start d-flex justify-content-between align-items-center btn-pick-modal-location" data-loc-id="${l.id}">
+                    <span class="fw-semibold"><i class="ri ri-map-pin-line me-1"></i>${escapeHtml(l.name)}</span>
+                    <span class="badge bg-danger">0 pcs</span>
+                </button>
+            `).join('');
+            $('#modal_not_scanned_loc_list').html(notScannedHtml);
+        } else {
+            $('#modal_not_scanned_loc_list').html('<span class="text-muted small p-2">All active locations have been scanned.</span>');
+        }
+
+        const modalEl = document.getElementById('modalLocationScanStatus');
+        if (modalEl) {
+            bootstrap.Modal.getOrCreateInstance(modalEl).show();
+        }
+    });
+
+    $(document).on('click', '.btn-pick-modal-location', function() {
+        const locId = String($(this).data('loc-id') || '');
+        const modalEl = document.getElementById('modalLocationScanStatus');
+        if (modalEl) {
+            bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+        }
+        if (locId) {
+            $('#table_location_filter').val(locId).trigger('change');
+        }
+    });
 
     $('#btn_table_filter').on('click', function(e) {
         e.preventDefault();

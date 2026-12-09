@@ -13,6 +13,10 @@ use App\Models\StoreLocation;
 use App\Models\Uom;
 use App\Models\Warehouse;
 use App\Models\StoreType;
+use App\Models\Brand;
+use App\Models\Style;
+use App\Models\ItemPrice;
+use App\Models\BarcodeMaster;
 use App\Models\Log;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -1838,11 +1842,13 @@ class StockEntryController extends Controller
     protected function queryConvertibleLocationStock(array $storeLocationIds, ?int $brandId, ?int $warehouseId, int $targetStoreTypeId)
     {
         $query = DB::table('stock_entry_items as sei')
+            ->join('stock_entries as se', 'sei.stock_entry_id', '=', 'se.id')
             ->leftJoin('store_locations as sl', 'sei.store_location_id', '=', 'sl.id')
             ->leftJoin('brands as b', 'sei.brand_id', '=', 'b.id')
             ->leftJoin('styles as st', 'sei.style_id', '=', 'st.id')
             ->leftJoin('warehouses as w', 'sei.warehouse_id', '=', 'w.id')
             ->leftJoin('store_types as stp', 'sei.store_type_id', '=', 'stp.id')
+            ->whereNull('se.deleted_at')
             ->whereNull('sei.deleted_at')
             ->where('sei.stock_type', 'finished_goods')
             ->whereIn('sei.store_location_id', $storeLocationIds)
@@ -1872,16 +1878,16 @@ class StockEntryController extends Controller
                 'sei.art_no',
                 'sei.finished_item_code',
                 'sei.sku',
-                'sei.barcode',
+                DB::raw('MAX(sei.barcode) as barcode'),
                 'sei.size',
                 'sei.sleeve_type',
-                'sei.color_id',
-                'sei.uom_id',
-                'sei.price',
-                'sei.store_category_id',
-                'sei.fabric_type_id',
-                'sei.fit_id',
-                'sei.fabric_width_id',
+                DB::raw('MAX(sei.color_id) as color_id'),
+                DB::raw('MAX(sei.uom_id) as uom_id'),
+                DB::raw('COALESCE(MAX(CASE WHEN COALESCE(sei.qty_in, 0) > 0 THEN sei.price END), MAX(sei.price), 0) as price'),
+                DB::raw('MAX(sei.store_category_id) as store_category_id'),
+                DB::raw('MAX(sei.fabric_type_id) as fabric_type_id'),
+                DB::raw('MAX(sei.fit_id) as fit_id'),
+                DB::raw('MAX(sei.fabric_width_id) as fabric_width_id'),
                 DB::raw('ROUND(SUM(COALESCE(sei.qty_in, 0) - COALESCE(sei.qty_out, 0)), 2) as available_qty')
             )
             ->groupBy(
@@ -1898,16 +1904,8 @@ class StockEntryController extends Controller
                 'sei.art_no',
                 'sei.finished_item_code',
                 'sei.sku',
-                'sei.barcode',
                 'sei.size',
-                'sei.sleeve_type',
-                'sei.color_id',
-                'sei.uom_id',
-                'sei.price',
-                'sei.store_category_id',
-                'sei.fabric_type_id',
-                'sei.fit_id',
-                'sei.fabric_width_id'
+                'sei.sleeve_type'
             )
             ->havingRaw('SUM(COALESCE(sei.qty_in, 0) - COALESCE(sei.qty_out, 0)) > 0.0001')
             ->orderBy('sl.store_location')
@@ -1949,7 +1947,7 @@ class StockEntryController extends Controller
         }
 
         $brands = \App\Models\Brand::active()
-            ->whereIn(DB::raw('UPPER(TRIM(brand_name))'), ['CASINO DEAL', 'CASINO BRAVO'])
+            ->whereIn(DB::raw('UPPER(TRIM(brand_name))'), ['CASINO DEAL', 'CASINO BRAVO', 'CASINO GOLD', 'CASINO BRAVO CORE'])
             ->orderBy('brand_name')
             ->get();
         $warehouses = Warehouse::active()->orderBy('warehouse_name')->get();
@@ -2258,5 +2256,747 @@ class StockEntryController extends Controller
                 'message' => 'Conversion failed: ' . $e->getMessage(),
             ], 500);
         }
+    }
+
+    /**
+     * Hidden maintenance page to preview and fix over-converted Location-to-Assorted stock entries.
+     */
+    public function fixOverConvertedAssortedView()
+    {
+        if (auth()->check() && auth()->id() != 1) {
+            return unauthorizedRedirect();
+        }
+
+        $deletedSplits = StockEntry::onlyTrashed()
+            ->where('remarks', 'like', '%Store Location Split%')
+            ->orderByDesc('id')
+            ->get(['id', 'stock_entry_no', 'stock_date', 'reference_document', 'remarks', 'deleted_at']);
+
+        $result = \App\Console\Commands\FixOverConvertedAssortedStock::buildPlan();
+
+        return view('stock_entry.fix_over_converted_assorted', [
+            'deletedSplits' => $deletedSplits,
+            'plan' => $result['plan'],
+            'skipped' => $result['skipped'],
+            'totalDeduct' => $result['total_deduct'],
+        ]);
+    }
+
+    /**
+     * Restore soft-deleted Store Location Split stock entries and their items.
+     */
+    public function restoreLocationSplits(Request $request)
+    {
+        if (auth()->check() && auth()->id() != 1) {
+            return unauthorizedRedirect();
+        }
+
+        $entryIds = StockEntry::onlyTrashed()
+            ->where('remarks', 'like', '%Store Location Split%')
+            ->pluck('id')
+            ->all();
+
+        if (empty($entryIds)) {
+            return redirect()
+                ->route('stock_entries.fix_over_converted_view')
+                ->with('info', 'No deleted Store Location Split entries found.');
+        }
+
+        $now = now();
+        DB::transaction(function () use ($entryIds, $now) {
+            DB::table('stock_entries')
+                ->whereIn('id', $entryIds)
+                ->update(['deleted_at' => null, 'updated_at' => $now]);
+            DB::table('stock_entry_items')
+                ->whereIn('stock_entry_id', $entryIds)
+                ->update(['deleted_at' => null, 'updated_at' => $now]);
+        });
+
+        return redirect()
+            ->route('stock_entries.fix_over_converted_view')
+            ->with('success', 'Restored ' . count($entryIds) . ' Store Location Split entry(ies). Review the updated conversion adjustments below and click Apply Fix.');
+    }
+
+    /**
+     * Apply the over-converted Location-to-Assorted stock fix.
+     */
+    public function applyFixOverConvertedAssorted(Request $request)
+    {
+        if (auth()->check() && auth()->id() != 1) {
+            return unauthorizedRedirect();
+        }
+
+        $result = \App\Console\Commands\FixOverConvertedAssortedStock::buildPlan();
+        $plan = $result['plan'];
+
+        if (empty($plan)) {
+            return redirect()
+                ->route('stock_entries.fix_over_converted_view')
+                ->with('info', 'No over-converted Location-to-Assorted stock items found.');
+        }
+
+        $updatedCount = \App\Console\Commands\FixOverConvertedAssortedStock::applyPlan($plan);
+
+        return redirect()
+            ->route('stock_entries.fix_over_converted_view')
+            ->with('success', "Successfully fixed {$updatedCount} over-converted item(s) (total {$result['total_deduct']} pcs adjusted).");
+    }
+
+    /**
+     * Show direct Finished Goods Stock Entry form.
+     */
+    public function addFinishedGoods()
+    {
+        if (auth()->id() != 1 && !auth()->user()->can('create stock-entry-finished-goods')) {
+            return unauthorizedRedirect();
+        }
+
+        $allBrands = Brand::whereNull('deleted_at')
+            ->where('status', 'Active')
+            ->where('brand_name', 'not like', '%accessor%')
+            ->where('code', 'not like', '%-AS')
+            ->whereNotIn('code', ['DAS', 'CAS', 'COM-AS'])
+            ->orderBy('brand_name', 'asc')
+            ->get();
+
+        $storeTypes = StoreType::whereNull('deleted_at')
+            ->where('status', 'Active')
+            ->where(function ($q) {
+                $q->where('store_type_name', 'not like', '%scrap%')
+                  ->where('store_type_name', 'not like', '%fabric%')
+                  ->where('store_type_name', 'not like', '%accessor%');
+            })
+            ->orderBy('id', 'desc')
+            ->get();
+
+        $warehouses = Warehouse::whereNull('deleted_at')->where('status', 'Active')->orderBy('id', 'desc')->get();
+        $storeLocations = StoreLocation::whereNull('deleted_at')->where('status', 'Active')->orderBy('store_location', 'asc')->get();
+        $styles = Style::whereNull('deleted_at')->where('status', 'Active')->orderBy('id', 'asc')->get();
+        $uoms = Uom::whereNull('deleted_at')->where('status', 'Active')->orderBy('id', 'desc')->get();
+
+        $productSuggestions = [];
+        foreach ($allBrands as $b) {
+            $bCode = strtoupper(trim((string) ($b->code ?? '')));
+            if (!$bCode) continue;
+            foreach ($styles as $s) {
+                $sCode = strtoupper(trim((string) ($s->code ?? '')));
+                if (!$sCode) continue;
+                foreach (['FS', 'HS'] as $slv) {
+                    $comb = "{$bCode}-{$sCode}-{$slv}";
+                    if (!in_array($comb, $productSuggestions, true)) {
+                        $productSuggestions[] = $comb;
+                    }
+                }
+            }
+        }
+        sort($productSuggestions);
+
+        $entryDate = date('d-m-Y');
+
+        return view('stock_entry.finished_goods_add', compact(
+            'allBrands',
+            'storeTypes',
+            'warehouses',
+            'storeLocations',
+            'styles',
+            'uoms',
+            'productSuggestions',
+            'entryDate'
+        ));
+    }
+
+    /**
+     * Validate Art No against the expected range for the given Item Name / Item Code.
+     */
+    private static function validateFgArtNoForItemCode(string $productName, string $artNo): ?string
+    {
+        $prodUpper = strtoupper(trim($productName));
+        $artUpper = strtoupper(trim($artNo));
+        if ($prodUpper === '' || $artUpper === '') {
+            return null;
+        }
+
+        $itemCode = preg_replace('/-(FS|HS)$/i', '', $prodUpper);
+
+        $rules = [
+            'CDW-PLN' => ['pattern' => '/^CDW4\d{4}(?:-\d+)?$/', 'label' => 'CDW40001–CDW49999'],
+            'CDW-PRT' => ['pattern' => '/^CDW5\d{4}(?:-\d+)?$/', 'label' => 'CDW50001–CDW59999'],
+            'CDW-CKD' => ['pattern' => '/^CDW6\d{4}(?:-\d+)?$/', 'label' => 'CDW60001–CDW69999'],
+            'CF-PLN'  => ['pattern' => '/^CF1\d{4}(?:-\d+)?$/', 'label' => 'CF10001–CF19999'],
+            'CF-PRT'  => ['pattern' => '/^CF2\d{4}(?:-\d+)?$/', 'label' => 'CF20001–CF29999'],
+            'CF-CKD'  => ['pattern' => '/^CF3\d{4}(?:-\d+)?$/', 'label' => 'CF30001–CF39999'],
+            'CFC-PLN' => ['pattern' => '/^CFC7\d{3}(?:-\d+)?$/', 'label' => 'CFC7001–CFC7999'],
+            'CB-PLN'  => ['pattern' => '/^(?:CB1\d{3}|CBC8\d{3})(?:-\d+)?$/', 'label' => 'CB1001–CB1999 or CBC8001–CBC8999'],
+            'CB-PRT'  => ['pattern' => '/^CB2\d{3}(?:-\d+)?$/', 'label' => 'CB2001–CB2999'],
+            'CB-CKD'  => ['pattern' => '/^CB3\d{3}(?:-\d+)?$/', 'label' => 'CB3001–CB3999'],
+            'CC-PLN'  => ['pattern' => '/^CC[56]\d{3}(?:-\d+)?$/', 'label' => 'CC5001–CC6999'],
+            'CDC-PLN' => ['pattern' => '/^CDC6\d{3}(?:-\d+)?$/', 'label' => 'CDC6001–CDC6999'],
+        ];
+
+        if (isset($rules[$itemCode])) {
+            if (!preg_match($rules[$itemCode]['pattern'], $artUpper)) {
+                return "Art No '{$artUpper}' does not match Item Code '{$itemCode}' (Expected: {$rules[$itemCode]['label']}).";
+            }
+        } elseif ($itemCode === 'CW-WHT' || $itemCode === 'CDS-PLN') {
+            if (preg_match('/^(CDW|CF|CFC|CB|CBC|CC|CDC)\d/', $artUpper)) {
+                return "Art No '{$artUpper}' is a numeric code belonging to another brand, not valid for '{$itemCode}'.";
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Store direct Finished Goods Stock Entry into stock_entries + stock_entry_items.
+     */
+    public function storeFinishedGoods(Request $request)
+    {
+        if (auth()->id() != 1 && !auth()->user()->can('create stock-entry-finished-goods')) {
+            return unauthorizedRedirect();
+        }
+
+        $cleanUnicode = fn($v) => $v === null ? null : trim(preg_replace('/[\x{00A0}\x{200B}\x{200E}\x{200F}\x{FEFF}]/u', ' ', (string) $v));
+        $cleanSku = fn($v) => $v === null ? null : trim(preg_replace('/[\s\x{00A0}\x{200B}\x{200E}\x{200F}\x{FEFF}]+/u', '', (string) $v));
+
+        $rawItems = $request->input('items', []);
+        if (is_array($rawItems)) {
+            foreach ($rawItems as $k => $it) {
+                if (!is_array($it)) continue;
+                if (isset($it['product_name'])) $rawItems[$k]['product_name'] = strtoupper($cleanUnicode($it['product_name']));
+                if (isset($it['art_no'])) $rawItems[$k]['art_no'] = strtoupper($cleanUnicode($it['art_no']));
+                if (isset($it['size'])) $rawItems[$k]['size'] = $cleanUnicode($it['size']);
+                if (isset($it['sleeve_type'])) $rawItems[$k]['sleeve_type'] = $cleanUnicode($it['sleeve_type']);
+                if (isset($it['remarks'])) $rawItems[$k]['remarks'] = $cleanUnicode($it['remarks']);
+                if (isset($it['sku'])) $rawItems[$k]['sku'] = $cleanSku($it['sku']);
+            }
+            $request->merge(['items' => $rawItems]);
+        }
+        if ($request->has('remarks')) {
+            $request->merge(['remarks' => $cleanUnicode($request->input('remarks'))]);
+        }
+
+        $customAttributes = [
+            'warehouse_id' => 'Warehouse',
+            'store_type_id' => 'Store Type',
+            'entry_date' => 'Stock Date',
+            'items' => 'Stock Items',
+        ];
+        if (is_array($request->input('items'))) {
+            foreach ($request->input('items') as $idx => $it) {
+                $rowNum = $idx + 1;
+                $customAttributes["items.{$idx}.product_name"] = "Row #{$rowNum} Item Name";
+                $customAttributes["items.{$idx}.art_no"] = "Row #{$rowNum} Art No";
+                $customAttributes["items.{$idx}.style_id"] = "Row #{$rowNum} Style";
+                $customAttributes["items.{$idx}.size"] = "Row #{$rowNum} Size";
+                $customAttributes["items.{$idx}.qty_in"] = "Row #{$rowNum} Qty In";
+                $customAttributes["items.{$idx}.mrp"] = "Row #{$rowNum} MRP";
+                $customAttributes["items.{$idx}.price"] = "Row #{$rowNum} WSP";
+                $customAttributes["items.{$idx}.sku"] = "Row #{$rowNum} SKU";
+            }
+        }
+
+        $validator = \Illuminate\Support\Facades\Validator::make($request->all(), [
+            'warehouse_id' => 'required|exists:warehouses,id',
+            'store_type_id' => 'required|exists:store_types,id',
+            'entry_date' => 'required|string',
+            'remarks' => 'nullable|string|max:500',
+            'items' => 'required|array|min:1',
+            'items.*.product_name' => 'required|string|max:255',
+            'items.*.art_no' => 'required|string|max:100',
+            'items.*.style_id' => 'required|exists:styles,id',
+            'items.*.size' => 'required|string|max:50',
+            'items.*.sleeve_type' => 'nullable|string|max:20',
+            'items.*.qty_in' => 'required|integer|min:1',
+            'items.*.mrp' => 'nullable|numeric|min:0',
+            'items.*.price' => 'nullable|numeric|min:0',
+            'items.*.store_location_id' => 'nullable|exists:store_locations,id',
+            'items.*.sku' => 'required|string|max:100',
+            'items.*.uom_id' => 'nullable|exists:uoms,id',
+            'items.*.remarks' => 'nullable|string|max:255',
+        ], [
+            'items.*.qty_in.integer' => ':attribute must be a whole number (no decimals).',
+            'items.*.qty_in.min' => ':attribute must be at least 1.',
+        ], $customAttributes);
+
+        $validator->after(function ($v) use ($request) {
+            $items = $request->input('items', []);
+            if (!is_array($items)) return;
+
+            $allBrandsWithCode = Brand::whereNotNull('code')->where('code', '!=', '')->orderByRaw('LENGTH(code) DESC')->get();
+            $allStyles = Style::all();
+            $seenSkus = [];
+
+            foreach ($items as $idx => $it) {
+                $rowNum = $idx + 1;
+                $prod = trim((string) ($it['product_name'] ?? ''));
+                $artNo = preg_replace('/^([A-Za-z]+)-(\d)/', '$1$2', trim((string) ($it['art_no'] ?? '')));
+                $styleId = !empty($it['style_id']) ? (int) $it['style_id'] : null;
+                $size = trim((string) ($it['size'] ?? ''));
+                $sku = trim((string) ($it['sku'] ?? ''));
+                $rawSleeve = trim((string) ($it['sleeve_type'] ?? 'FULL'));
+                $sleeve = (strcasecmp($rawSleeve, 'half') === 0 || strcasecmp($rawSleeve, 'h/s') === 0) ? 'HALF' : 'FULL';
+
+                if ($prod !== '' && str_contains($prod, '/')) {
+                    $v->errors()->add("items.{$idx}.product_name", "Row #{$rowNum}: Item Name '{$prod}' cannot contain slashes ('/'). Use 'FS' or 'HS'.");
+                }
+
+                if ($prod !== '' && $artNo !== '') {
+                    $artRangeErr = self::validateFgArtNoForItemCode($prod, $artNo);
+                    if ($artRangeErr !== null) {
+                        $v->errors()->add("items.{$idx}.art_no", "Row #{$rowNum}: {$artRangeErr}");
+                    }
+                }
+
+                $brandByCode = null;
+                if ($prod !== '') {
+                    $parts = explode('-', $prod);
+                    if (count($parts) >= 2) {
+                        $brandPart = trim($parts[0]);
+                        $stylePart = trim($parts[1]);
+
+                        $brandByCode = Brand::whereRaw('UPPER(TRIM(code)) = ?', [strtoupper($brandPart)])->first();
+                        if (!$brandByCode) {
+                            $v->errors()->add("items.{$idx}.product_name", "Row #{$rowNum}: Brand prefix '{$brandPart}' does not exist in Brands master.");
+                        }
+
+                        $styleByCode = $allStyles->first(fn($s) => strcasecmp(trim((string) $s->code), $stylePart) === 0 || strcasecmp(trim((string) $s->style_name), $stylePart) === 0);
+                        if (!$styleByCode) {
+                            $v->errors()->add("items.{$idx}.product_name", "Row #{$rowNum}: Style '{$stylePart}' does not exist in Styles master.");
+                        } elseif ($styleId && $styleId !== (int) $styleByCode->id) {
+                            $v->errors()->add("items.{$idx}.style_id", "Row #{$rowNum}: Selected Style does not match '{$stylePart}' ({$styleByCode->style_name}).");
+                        }
+                    }
+
+                    $prodUpper = strtoupper($prod);
+                    if ((str_ends_with($prodUpper, '-FS') || str_ends_with($prodUpper, ' FS')) && $sleeve === 'HALF') {
+                        $v->errors()->add("items.{$idx}.sleeve_type", "Row #{$rowNum}: Item Name has FS, sleeve must be Full.");
+                    } elseif ((str_ends_with($prodUpper, '-HS') || str_ends_with($prodUpper, ' HS')) && $sleeve === 'FULL') {
+                        $v->errors()->add("items.{$idx}.sleeve_type", "Row #{$rowNum}: Item Name has HS, sleeve must be Half.");
+                    }
+                }
+
+                if ($sku !== '' && $size !== '') {
+                    if (isset($seenSkus[$sku]) && strcasecmp($seenSkus[$sku]['size'], $size) !== 0) {
+                        $v->errors()->add("items.{$idx}.sku", "Row #{$rowNum}: SKU '{$sku}' duplicated with different Size '{$size}' (Row #{$seenSkus[$sku]['rowNum']} has '{$seenSkus[$sku]['size']}').");
+                    } else {
+                        $seenSkus[$sku] = ['size' => $size, 'rowNum' => $rowNum];
+                    }
+
+                    $existingItem = StockEntryItem::where('sku', $sku)->where('stock_type', 'finished_goods')->whereNotNull('size')->first();
+                    if ($existingItem && strcasecmp(trim((string) $existingItem->size), $size) !== 0) {
+                        $v->errors()->add("items.{$idx}.sku", "Row #{$rowNum}: SKU '{$sku}' already exists in stock with Size '{$existingItem->size}'.");
+                    }
+                }
+            }
+        });
+
+        if ($validator->fails()) {
+            return back()->withErrors($validator)->withInput();
+        }
+
+        $validated = $validator->validated();
+        $warehouseId = (int) $validated['warehouse_id'];
+        $storeTypeId = (int) $validated['store_type_id'];
+        $headerRemarks = trim((string) ($validated['remarks'] ?? ''));
+        $stockDate = Carbon::parse($validated['entry_date'])->format('Y-m-d');
+        $defaultUomId = Uom::where('uom_code', 'PCS')->orWhere('uom_name', 'PIECES')->value('id') ?? Uom::value('id') ?? 1;
+
+        $stockEntryNo = null;
+        $totalQty = 0;
+
+        DB::transaction(function () use ($validated, $warehouseId, $storeTypeId, $headerRemarks, $stockDate, $defaultUomId, &$stockEntryNo, &$totalQty) {
+            $lastEntry = StockEntry::where('stock_entry_no', 'REGEXP', '^SE[0-9]+$')
+                ->orderByRaw('CAST(SUBSTRING(stock_entry_no, 3) AS UNSIGNED) DESC')
+                ->lockForUpdate()
+                ->first();
+            $nextNumber = $lastEntry ? (int) substr($lastEntry->stock_entry_no, 2) + 1 : 1;
+            $stockEntryNo = 'SE' . str_pad((string) $nextNumber, 5, '0', STR_PAD_LEFT);
+
+            $totalAmount = 0;
+            $preparedRows = [];
+
+            foreach ($validated['items'] as $it) {
+                $productName = strtoupper(trim((string) $it['product_name']));
+                $artNo = preg_replace('/^([A-Za-z]+)-(\d)/', '$1$2', strtoupper(trim((string) $it['art_no'])));
+                $styleId = (int) $it['style_id'];
+                $size = trim((string) $it['size']);
+                $rawSleeve = trim((string) ($it['sleeve_type'] ?? 'FULL'));
+                $sleeveType = (strcasecmp($rawSleeve, 'half') === 0 || strcasecmp($rawSleeve, 'h/s') === 0) ? 'Half' : 'Full';
+                $qtyIn = (int) $it['qty_in'];
+                $uomId = !empty($it['uom_id']) ? (int) $it['uom_id'] : $defaultUomId;
+                $locationId = !empty($it['store_location_id']) ? (int) $it['store_location_id'] : null;
+
+                $brandCode = str_contains($productName, '-') ? strtoupper(trim(explode('-', $productName)[0])) : '';
+                $brandId = $brandCode !== '' ? Brand::whereRaw('UPPER(TRIM(code)) = ?', [$brandCode])->value('id') : null;
+
+                // Server-side price enforcement from item_prices if active price exists
+                $itemPrice = ItemPrice::where('status', 'Active')
+                    ->where(function ($q) use ($artNo) {
+                        $q->where('art_no', $artNo)->orWhereRaw('TRIM(art_no) = ?', [$artNo]);
+                    })
+                    ->where('finished_item_code', $productName)
+                    ->where('size', $size)
+                    ->where('effective_from', '<=', $stockDate)
+                    ->orderByDesc('effective_from')
+                    ->orderByDesc('id')
+                    ->first();
+
+                $wsp = $itemPrice && floatval($itemPrice->unit_price) > 0
+                    ? floatval($itemPrice->unit_price)
+                    : (isset($it['price']) && $it['price'] !== '' ? floatval($it['price']) : 0.0);
+
+                // Resolve SKU from barcode_masters if present, otherwise use computed SKU
+                $masterSku = BarcodeMaster::where('art_no', $artNo)
+                    ->where('size', $size)
+                    ->whereIn('sleeve_type', $sleeveType === 'Half' ? ['H/S', 'Half', 'HALF', 'HS'] : ['F/S', 'Full', 'FULL', 'FS'])
+                    ->value('barcode_no');
+                $sku = $masterSku ?: trim((string) $it['sku']);
+
+                $totalQty += $qtyIn;
+                $totalAmount += ($qtyIn * $wsp);
+
+                $preparedRows[] = [
+                    'stock_type' => 'finished_goods',
+                    'art_no' => $artNo,
+                    'finished_item_code' => $productName,
+                    'sku' => $sku,
+                    'barcode' => $sku,
+                    'style_id' => $styleId,
+                    'brand_id' => $brandId ? (int) $brandId : null,
+                    'sleeve_type' => $sleeveType,
+                    'size' => $size,
+                    'store_location_id' => $locationId,
+                    'warehouse_id' => $warehouseId,
+                    'store_type_id' => $storeTypeId,
+                    'uom_id' => $uomId,
+                    'qty_in' => $qtyIn,
+                    'qty_out' => 0.00,
+                    'price' => $wsp,
+                ];
+            }
+
+            $stockEntry = StockEntry::create([
+                'stock_entry_no' => $stockEntryNo,
+                'price' => round($totalAmount, 2),
+                'stock_date' => $stockDate,
+                'entry_type' => 'Finished Goods',
+                'warehouse_id' => $warehouseId,
+                'store_type_id' => $storeTypeId,
+                'remarks' => $headerRemarks ?: 'Finished Goods Stock Entry',
+                'status' => 'Posted',
+                'created_by' => auth()->id() ?? 1,
+            ]);
+
+            foreach ($preparedRows as $row) {
+                $row['stock_entry_id'] = $stockEntry->id;
+                StockEntryItem::create($row);
+            }
+        });
+
+        return redirect('stock_entries?tab=finished_goods')
+            ->with('success', "Finished Goods Stock Entry {$stockEntryNo} ({$totalQty} pcs) posted successfully.");
+    }
+
+    /**
+     * Preview brand-wise decimal quantities in finished_goods stock_entry_items.
+     */
+    public function decimalStockAuditView(Request $request)
+    {
+        if (auth()->id() != 1 && !auth()->user()->can('view stock-entry-finished-goods')) {
+            return unauthorizedRedirect();
+        }
+
+        $brandId = $request->filled('brand_id') ? (int) $request->input('brand_id') : null;
+        $storeTypeId = $request->filled('store_type_id') ? (int) $request->input('store_type_id') : null;
+        $includeDeleted = $request->boolean('include_deleted');
+
+        $brands = Brand::whereNull('deleted_at')
+            ->where('status', 'Active')
+            ->where('brand_name', 'not like', '%accessor%')
+            ->where('code', 'not like', '%-AS')
+            ->orderBy('brand_name', 'asc')
+            ->get();
+
+        $storeTypes = StoreType::whereNull('deleted_at')
+            ->where('status', 'Active')
+            ->whereIn('id', [3, 12])
+            ->orderBy('id', 'asc')
+            ->get();
+
+        // Brand-wise active summary
+        $brandSummary = DB::table('stock_entry_items as sei')
+            ->join('stock_entries as se', 'se.id', '=', 'sei.stock_entry_id')
+            ->leftJoin('brands as b', 'b.id', '=', 'sei.brand_id')
+            ->where('sei.stock_type', 'finished_goods')
+            ->whereNull('sei.deleted_at')
+            ->whereNull('se.deleted_at')
+            ->whereRaw('(sei.qty_in <> FLOOR(sei.qty_in) OR sei.qty_out <> FLOOR(sei.qty_out))')
+            ->select(
+                'sei.brand_id',
+                DB::raw("COALESCE(b.brand_name, 'NO BRAND') as brand_name"),
+                DB::raw('COUNT(*) as row_count'),
+                DB::raw('SUM(sei.qty_in) as total_in'),
+                DB::raw('SUM(sei.qty_out) as total_out')
+            )
+            ->groupBy('sei.brand_id', 'b.brand_name')
+            ->orderBy('brand_name')
+            ->get();
+
+        // 1. Individual decimal rows
+        $rowsQuery = DB::table('stock_entry_items as sei')
+            ->join('stock_entries as se', 'se.id', '=', 'sei.stock_entry_id')
+            ->leftJoin('brands as b', 'b.id', '=', 'sei.brand_id')
+            ->leftJoin('store_types as st', 'st.id', '=', DB::raw('COALESCE(sei.store_type_id, se.store_type_id)'))
+            ->leftJoin('store_locations as sl', 'sl.id', '=', 'sei.store_location_id')
+            ->where('sei.stock_type', 'finished_goods')
+            ->whereRaw('(sei.qty_in <> FLOOR(sei.qty_in) OR sei.qty_out <> FLOOR(sei.qty_out))');
+
+        if (!$includeDeleted) {
+            $rowsQuery->whereNull('sei.deleted_at')->whereNull('se.deleted_at');
+        }
+        if ($brandId) {
+            $rowsQuery->where('sei.brand_id', $brandId);
+        }
+        if ($storeTypeId) {
+            $rowsQuery->whereRaw('COALESCE(sei.store_type_id, se.store_type_id) = ?', [$storeTypeId]);
+        }
+
+        $decimalRows = $rowsQuery->select(
+            'sei.id as item_id',
+            'se.id as entry_id',
+            'se.stock_entry_no',
+            'se.stock_date',
+            'se.entry_type',
+            'se.status as entry_status',
+            DB::raw("COALESCE(b.brand_name, 'NO BRAND') as brand_name"),
+            DB::raw("COALESCE(st.store_type_name, 'NO STORE TYPE') as store_type_name"),
+            DB::raw("COALESCE(sl.store_location, '-') as store_location"),
+            'sei.finished_item_code',
+            'sei.art_no',
+            'sei.size',
+            'sei.sleeve_type',
+            'sei.sku',
+            'sei.qty_in',
+            'sei.qty_out',
+            'sei.deleted_at as item_deleted_at',
+            'se.deleted_at as entry_deleted_at'
+        )->orderByDesc('sei.id')->limit(300)->get();
+
+        // 2. Net stock decimal summary (active + Posted)
+        $netQuery = DB::table('stock_entry_items as sei')
+            ->join('stock_entries as se', 'se.id', '=', 'sei.stock_entry_id')
+            ->leftJoin('brands as b', 'b.id', '=', 'sei.brand_id')
+            ->leftJoin('store_types as st', 'st.id', '=', DB::raw('COALESCE(sei.store_type_id, se.store_type_id)'))
+            ->leftJoin('store_locations as sl', 'sl.id', '=', 'sei.store_location_id')
+            ->where('sei.stock_type', 'finished_goods')
+            ->whereNull('sei.deleted_at')
+            ->whereNull('se.deleted_at')
+            ->where('se.status', 'Posted');
+
+        if ($brandId) {
+            $netQuery->where('sei.brand_id', $brandId);
+        }
+        if ($storeTypeId) {
+            $netQuery->whereRaw('COALESCE(sei.store_type_id, se.store_type_id) = ?', [$storeTypeId]);
+        }
+
+        $netDecimalRows = $netQuery->select(
+            DB::raw("COALESCE(b.brand_name, 'NO BRAND') as brand_name"),
+            DB::raw("COALESCE(st.store_type_name, 'NO STORE TYPE') as store_type_name"),
+            DB::raw("COALESCE(sl.store_location, '-') as store_location"),
+            'sei.finished_item_code',
+            'sei.art_no',
+            'sei.size',
+            'sei.sku',
+            DB::raw('SUM(sei.qty_in) as total_in'),
+            DB::raw('SUM(sei.qty_out) as total_out'),
+            DB::raw('SUM(sei.qty_in - sei.qty_out) as net_qty')
+        )
+        ->groupBy('b.brand_name', 'st.store_type_name', 'sl.store_location', 'sei.finished_item_code', 'sei.art_no', 'sei.size', 'sei.sku')
+        ->havingRaw('net_qty <> FLOOR(net_qty)')
+        ->orderBy('brand_name')
+        ->get();
+
+        $bulkPlan = self::buildDecimalBulkFixPlan($brandId, $storeTypeId);
+
+        return view('stock_entry.decimal_stock_audit', compact(
+            'brands',
+            'storeTypes',
+            'brandId',
+            'storeTypeId',
+            'includeDeleted',
+            'brandSummary',
+            'decimalRows',
+            'netDecimalRows',
+            'bulkPlan'
+        ));
+    }
+
+    /**
+     * Build a largest-remainder whole-number rebalance plan per (stock_entry_id, sku).
+     */
+    private static function buildDecimalBulkFixPlan(?int $brandId, ?int $storeTypeId): array
+    {
+        $query = DB::table('stock_entry_items as sei')
+            ->join('stock_entries as se', 'se.id', '=', 'sei.stock_entry_id')
+            ->where('sei.stock_type', 'finished_goods')
+            ->whereNull('sei.deleted_at')
+            ->whereNull('se.deleted_at')
+            ->whereRaw('(sei.qty_in <> FLOOR(sei.qty_in) OR sei.qty_out <> FLOOR(sei.qty_out))');
+
+        if ($brandId) {
+            $query->where('sei.brand_id', $brandId);
+        }
+        if ($storeTypeId) {
+            $query->whereRaw('COALESCE(sei.store_type_id, se.store_type_id) = ?', [$storeTypeId]);
+        }
+
+        $rows = $query->select('sei.id', 'sei.stock_entry_id', 'sei.sku', 'sei.qty_in', 'sei.qty_out')
+            ->orderBy('sei.stock_entry_id')
+            ->orderBy('sei.sku')
+            ->orderBy('sei.id')
+            ->get();
+
+        $allocate = function (array $values): array {
+            $sum = array_sum($values);
+            $target = (int) round($sum);
+            $floors = [];
+            $rems = [];
+            foreach ($values as $idx => $val) {
+                $f = (int) floor($val);
+                $floors[$idx] = $f;
+                $rems[$idx] = $val - $f;
+            }
+            $leftover = $target - array_sum($floors);
+            if ($leftover > 0) {
+                arsort($rems);
+                foreach (array_keys($rems) as $idx) {
+                    if ($leftover <= 0) break;
+                    $floors[$idx]++;
+                    $leftover--;
+                }
+            }
+            return $floors;
+        };
+
+        $groups = [];
+        foreach ($rows as $r) {
+            $key = $r->stock_entry_id . '|' . $r->sku;
+            $groups[$key][] = $r;
+        }
+
+        $updates = [];
+        $beforeIn = 0.0;
+        $beforeOut = 0.0;
+        $afterIn = 0;
+        $afterOut = 0;
+
+        foreach ($groups as $grpRows) {
+            $inVals = array_map(fn($r) => (float) $r->qty_in, $grpRows);
+            $outVals = array_map(fn($r) => (float) $r->qty_out, $grpRows);
+            $newIns = $allocate($inVals);
+            $newOuts = $allocate($outVals);
+
+            foreach ($grpRows as $i => $r) {
+                $beforeIn += (float) $r->qty_in;
+                $beforeOut += (float) $r->qty_out;
+                $afterIn += $newIns[$i];
+                $afterOut += $newOuts[$i];
+
+                if ((float) $r->qty_in != (float) $newIns[$i] || (float) $r->qty_out != (float) $newOuts[$i]) {
+                    $updates[] = [
+                        'id' => (int) $r->id,
+                        'qty_in' => $newIns[$i],
+                        'qty_out' => $newOuts[$i],
+                    ];
+                }
+            }
+        }
+
+        return [
+            'row_count' => count($updates),
+            'before_in' => round($beforeIn, 2),
+            'after_in' => $afterIn,
+            'before_out' => round($beforeOut, 2),
+            'after_out' => $afterOut,
+            'updates' => $updates,
+        ];
+    }
+
+    /**
+     * Apply bulk whole-number rebalance for all active decimal rows matching the filter.
+     */
+    public function bulkFixDecimalStock(Request $request)
+    {
+        if (auth()->id() != 1 && !auth()->user()->can('create stock-entry-finished-goods')) {
+            return unauthorizedRedirect();
+        }
+
+        $brandId = $request->filled('brand_id') ? (int) $request->input('brand_id') : null;
+        $storeTypeId = $request->filled('store_type_id') ? (int) $request->input('store_type_id') : null;
+
+        $plan = self::buildDecimalBulkFixPlan($brandId, $storeTypeId);
+        if (empty($plan['updates'])) {
+            return back()->with('info', 'No active decimal rows found to update.');
+        }
+
+        $now = now();
+        DB::transaction(function () use ($plan, $now) {
+            foreach ($plan['updates'] as $u) {
+                DB::table('stock_entry_items')
+                    ->where('id', $u['id'])
+                    ->update([
+                        'qty_in' => $u['qty_in'],
+                        'qty_out' => $u['qty_out'],
+                        'updated_at' => $now,
+                    ]);
+            }
+        });
+
+        return back()->with('success', "Bulk Auto-Fix completed: {$plan['row_count']} row(s) updated to whole numbers (In: {$plan['before_in']} → {$plan['after_in']}, Out: {$plan['before_out']} → {$plan['after_out']}).");
+    }
+
+    /**
+     * Apply whole-number fix to a single decimal stock_entry_items row.
+     */
+    public function fixDecimalStock(Request $request)
+    {
+        if (auth()->id() != 1 && !auth()->user()->can('create stock-entry-finished-goods')) {
+            return unauthorizedRedirect();
+        }
+
+        $validated = $request->validate([
+            'item_id' => 'required|integer|exists:stock_entry_items,id',
+            'action' => 'required|in:floor,ceil,round,delete,custom',
+            'qty_in' => 'nullable|integer|min:0',
+            'qty_out' => 'nullable|integer|min:0',
+        ]);
+
+        $item = StockEntryItem::withTrashed()->findOrFail($validated['item_id']);
+
+        DB::transaction(function () use ($item, $validated) {
+            if ($validated['action'] === 'delete') {
+                $item->deleted_at = now();
+                $item->save();
+                return;
+            }
+
+            if ($validated['action'] === 'custom') {
+                $item->qty_in = (int) ($validated['qty_in'] ?? floor((float) $item->qty_in));
+                $item->qty_out = (int) ($validated['qty_out'] ?? floor((float) $item->qty_out));
+            } elseif ($validated['action'] === 'floor') {
+                $item->qty_in = floor((float) $item->qty_in);
+                $item->qty_out = floor((float) $item->qty_out);
+            } elseif ($validated['action'] === 'ceil') {
+                $item->qty_in = ceil((float) $item->qty_in);
+                $item->qty_out = ceil((float) $item->qty_out);
+            } elseif ($validated['action'] === 'round') {
+                $item->qty_in = round((float) $item->qty_in);
+                $item->qty_out = round((float) $item->qty_out);
+            }
+            $item->save();
+        });
+
+        return back()->with('success', "Updated Stock Entry Item #{$item->id} ({$item->sku}) successfully.");
     }
 }

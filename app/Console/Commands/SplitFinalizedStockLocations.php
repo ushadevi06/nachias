@@ -128,6 +128,7 @@ class SplitFinalizedStockLocations extends Command
 
             $scanLocBreakdown = StockTakingScanLog::where('session_id', $session->id)
                 ->whereNotNull('store_location_id')
+                ->whereIn('scan_status', ['matched', 'excess'])
                 ->select('stock_taking_item_id', 'store_location_id', DB::raw('SUM(qty) as loc_qty'))
                 ->groupBy('stock_taking_item_id', 'store_location_id')
                 ->get()
@@ -221,29 +222,18 @@ class SplitFinalizedStockLocations extends Command
                     continue;
                 }
 
-                $scanLocTotal = round($itemLocs->sum(fn ($r) => floatval($r->loc_qty)), 2);
-                $remainingToAssign = $liveTotal;
+                $weightsByLoc = [];
+                foreach ($itemLocs as $locRow) {
+                    $lid = (int) $locRow->store_location_id;
+                    $weightsByLoc[$lid] = ($weightsByLoc[$lid] ?? 0.0) + floatval($locRow->loc_qty);
+                }
+                $allocated = \App\Http\Controllers\FgStockTakingController::allocateWholeUnitsProportionally($liveTotal, $weightsByLoc);
                 $inSplits = [];
-
-                foreach ($itemLocs as $idx => $locRow) {
-                    if ($remainingToAssign <= 0.0001) {
-                        break;
-                    }
-                    if (abs($liveTotal - $scanLocTotal) <= 0.01) {
-                        $assignQty = round(floatval($locRow->loc_qty), 2);
-                    } elseif ($idx === $itemLocs->count() - 1) {
-                        $assignQty = round($remainingToAssign, 2);
-                    } else {
-                        $assignQty = round(($liveTotal * floatval($locRow->loc_qty)) / max($scanLocTotal, 0.0001), 2);
-                    }
-                    $assignQty = min($assignQty, $remainingToAssign);
-                    if ($assignQty > 0.0001) {
-                        $inSplits[] = [
-                            'store_location_id' => (int) $locRow->store_location_id,
-                            'qty' => $assignQty,
-                        ];
-                        $remainingToAssign = round($remainingToAssign - $assignQty, 2);
-                    }
+                foreach ($allocated as $lid => $assignQty) {
+                    $inSplits[] = [
+                        'store_location_id' => (int) $lid,
+                        'qty' => $assignQty,
+                    ];
                 }
 
                 if (!empty($inSplits)) {

@@ -55,6 +55,14 @@
                             <a href="{{ route('stock_entries.location_assorted_view') }}" class="btn btn-outline-primary" id="location-assorted-btn" style="display: none;">
                                 <i class="menu-icon icon-base ri ri-arrow-left-right-line"></i> Location to Assorted
                             </a>
+                            {{-- <a href="{{ route('stock_entries.decimal_stock_audit') }}" class="btn btn-outline-warning" id="decimal-stock-audit-btn" style="display: none;">
+                                <i class="menu-icon icon-base ri ri-scales-3-line"></i> Decimal Stock Audit
+                            </a> --}}
+                        @endif
+                        @if(auth()->id() == 1 || auth()->user()->can('create stock-entry-finished-goods'))
+                            <a href="{{ route('stock_entries.finished_goods_add') }}" class="btn btn-primary" id="add-fg-stock-entry-btn" style="display: none;">
+                                <i class="menu-icon icon-base ri ri-add-circle-line"></i> Add Finished Goods
+                            </a>
                         @endif
                         @if(auth()->id() == 1 || auth()->user()->can('view stock-entry-raw-materials'))
                             <a href="{{ url('stock_entries/export-raw-materials') }}" class="btn btn-outline-success disabled" id="export-raw-materials-btn" style="display: none; pointer-events: none; opacity: 0.5;" tabindex="-1" aria-disabled="true">
@@ -522,6 +530,7 @@
                     $('#export-barcode-btn').show();
                     $('#stock-taking-btn').show();
                     $('#location-assorted-btn').show();
+                    $('#add-fg-stock-entry-btn').show();
                     $('#export-raw-materials-btn').hide();
                     table.column(1).visible(true);  // Stock Entry No
                     table.column(2).visible(true);  // Stock Date
@@ -556,6 +565,8 @@
                     $('#export-barcode-btn').hide();
                     $('#stock-taking-btn').hide();
                     $('#location-assorted-btn').hide();
+                    $('#decimal-stock-audit-btn').hide();
+                    $('#add-fg-stock-entry-btn').hide();
                     $('#export-raw-materials-btn').show();
                     table.column(1).visible(true);  // Stock Entry No
                     table.column(2).visible(true);  // Stock Date

@@ -82,7 +82,7 @@
             display: inline-block;
             visibility: hidden !important;
         }
-        .box-count-box {
+        /* .box-count-box {
             display: inline-block;
             border: 2px solid transparent;
             width: 46px;
@@ -96,6 +96,21 @@
             position: relative;
             top: 6px;
             vertical-align: middle;
+            border-radius: 4px;
+            color: #000 !important;
+        } */
+        .box-count-box {
+            position: absolute;
+            top: 5.5mm;
+            left: calc(83mm - 23px);
+            display: inline-block;
+            border: 2px solid transparent;
+            width: 46px;
+            line-height: 36px;
+            text-align: center;
+            font-family: Arial, 'Segoe UI', sans-serif !important;
+            font-size: 24px !important;
+            font-weight: 900 !important;
             border-radius: 4px;
             color: #000 !important;
         }
@@ -203,9 +218,18 @@
             font-weight: 600;
         }
 
-        .transport-section {
+        /* .transport-section {
             position: absolute;
             top: 80.5mm;
+            left: 102mm;
+            width: 60mm;
+            display: block;
+            margin: 0;
+            padding: 0;
+        } */
+         .transport-section {
+            position: absolute;
+            top: calc(83.5mm + 10px);
             left: 102mm;
             width: 60mm;
             display: block;
@@ -312,6 +336,9 @@
         $details = $customDetails ?? [];
         
         $cName = !empty($details['tamil_name']) ? $details['tamil_name'] : ($customer->tamil_name ?? $customer->name ?? '-');
+        if ($cName !== '-') {
+            $cName = trim(preg_replace('/\s*-[^-]*$/', '', $cName));
+        }
         $cAddr = !empty($details['tamil_address']) ? $details['tamil_address'] : ($customer->tamil_address ?? $customer->address_line_1 ?? '');
         $cPlace = !empty($details['tamil_place']) ? $details['tamil_place'] : ($customer->tamil_place ?? optional($customer->place)->place_name ?? '');
         $cZip = $customer->zip_code ?? '';

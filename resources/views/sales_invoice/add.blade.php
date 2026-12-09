@@ -113,8 +113,7 @@
                                 <div class="col-md-6 col-xl-3" id="store_container">
                                     <div class="form-floating form-floating-outline">
                                         <select id="store_id" name="store_id" class="select2 form-select @error('store_id') is-invalid @enderror"
-                                            data-placeholder="Select Store"
-                                            {{ isset($invoice) ? 'disabled' : '' }}>
+                                            data-placeholder="Select Store">
                                             <option value="">Select Store</option>
                                             @foreach ($stores as $store)
                                                 <option value="{{ $store->id }}"

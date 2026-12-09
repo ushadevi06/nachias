@@ -560,6 +560,14 @@ Route::middleware(['auth.admin', 'auth.session', 'role.active', 'employee.active
     Route::get('stock_entries/location-assorted-convert', [StockEntryController::class, 'locationAssortedConvertView'])->name('stock_entries.location_assorted_view');
     Route::post('stock_entries/location-assorted-preview', [StockEntryController::class, 'previewLocationAssorted'])->name('stock_entries.location_assorted_preview');
     Route::post('stock_entries/location-assorted-process', [StockEntryController::class, 'processLocationAssorted'])->name('stock_entries.location_assorted_process');
+    Route::get('stock_entries/fix-over-converted-assorted', [StockEntryController::class, 'fixOverConvertedAssortedView'])->name('stock_entries.fix_over_converted_view');
+    Route::post('stock_entries/fix-over-converted-assorted', [StockEntryController::class, 'applyFixOverConvertedAssorted'])->name('stock_entries.fix_over_converted_apply');
+    Route::post('stock_entries/restore-location-splits', [StockEntryController::class, 'restoreLocationSplits'])->name('stock_entries.restore_location_splits');
+    Route::get('stock_entries/finished-goods/add', [StockEntryController::class, 'addFinishedGoods'])->name('stock_entries.finished_goods_add');
+    Route::post('stock_entries/finished-goods/store', [StockEntryController::class, 'storeFinishedGoods'])->name('stock_entries.finished_goods_store');
+    Route::get('stock_entries/decimal-stock-audit', [StockEntryController::class, 'decimalStockAuditView'])->name('stock_entries.decimal_stock_audit');
+    Route::post('stock_entries/decimal-stock-audit/fix', [StockEntryController::class, 'fixDecimalStock'])->name('stock_entries.decimal_stock_fix');
+    Route::post('stock_entries/decimal-stock-audit/bulk-fix', [StockEntryController::class, 'bulkFixDecimalStock'])->name('stock_entries.decimal_stock_bulk_fix');
     Route::get('labels/print/{id}', [\App\Http\Controllers\LabelController::class, 'print']);
 
     /* FG Stock Taking */

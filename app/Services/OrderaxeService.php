@@ -316,12 +316,20 @@ class OrderaxeService
             $products = $orderData['products'] ?? [];
             $totalQty = 0;
             $totalAmount = 0;
-
+            $syncedItemsCount = 0;
             foreach ($products as $product) {
                 $combinations = $product['combinations'] ?? []; 
                 foreach ($combinations as $itemData) {
                     $barcode = $itemData['barcode'] ?? null;    
-                    $qty = $itemData['quantity'] ?? 0;         
+                    $qty = $itemData['quantity'] ?? 0;  
+                    if ((float) $qty <= 0) {
+                        Log::info('Orderaxe Sync: Skipped item with zero/negative quantity.', [
+                            'order_no' => $orderNo,
+                            'barcode' => $barcode,
+                            'qty' => $qty,
+                        ]);
+                        continue;
+                    }       
                     $rate = $itemData['price'] ?? $itemData['rate'] ?? $itemData['mrp'] ?? 0;             
                     $artNo = null;
                     $stockEntryItem = null;
@@ -422,6 +430,7 @@ class OrderaxeService
                     $amount = $qty * $rate;
                     $totalQty += $qty;
                     $totalAmount += $amount;
+                    $syncedItemsCount++;
 
                     SalesOrderItem::create([
                         'sale_order_id' => $salesOrder->id,
@@ -445,7 +454,13 @@ class OrderaxeService
                     ]);
                 }
             }
-
+             if ($syncedItemsCount === 0) {
+                DB::rollBack();
+                Log::info('Orderaxe Sync: Skipped order because all items have zero/negative stock.', [
+                    'order_no' => $orderNo,
+                ]);
+                return 'skipped';
+            }
             $setting = \App\Models\Setting::first();
             $businessStateId = $setting ? $setting->state_id : null;
             $customerStateId = $customer->state_id;
