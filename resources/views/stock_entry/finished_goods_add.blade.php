@@ -1,11 +1,11 @@
 @extends('layouts.common')
-@section('title', 'Add Finished Goods Stock Entry - ' . env('WEBSITE_NAME'))
+@section('title', 'Add Return / Single / Damage Stock Entry - ' . env('WEBSITE_NAME'))
 @section('content')
 <div class="container-xxl section-padding">
     <div class="row">
         <div class="col-lg-12">
             <div class="table-header-box d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
-                <h4 class="mb-0">Add Finished Goods Stock Entry</h4>
+                <h4 class="mb-0">Add Return / Single / Damage Stock Entry</h4>
                 <a href="{{ url('stock_entries?tab=finished_goods') }}" class="btn btn-secondary text-uppercase">
                     <i class="ri ri-arrow-left-line me-1"></i> Back to Stock Entry
                 </a>
@@ -41,10 +41,7 @@
                                     <select name="store_type_id" id="fg_store_type_id" class="select2 form-select @error('store_type_id') is-invalid @enderror" data-placeholder="Select Store Type">
                                         <option value=""></option>
                                         @foreach($storeTypes as $st)
-                                            @php
-                                                $isDefault = old('store_type_id') == $st->id || (!old('store_type_id') && stripos($st->store_type_name, 'FINISHED GOODS') !== false);
-                                            @endphp
-                                            <option value="{{ $st->id }}" {{ $isDefault ? 'selected' : '' }}>{{ trim($st->store_type_name) }}</option>
+                                            <option value="{{ $st->id }}" {{ old('store_type_id') == $st->id ? 'selected' : '' }}>{{ trim($st->store_type_name) }}</option>
                                         @endforeach
                                     </select>
                                     <label for="fg_store_type_id">Store Type <span class="text-danger">*</span></label>
@@ -422,10 +419,16 @@ $(document).ready(function() {
         $activeInput = $input;
         const q = ($input.val() || '').trim().toUpperCase();
         const matches = (!q ? FG_SUGGESTIONS : FG_SUGGESTIONS.filter(c => c.toUpperCase().includes(q))).slice(0, 20);
-        if (!matches.length) { $('#fg_autocomplete_dropdown').hide(); return; }
+        const rect = $input[0].getBoundingClientRect();
+        if (!matches.length) {
+            $('#fg_autocomplete_dropdown')
+                .html('<div class="px-3 py-2 text-danger small">No matching item code found</div>')
+                .css({ top: rect.bottom + 2 + 'px', left: rect.left + 'px', width: Math.max(rect.width, 220) + 'px' })
+                .show();
+            return;
+        }
         let html = matches.map((c, i) => `<div class="fg-autocomplete-item ${i === 0 ? 'active' : ''}" data-code="${escapeHtml(c)}"><span>${escapeHtml(c)}</span></div>`).join('');
         activeIdx = 0;
-        const rect = $input[0].getBoundingClientRect();
         $('#fg_autocomplete_dropdown').html(html).css({ top: rect.bottom + 2 + 'px', left: rect.left + 'px', width: Math.max(rect.width, 220) + 'px' }).show();
     }
 
@@ -483,6 +486,13 @@ $(document).ready(function() {
             $row.find('.fg-brand-id').val('');
             $row.find('.fg-brand-name').val('');
             setSelectReadonly($style, false);
+            if (prod) {
+                $(this).addClass('is-invalid');
+                $err.text(`Invalid Item Name '${prod}'. Select from dropdown (e.g. CF-PRT-FS).`);
+            } else {
+                $(this).removeClass('is-invalid');
+                $err.text('');
+            }
         }
 
         if (prod.endsWith('-FS') || prod.endsWith(' FS')) {
@@ -493,6 +503,10 @@ $(document).ready(function() {
             setSelectReadonly($sleeve, true);
         } else {
             setSelectReadonly($sleeve, false);
+            if (prod && parts.length >= 2 && !$err.text()) {
+                $(this).addClass('is-invalid');
+                $err.text(`Item Name '${prod}' must end with '-FS' or '-HS' (e.g. CF-PRT-FS).`);
+            }
         }
 
         applyArtRangeValidation($row);

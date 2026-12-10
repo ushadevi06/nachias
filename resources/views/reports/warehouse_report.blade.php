@@ -30,6 +30,7 @@
                         <option value="warehouse-summary" selected>🏬 Warehouse Summary</option>
                         <option value="brand-sales">📊 Brandwise Sales</option>
                         <option value="brand-stock">📦 Brandwise Stock</option>
+                        <option value="brandwise-finalized-stock">✅ Brandwise Finalized Stock</option>
                         <option value="assorted-stock">🏷️ Assorted Stock</option>
                         <option value="order-dispatch">🔄 Order vs Dispatch</option>
                         <option value="urgent-orders">🔥 Urgent Orders</option>
@@ -56,7 +57,7 @@
                         @endforeach
                     </select>
                 </div>
-                <div class="col-6 col-md-4 col-xl-2" id="customer_filter_col" style="{{ in_array(request('report_type'), ['brand-stock', 'brandwise-stock', 'job-card-tracking']) ? 'display: none;' : '' }}">
+                <div class="col-6 col-md-4 col-xl-2" id="customer_filter_col" style="{{ in_array(request('report_type'), ['brand-stock', 'brandwise-stock', 'brandwise-finalized-stock', 'job-card-tracking']) ? 'display: none;' : '' }}">
                     <label class="form-label small fw-bold text-muted">Customer</label>
                     <select class="form-select select2" name="customer_id" id="customer_id_select" data-placeholder="Select Customer">
                         <option value=""></option>
@@ -65,7 +66,7 @@
                         @endforeach
                     </select>
                 </div>
-                <div class="col-6 col-md-4 col-xl-2" id="warehouse_filter_col" style="{{ in_array(request('report_type'), ['stock-inward-sales', 'inward', 'stock-inward', 'job-card-tracking']) ? '' : 'display: none;' }}">
+                <div class="col-6 col-md-4 col-xl-2" id="warehouse_filter_col" style="{{ in_array(request('report_type'), ['stock-inward-sales', 'inward', 'stock-inward', 'job-card-tracking', 'brandwise-finalized-stock']) ? '' : 'display: none;' }}">
                     <label class="form-label small fw-bold text-muted">Warehouse</label>
                     <select class="form-select select2" name="warehouse_id" id="filter_warehouse_id">
                         <option value="all" {{ (request('warehouse_id') == 'all' || empty(request('warehouse_id'))) ? 'selected' : '' }}>All</option>
@@ -83,7 +84,7 @@
                         @endforeach
                     </select>
                 </div>
-                <div class="col-6 col-md-4 col-xl-2" id="store_location_filter_col" style="{{ request('report_type') === 'stock-inward-sales' ? '' : 'display: none;' }}">
+                <div class="col-6 col-md-4 col-xl-2" id="store_location_filter_col" style="{{ in_array(request('report_type'), ['stock-inward-sales', 'brandwise-finalized-stock']) ? '' : 'display: none;' }}">
                     <label class="form-label small fw-bold text-muted">Store Location</label>
                     <select class="form-select select2" name="store_id" id="filter_store_location_id" data-placeholder="All Store Locations">
                         <option value="" {{ empty(request('store_id')) ? 'selected' : '' }}>All Store Locations</option>
@@ -180,6 +181,11 @@
                 <!-- 2. Brandwise Stock Report (Setwise only) -->
                 <div class="tab-pane fade" id="brand-stock" role="tabpanel">
                     @include('reports.warehouse_report.brandwise_stock')
+                </div>
+
+                <!-- 2b. Brandwise Finalized Stock Report (Stock Taking) -->
+                <div class="tab-pane fade" id="brandwise-finalized-stock" role="tabpanel">
+                    @include('reports.warehouse_report.brandwise_finalized_stock')
                 </div>
 
                 <!-- 3. Assorted Stock Report (Single Store) -->
@@ -496,13 +502,16 @@ $(document).ready(function() {
             $('#unit_filter_col').hide();
             $('#tracking_status_filter_col').hide();
 
-            if (targetTabId === 'stock-inward-sales' || targetTabId === 'inward' || targetTabId === 'stock-inward') {
+            if (targetTabId === 'stock-inward-sales' || targetTabId === 'inward' || targetTabId === 'stock-inward' || targetTabId === 'brandwise-finalized-stock') {
                 $('#warehouse_filter_col').show();
             } else {
                 $('#warehouse_filter_col').hide();
             }
             if (targetTabId === 'stock-inward-sales') {
                 $('#store_type_filter_col').show();
+                $('#store_location_filter_col').show();
+            } else if (targetTabId === 'brandwise-finalized-stock') {
+                $('#store_type_filter_col').hide();
                 $('#store_location_filter_col').show();
             } else {
                 $('#store_type_filter_col').hide();
@@ -511,6 +520,9 @@ $(document).ready(function() {
 
             if (targetTabId === 'brand-stock' || targetTabId === 'brandwise-stock') {
                 $('#aging_filter_col').show();
+                $('#customer_filter_col').hide();
+            } else if (targetTabId === 'brandwise-finalized-stock') {
+                $('#aging_filter_col').hide();
                 $('#customer_filter_col').hide();
             } else {
                 $('#aging_filter_col').hide();
@@ -526,6 +538,9 @@ $(document).ready(function() {
     }
 
     $('#report_type_select').on('change', function() {
+        if (window.warehouseSummaryXhr && window.warehouseSummaryXhr.readyState !== 4) {
+            window.warehouseSummaryXhr.abort();
+        }
         let targetTabId = $(this).val();
         let selectedText = $(this).find('option:selected').text();
         
@@ -582,11 +597,14 @@ $(document).ready(function() {
         let activeTabId = $('.tab-pane.active').attr('id') || $('#report_type_select').val() || 'warehouse-summary';
 
         if (activeTabId === 'warehouse-summary') {
+            if (window.warehouseSummaryXhr && window.warehouseSummaryXhr.readyState !== 4) {
+                window.warehouseSummaryXhr.abort();
+            }
             let formData = form.serializeArray();
             formData.push({ name: 'active_tab', value: activeTabId });
             formData.push({ name: 'warehouse_id', value: $('#top_warehouse_select').val() });
 
-            $.ajax({
+            window.warehouseSummaryXhr = $.ajax({
                 url: form.attr('action'),
                 method: 'GET',
                 data: $.param(formData),
@@ -597,14 +615,22 @@ $(document).ready(function() {
                     }
                     if (typeof initWarehouseSummaryTable === 'function') initWarehouseSummaryTable();
                 },
-                error: function() {
-                    alert('An error occurred while fetching the summary.');
+                error: function(xhr, status) {
+                    if (status !== 'abort') {
+                        alert('An error occurred while fetching the summary.');
+                    }
                 },
                 complete: function() {
                     submitBtn.html(originalBtnHtml).prop('disabled', false);
                     showWarehouseReportLoading(false);
                 }
             });
+        } else if (activeTabId === 'brandwise-finalized-stock') {
+            if (typeof window.initBrandwiseFinalizedStockTable === 'function') {
+                window.initBrandwiseFinalizedStockTable();
+            } else if (typeof initBrandwiseFinalizedStockTable === 'function') {
+                initBrandwiseFinalizedStockTable();
+            }
         } else {
             var activeTable = $('#' + activeTabId).find('.datatables-products:visible');
             var isRealAjaxTable = false;
@@ -763,6 +789,10 @@ $(document).ready(function() {
             case 'brandwise-stock':
                 if (typeof window.initBrandwiseStockTable === 'function') window.initBrandwiseStockTable();
                 else if (typeof initBrandwiseStockTable === 'function') initBrandwiseStockTable();
+                break;
+            case 'brandwise-finalized-stock':
+                if (typeof window.initBrandwiseFinalizedStockTable === 'function') window.initBrandwiseFinalizedStockTable();
+                else if (typeof initBrandwiseFinalizedStockTable === 'function') initBrandwiseFinalizedStockTable();
                 break;
             case 'assorted-stock':
                 if (typeof window.initAssortedStockTable === 'function') window.initAssortedStockTable();

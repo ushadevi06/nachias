@@ -31,6 +31,7 @@
 
         $initialSysQty = floatval($stats['total_snapshot_qty'] ?? $stats['total_system_qty'] ?? 0);
         $initialSysVal = floatval($stats['total_snapshot_value'] ?? $stats['total_system_value'] ?? 0);
+        $movementQty = floatval($stats['total_movement_qty'] ?? 0);
         $openQty = floatval($stats['total_open_qty'] ?? 0);
         $openVal = floatval($stats['total_open_value'] ?? 0);
         $openSkus = (int) ($stats['open_skus'] ?? 0);
@@ -193,8 +194,15 @@
                             <img src="{{ stIconPath('location.png') }}" width="18" height="18" style="display: block; margin: auto;" />
                         </td>
                         <td style="vertical-align: middle;">
+                            @php
+                                $rackParts = array_values(array_filter(array_map('trim', explode('/', (string) $rackLocations))));
+                                $firstRack = $rackParts[0] ?? (string) $rackLocations;
+                                $displayRack = count($rackParts) > 1
+                                    ? \Illuminate\Support\Str::limit($firstRack, 18, '...') . ' ...'
+                                    : \Illuminate\Support\Str::limit($firstRack, 22, '...');
+                            @endphp
                             <span style="font-size: 8.5px; color: #64748b; font-weight: 600;">Rack / Location:</span><br>
-                            <strong style="font-size: 10.5px; color: #0f172a;">{{ $rackLocations }}</strong><br>
+                            <strong style="font-size: 10.5px; color: #0f172a; white-space: nowrap;">{{ $displayRack }}</strong><br>
                             <a href="{{ url('fg_stock_taking?session_id=' . $session->id) }}" target="_blank" style="font-size: 7.5px; color: #0284c7; text-decoration: underline;">(See rack details)</a>
                         </td>
                     </tr>
@@ -325,19 +333,32 @@
             <tr style="background-color: #eef6ff; color: #1d4ed8;">
                 <td style="text-align: center; font-weight: 700; font-size: 10px; padding: 7.5px 2px; border: 1px solid #d1e1ee;">2.</td>
                 <td style="padding: 7.5px 6px; border: 1px solid #d1e1ee;">
-                    <strong style="font-size: 10.5px; color: #1d4ed8;">(+) Open Stock Added</strong><br>
-                    <span style="font-size: 8px; color: #64748b;">(Not in system but found physically)</span>
+                    @if(!empty($isOpenStockAsScanned))
+                        <strong style="font-size: 10.5px; color: #1d4ed8;">Open Stock (Used as Physical Count)</strong><br>
+                        <span style="font-size: 8px; color: #64748b;">(Entered via Open Stock; not added to System Stock)</span>
+                    @else
+                        <strong style="font-size: 10.5px; color: #1d4ed8;">(+) Open Stock Added</strong><br>
+                        <span style="font-size: 8px; color: #64748b;">(Not in system but found physically)</span>
+                    @endif
                 </td>
                 <td style="text-align: center; font-weight: 700; font-size: 10.5px; padding: 7.5px 4px; border: 1px solid #d1e1ee;">{{ number_format($openSkus) }} SKUs</td>
-                <td style="text-align: center; font-weight: 700; font-size: 10.5px; padding: 7.5px 4px; border: 1px solid #d1e1ee;">+ {{ number_format($openQty, 0) }} pcs</td>
-                <td style="text-align: right; font-weight: 700; font-size: 10.5px; padding: 7.5px 6px; border: 1px solid #d1e1ee;">+ Rs. {{ number_format($openVal, 2) }}</td>
-                <td style="font-size: 8.5px; color: #1e3a8a; padding: 7.5px 6px; border: 1px solid #d1e1ee; line-height: 1.25;">Found during stock taking (physical stock not updated in system). Potential inward issue.</td>
+                <td style="text-align: center; font-weight: 700; font-size: 10.5px; padding: 7.5px 4px; border: 1px solid #d1e1ee;">{{ !empty($isOpenStockAsScanned) ? '' : '+ ' }}{{ number_format($openQty, 0) }} pcs</td>
+                <td style="text-align: right; font-weight: 700; font-size: 10.5px; padding: 7.5px 6px; border: 1px solid #d1e1ee;">{{ !empty($isOpenStockAsScanned) ? '' : '+ ' }}Rs. {{ number_format($openVal, 2) }}</td>
+                <td style="font-size: 8.5px; color: #1e3a8a; padding: 7.5px 6px; border: 1px solid #d1e1ee; line-height: 1.25;">
+                    {{ !empty($isOpenStockAsScanned) ? 'No barcode scans; full physical count entered via Open Stock and compared against System Stock.' : 'Found during stock taking (physical stock not updated in system). Potential inward issue.' }}
+                </td>
             </tr>
             <tr style="background-color: #fafbff;">
                 <td style="text-align: center; font-weight: 700; font-size: 10px; padding: 7.5px 2px; border: 1px solid #d1e1ee;">3.</td>
                 <td style="padding: 7.5px 6px; border: 1px solid #d1e1ee;">
                     <strong style="font-size: 10.5px; color: #0f172a;">(=) Total Expected Stock</strong><br>
-                    <span style="font-size: 8px; color: #64748b;">(System stock + Open stock)</span>
+                    @if(!empty($isOpenStockAsScanned))
+                        <span style="font-size: 8px; color: #64748b;">(System stock before count)</span>
+                    @elseif(abs($movementQty) > 0.0001)
+                        <span style="font-size: 8px; color: #64748b;">(System {{ number_format($initialSysQty, 0) }} {{ $movementQty > 0 ? '+' : '-' }} {{ number_format(abs($movementQty), 0) }} pcs inward/movement during audit)</span>
+                    @else
+                        <span style="font-size: 8px; color: #64748b;">(System stock + Open stock)</span>
+                    @endif
                 </td>
                 <td style="text-align: center; font-weight: 700; font-size: 10.5px; padding: 7.5px 4px; border: 1px solid #d1e1ee;">{{ number_format($totalSkus) }} SKUs</td>
                 <td style="text-align: center; font-weight: 700; font-size: 10.5px; padding: 7.5px 4px; border: 1px solid #d1e1ee;">{{ number_format($targetSysQty, 0) }} pcs</td>
@@ -655,8 +676,8 @@
     <table style="width: 98%; margin: auto; padding-top: 6px;">
         <tr>
             <td style="width: 28%; vertical-align: middle; text-align: center;">
-                <img src="{{ stIconPath('footer_star.png') }}" width="38" height="38" style="vertical-align: middle; margin-right: 6px;" />
-                <span style="font-size: 25px; font-weight: bold; color: #002d72; font-style: italic;">Thank You</span>
+                <strong style="font-size: 10.5px; color: #1d4ed8;">(+) Open Stock Added</strong><br>
+                <span style="font-size: 8px; color: #64748b;">(Not in system but found physically)</span>
             </td>
             <td style="width: 28%; vertical-align: middle; text-align: center; border-left: 1.5px solid #cbd5e1; border-right: 1.5px solid #cbd5e1; padding: 0 8px;">
                 <strong style="font-size: 22px; font-weight: 800; color: #002d72;">&ldquo;{{ $auditorName }}&rdquo;</strong><br>

@@ -101,8 +101,8 @@
         } */
         .box-count-box {
             position: absolute;
-            top: 5.5mm;
-            left: calc(83mm - 23px);
+            top: calc(5.5mm + 5px);
+            left: calc(83mm - 38px);
             display: inline-block;
             border: 2px solid transparent;
             width: 46px;
@@ -130,7 +130,7 @@
             padding: 0;
             margin: 0;
             position: absolute;
-            top: 17.5mm; 
+            top: calc(17.5mm + 5px); 
             left: 17mm;  
             width: 140mm;
             display: block;
@@ -229,7 +229,7 @@
         } */
          .transport-section {
             position: absolute;
-            top: calc(83.5mm + 10px);
+            top: 83.5mm;
             left: 102mm;
             width: 60mm;
             display: block;

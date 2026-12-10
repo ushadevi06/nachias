@@ -172,6 +172,7 @@ class SalesOrderController extends Controller
                 $action = '<div class="button-box">';
                 if (auth()->id() == 1 || auth()->user()->can('view_details sales-order')) {
                     $action .= '<a href="' . url('sales_orders/view/' . $so->id) . '" class="btn btn-view"><i class="icon-base ri ri-eye-line"></i></a>';
+                    $action .= '<a href="' . url('sales_orders/picklist/' . $so->id) . '" target="_blank" class="btn btn-view" title="Picklist"><i class="icon-base ri ri-file-list-3-line"></i></a>';
                 }
                 if ($so->status == 'Draft' || $so->status == 'Pending') {
                     if (auth()->id() == 1 || auth()->user()->can('edit sales-order')) {
@@ -1074,6 +1075,393 @@ class SalesOrderController extends Controller
         return view('sales_order.pdf', compact('salesOrder', 'setting', 'taxSummary', 'totalInWords', 'totalTaxInWords', 'is_print'));
     }
 
+    public function picklist($id)
+    {
+        if (auth()->id() != 1 && !auth()->user()->can('view_details sales-order')) {
+            return unauthorizedRedirect();
+        }
+        $data = $this->buildPicklistData($id);
+        $data['is_print'] = true;
+        return view('sales_order.picklist', $data);
+    }
+
+    public function picklistPdf($id)
+    {
+        if (auth()->id() != 1 && !auth()->user()->can('view_details sales-order')) {
+            return unauthorizedRedirect();
+        }
+        $data = $this->buildPicklistData($id);
+        $data['is_print'] = false;
+
+        $pdf = Pdf::loadView('sales_order.picklist', $data);
+        $pdf->setPaper('A4', 'landscape');
+
+        $safeSoNo = str_replace(['/', '\\'], '_', $data['salesOrder']->so_no);
+        return $pdf->stream('Picklist_' . $safeSoNo . '.pdf');
+    }
+
+    private function buildPicklistData($id): array
+    {
+        $salesOrder = SalesOrder::with([
+            'customer.state',
+            'customer.city',
+            'brand',
+            'store',
+            'items.brandCategory',
+            'items.item.brand',
+            'items.item.style',
+            'items.color',
+            'items.size',
+            'items.stockEntryItem',
+        ])->findOrFail($id);
+
+        $setting = Setting::with(['state', 'city'])->first();
+        $allBrands = \App\Models\Brand::all();
+        $brandsByCode = $allBrands->keyBy(fn($b) => trim((string) $b->code));
+        $stylesByCode = \App\Models\Style::all()->keyBy(fn($s) => trim((string) $s->code));
+
+        $artNos = [];
+        $skus = [];
+        foreach ($salesOrder->items as $item) {
+            if (!empty($item->art_no) && $item->art_no !== '-') {
+                $artNos[] = trim((string) $item->art_no);
+            }
+            if (!empty($item->sku)) {
+                $skus[] = trim((string) $item->sku);
+            }
+        }
+        $artNos = array_values(array_unique($artNos));
+        $skus = array_values(array_unique($skus));
+
+        // Fetch live FG rack stock ordered by rack location ASC, then FIFO id ASC
+        $stockPool = [];
+        if (!empty($artNos) || !empty($skus)) {
+            $stockQuery = DB::table('stock_entry_items')
+                ->leftJoin('store_locations', 'stock_entry_items.store_location_id', '=', 'store_locations.id')
+                ->select(
+                    'stock_entry_items.id',
+                    'stock_entry_items.art_no',
+                    'stock_entry_items.sku',
+                    'stock_entry_items.size',
+                    'stock_entry_items.color_id',
+                    'stock_entry_items.store_location_id',
+                    DB::raw("COALESCE(store_locations.store_location, 'Unassigned') as rack_no"),
+                    DB::raw('(stock_entry_items.qty_in - COALESCE(stock_entry_items.qty_out, 0)) as avail_qty')
+                )
+                ->where('stock_entry_items.stock_type', 'finished_goods')
+                ->whereNull('stock_entry_items.deleted_at')
+                ->whereRaw('(stock_entry_items.qty_in - COALESCE(stock_entry_items.qty_out, 0)) > 0')
+                ->where(function ($q) use ($artNos, $skus) {
+                    if (!empty($artNos)) {
+                        $q->whereIn('stock_entry_items.art_no', $artNos);
+                    }
+                    if (!empty($skus)) {
+                        $q->orWhereIn('stock_entry_items.sku', $skus);
+                    }
+                });
+
+            if (!empty($salesOrder->store_id)) {
+                $this->applyStoreStockFilter($stockQuery, (int) $salesOrder->store_id, 'stock_entry_items.store_type_id');
+            }
+
+            $stockRows = $stockQuery
+                ->orderByRaw("CASE WHEN store_locations.store_location IS NULL OR store_locations.store_location = '' THEN 1 ELSE 0 END")
+                ->orderBy('store_locations.store_location', 'asc')
+                ->orderBy('stock_entry_items.id', 'asc')
+                ->get();
+
+            foreach ($stockRows as $sr) {
+                $keyArtSize = strtoupper(trim((string) $sr->art_no)) . '|' . strtoupper(trim((string) $sr->size));
+                $stockPool[$keyArtSize][] = [
+                    'rack_no' => $sr->rack_no,
+                    'avail_qty' => (float) $sr->avail_qty,
+                    'color_id' => $sr->color_id,
+                    'sku' => $sr->sku,
+                ];
+            }
+        }
+
+        // Fetch live Production WIP balance per art_no + size
+        $wipPool = [];
+        if (!empty($artNos)) {
+            $wipRows = DB::table('production_receipt_items')
+                ->join('production_receipts', 'production_receipt_items.production_receipt_id', '=', 'production_receipts.id')
+                ->select(
+                    'production_receipt_items.art_no',
+                    'production_receipt_items.size',
+                    DB::raw('SUM(GREATEST(COALESCE(production_receipt_items.balance_qty, 0), 0)) as wip_qty')
+                )
+                ->whereIn('production_receipt_items.art_no', $artNos)
+                ->groupBy('production_receipt_items.art_no', 'production_receipt_items.size')
+                ->get();
+
+            foreach ($wipRows as $wr) {
+                $k = strtoupper(trim((string) $wr->art_no)) . '|' . strtoupper(trim((string) $wr->size));
+                $wipPool[$k] = (float) $wr->wip_qty;
+            }
+        }
+
+        $isOrderClosed = in_array($salesOrder->status, ['Closed', 'Cancelled'], true);
+        $allSizes = [];
+        $brandGroups = [];
+        $brandSummary = [];
+        $totalOrderQty = 0;
+        $totalReadyQty = 0;
+        $totalWipQty = 0;
+        $totalClosedQty = 0;
+        $rackList = [];
+
+        foreach ($salesOrder->items as $item) {
+            $meta = $this->resolvePicklistItemMeta($item, $salesOrder, $allBrands, $brandsByCode, $stylesByCode);
+            $brandName = $meta['brand_name'];
+            $artNo = $meta['art_no'];
+            $description = $meta['description'];
+            $sizeLabel = $meta['size'];
+            $orderQty = (float) ($item->qty ?? 0);
+
+            if ($sizeLabel !== '' && $sizeLabel !== '-') {
+                $allSizes[$sizeLabel] = $sizeLabel;
+            }
+
+            if (!isset($brandSummary[$brandName])) {
+                $brandSummary[$brandName] = [
+                    'brand' => $brandName,
+                    'order_qty' => 0,
+                    'ready_qty' => 0,
+                    'wip_qty' => 0,
+                    'closed_qty' => 0,
+                ];
+            }
+            $brandSummary[$brandName]['order_qty'] += $orderQty;
+            $totalOrderQty += $orderQty;
+
+            $remaining = $orderQty;
+            $keyArtSize = strtoupper(trim($artNo)) . '|' . strtoupper(trim($sizeLabel));
+
+            // 1. Allocate Ready Stock across multiple racks
+            if (!$isOrderClosed && $remaining > 0 && !empty($stockPool[$keyArtSize])) {
+                foreach ($stockPool[$keyArtSize] as &$rackSlot) {
+                    if ($remaining <= 0) {
+                        break;
+                    }
+                    if ($rackSlot['avail_qty'] <= 0) {
+                        continue;
+                    }
+                    $take = min($remaining, $rackSlot['avail_qty']);
+                    $rackSlot['avail_qty'] -= $take;
+                    $remaining -= $take;
+
+                    $this->appendPicklistMatrixRow(
+                        $brandGroups,
+                        $brandName,
+                        $artNo,
+                        $description,
+                        $rackSlot['rack_no'],
+                        'Ready',
+                        $sizeLabel,
+                        $take
+                    );
+                    $brandSummary[$brandName]['ready_qty'] += $take;
+                    $totalReadyQty += $take;
+                    $rackList[$rackSlot['rack_no']] = $rackSlot['rack_no'];
+                }
+                unset($rackSlot);
+            }
+
+            // 2. Allocate remaining to Closed or WIP
+            if ($remaining > 0) {
+                if ($isOrderClosed) {
+                    $this->appendPicklistMatrixRow(
+                        $brandGroups,
+                        $brandName,
+                        $artNo,
+                        $description,
+                        '-',
+                        'Closed',
+                        $sizeLabel,
+                        $remaining
+                    );
+                    $brandSummary[$brandName]['closed_qty'] += $remaining;
+                    $totalClosedQty += $remaining;
+                } else {
+                    $prodWipAvail = $wipPool[$keyArtSize] ?? 0;
+                    if ($prodWipAvail > 0) {
+                        $wipPool[$keyArtSize] = max(0, $prodWipAvail - $remaining);
+                    }
+                    $this->appendPicklistMatrixRow(
+                        $brandGroups,
+                        $brandName,
+                        $artNo,
+                        $description,
+                        'Production',
+                        'WIP',
+                        $sizeLabel,
+                        $remaining
+                    );
+                    $brandSummary[$brandName]['wip_qty'] += $remaining;
+                    $totalWipQty += $remaining;
+                }
+            }
+        }
+
+        // Sort sizes naturally (e.g., 36, 38, 40, 42, 44)
+        $sizes = array_values($allSizes);
+        usort($sizes, function ($a, $b) {
+            return strnatcasecmp((string) $a, (string) $b);
+        });
+
+        // Sort rows inside each brand by Rack No. ASC, then Art No. ASC
+        foreach ($brandGroups as &$group) {
+            usort($group['rows'], function ($a, $b) {
+                $rackCmp = strnatcasecmp($a['rack_no'], $b['rack_no']);
+                if ($rackCmp !== 0) {
+                    return $rackCmp;
+                }
+                return strnatcasecmp($a['art_no'], $b['art_no']);
+            });
+        }
+        unset($group);
+
+        $pcsPerBox = 44;
+        $boxesNeeded = $totalReadyQty > 0 ? (int) ceil($totalReadyQty / $pcsPerBox) : 0;
+
+        $sampleRacks = array_slice(array_values(array_filter($rackList, fn($r) => $r !== 'Unassigned' && $r !== '-')), 0, 3);
+
+        return compact(
+            'salesOrder',
+            'setting',
+            'brandGroups',
+            'brandSummary',
+            'sizes',
+            'totalOrderQty',
+            'totalReadyQty',
+            'totalWipQty',
+            'totalClosedQty',
+            'pcsPerBox',
+            'boxesNeeded',
+            'sampleRacks'
+        );
+    }
+
+    private function resolvePicklistItemMeta($item, $salesOrder, $allBrands, $brandsByCode, $stylesByCode): array
+    {
+        $codeToParse = '';
+        if ($item->stockEntryItem && !empty($item->stockEntryItem->finished_item_code)) {
+            $codeToParse = $item->stockEntryItem->finished_item_code;
+        } elseif (!empty($item->getAttributes()['item_name']) || !empty($item->item_name)) {
+            $codeToParse = formatStockItemName($item->getAttributes()['item_name'] ?? $item->item_name);
+        } else {
+            $codeToParse = $item->finished_item_code ?? '';
+        }
+
+        $brandName = '';
+        $styleName = '';
+        $sleeve = '';
+
+        if ($item->item) {
+            $brandName = $item->item->brand ? $item->item->brand->brand_name : ($item->brandCategory ? $item->brandCategory->name : '');
+            $styleName = $item->item->style ? $item->item->style->style_name : $item->item->name;
+        } elseif ($item->stockEntryItem && $item->stockEntryItem->item) {
+            $seItem = $item->stockEntryItem->item;
+            $brandName = $seItem->brand ? $seItem->brand->brand_name : ($seItem->brandCategory ? $seItem->brandCategory->name : '');
+            $styleName = $seItem->style ? $seItem->style->style_name : $seItem->name;
+        }
+
+        if (!empty($item->sleeve)) {
+            $sleeveVal = is_array($item->sleeve) ? ($item->sleeve[0] ?? '') : $item->sleeve;
+            $sleeveUpper = strtoupper(trim((string) $sleeveVal));
+            $sleeve = match ($sleeveUpper) {
+                'FULL', 'F/S', 'FS' => 'F/S',
+                'HALF', 'H/S', 'HS' => 'H/S',
+                default => trim((string) $sleeveVal),
+            };
+        }
+
+        if (!empty($codeToParse) && $codeToParse !== '-') {
+            $parts = explode('-', $codeToParse);
+            if (count($parts) >= 2) {
+                $dbBrand = $brandsByCode[trim($parts[0])] ?? null;
+                $dbStyle = $stylesByCode[trim($parts[1])] ?? null;
+                if ($dbBrand && $dbStyle) {
+                    $brandName = $dbBrand->brand_name;
+                    $styleName = $dbStyle->style_name;
+                    if (empty($sleeve) && isset($parts[2])) {
+                        $sv = strtoupper(trim($parts[2]));
+                        $sleeve = in_array($sv, ['FULL', 'F/S', 'FS'], true) ? 'F/S' : (in_array($sv, ['HALF', 'H/S', 'HS'], true) ? 'H/S' : trim($parts[2]));
+                    }
+                }
+            }
+        }
+
+        if (empty($brandName)) {
+            $brandName = $salesOrder->brand->brand_name ?? 'General';
+        }
+
+        $colorName = $item->api_color ?: ($item->color->color_name ?? '');
+        $descParts = array_filter([trim($styleName ?: $codeToParse), $sleeve]);
+        $description = implode(' ', $descParts);
+        if (!empty($colorName) && $colorName !== '-') {
+            $description = $description ? ($description . ' – ' . $colorName) : $colorName;
+        }
+
+        $size = trim((string) ($item->size->name ?? $item->stockEntryItem->size ?? $item->size_id ?? '-'));
+        $artNo = trim((string) ($item->art_no ?: '-'));
+
+        return [
+            'brand_name' => $brandName,
+            'art_no' => $artNo,
+            'description' => $description ?: '-',
+            'size' => $size,
+        ];
+    }
+
+    private function appendPicklistMatrixRow(
+        array &$brandGroups,
+        string $brandName,
+        string $artNo,
+        string $description,
+        string $rackNo,
+        string $status,
+        string $sizeLabel,
+        float $qty
+    ): void {
+        if (!isset($brandGroups[$brandName])) {
+            $brandGroups[$brandName] = [
+                'brand_name' => $brandName,
+                'total_qty' => 0,
+                'ready_qty' => 0,
+                'wip_qty' => 0,
+                'closed_qty' => 0,
+                'rows' => [],
+            ];
+        }
+
+        $rowKey = md5($artNo . '|' . $description . '|' . $rackNo . '|' . $status);
+        if (!isset($brandGroups[$brandName]['rows'][$rowKey])) {
+            $brandGroups[$brandName]['rows'][$rowKey] = [
+                'art_no' => $artNo,
+                'description' => $description,
+                'rack_no' => $rackNo,
+                'status' => $status,
+                'sizes' => [],
+                'qty' => 0,
+            ];
+        }
+
+        $brandGroups[$brandName]['rows'][$rowKey]['sizes'][$sizeLabel] =
+            ($brandGroups[$brandName]['rows'][$rowKey]['sizes'][$sizeLabel] ?? 0) + $qty;
+        $brandGroups[$brandName]['rows'][$rowKey]['qty'] += $qty;
+
+        $brandGroups[$brandName]['total_qty'] += $qty;
+        if ($status === 'Ready') {
+            $brandGroups[$brandName]['ready_qty'] += $qty;
+        } elseif ($status === 'WIP') {
+            $brandGroups[$brandName]['wip_qty'] += $qty;
+        } else {
+            $brandGroups[$brandName]['closed_qty'] += $qty;
+        }
+    }
+
     public function getFinishedItemDetails($code, $color_id)
     {
         $stockItem = DB::table('stock_entry_items')->where('finished_item_code', $code)->where('color_id', $color_id)->where('stock_type', 'finished_goods')->whereNull('deleted_at')->select('item_id', 'art_no', 'size', 'price', 'uom_id', DB::raw('SUM(qty_in - qty_out) as balance'))->groupBy('item_id', 'art_no', 'size', 'price', 'uom_id')->first();
@@ -1176,7 +1564,17 @@ class SalesOrderController extends Controller
         $size = $request->size;
 		$artNo = $request->art_no;
 		$brandId = $request->brand_id;
-        $storeId = (int)($request->store_id ?? 0);
+        $rawStoreIds = $request->input('store_ids', $request->store_id);
+        if (is_array($rawStoreIds)) {
+            $storeIds = array_values(array_unique(array_filter(array_map('intval', $rawStoreIds))));
+        } elseif (is_string($rawStoreIds) && str_contains($rawStoreIds, ',')) {
+            $storeIds = array_values(array_unique(array_filter(array_map('intval', explode(',', $rawStoreIds)))));
+        } elseif (!empty($rawStoreIds)) {
+            $storeIds = [(int)$rawStoreIds];
+        } else {
+            $storeIds = [];
+        }
+        $storeId = count($storeIds) === 1 ? $storeIds[0] : (!empty($storeIds) ? $storeIds : 0);
 		
         $candidateCodes = array_filter([$code]);
         if (\Illuminate\Support\Facades\Schema::hasTable('barcode_aliases')) {
@@ -1189,6 +1587,20 @@ class SalesOrderController extends Controller
                 $candidateCodes[] = $aliasRev->old_barcode;
             }
         }
+
+        $applySleeveFilter = static function ($q, ?string $slv, string $col = 'sleeve_type'): void {
+            $u = strtoupper(trim((string) $slv));
+            if ($u === '') {
+                return;
+            }
+            if (in_array($u, ['F/S', 'FULL', 'FULL SLEEVE'], true)) {
+                $q->whereRaw("UPPER(TRIM({$col})) IN ('F/S', 'FULL', 'FULL SLEEVE')");
+            } elseif (in_array($u, ['H/S', 'HALF', 'HALF SLEEVE'], true)) {
+                $q->whereRaw("UPPER(TRIM({$col})) IN ('H/S', 'HALF', 'HALF SLEEVE')");
+            } else {
+                $q->where($col, $slv);
+            }
+        };
 
         $exactMatchQuery = DB::table('stock_entry_items')
             ->where(function($q) use ($candidateCodes) {
@@ -1215,7 +1627,7 @@ class SalesOrderController extends Controller
             $exactMatchQuery->where('finished_item_code', $itemCode);
         }
         if ($sleeveType) {
-            $exactMatchQuery->where('sleeve_type', $sleeveType);
+            $applySleeveFilter($exactMatchQuery, $sleeveType, 'sleeve_type');
         }
         if ($size) {
             $exactMatchQuery->where('size', $size);
@@ -1228,8 +1640,8 @@ class SalesOrderController extends Controller
             $fallbackQuery = DB::table('stock_entry_items')
                 ->where('art_no', $artNo)
                 ->where('size', $size)
-                ->when($sleeveType, function($q) use ($sleeveType) {
-                    $q->where('sleeve_type', $sleeveType);
+                ->when($sleeveType, function($q) use ($sleeveType, $applySleeveFilter) {
+                    $applySleeveFilter($q, $sleeveType, 'sleeve_type');
                 })
                 ->when($itemCode, function($q) use ($itemCode) {
                     $q->where('finished_item_code', $itemCode);
@@ -1267,16 +1679,16 @@ class SalesOrderController extends Controller
             $targetSize = $size ?: ($exactMatch->size ?? null);
             $targetSleeve = $sleeveType ?: ($exactMatch->sleeve_type ?? null);
 
-            $query->where(function($q) use ($candidateCodes, $exactMatch, $targetArt, $targetSize, $targetSleeve) {
+            $query->where(function($q) use ($candidateCodes, $exactMatch, $targetArt, $targetSize, $targetSleeve, $applySleeveFilter) {
                 $q->whereIn('stock_entry_items.sku', $candidateCodes)
                   ->orWhereIn('stock_entry_items.barcode', $candidateCodes)
                   ->orWhere('stock_entry_items.id', $exactMatch->id);
                 if (!empty($targetArt) && !empty($targetSize)) {
-                    $q->orWhere(function($sub) use ($targetArt, $targetSize, $targetSleeve) {
+                    $q->orWhere(function($sub) use ($targetArt, $targetSize, $targetSleeve, $applySleeveFilter) {
                         $sub->where('stock_entry_items.art_no', $targetArt)
                             ->where('stock_entry_items.size', $targetSize);
                         if (!empty($targetSleeve)) {
-                            $sub->where('stock_entry_items.sleeve_type', $targetSleeve);
+                            $applySleeveFilter($sub, $targetSleeve, 'stock_entry_items.sleeve_type');
                         }
                     });
                 }
@@ -1285,7 +1697,7 @@ class SalesOrderController extends Controller
                 $query->where('finished_item_code', $itemCode);
             }
             if ($sleeveType) {
-                $query->where('sleeve_type', $sleeveType);
+                $applySleeveFilter($query, $sleeveType, 'stock_entry_items.sleeve_type');
             }
 			if ($size) {
                 $query->where('size', $size);
@@ -1303,7 +1715,7 @@ class SalesOrderController extends Controller
                 }
             });
             if ($sleeveType) {
-                $query->where('sleeve_type', $sleeveType);
+                $applySleeveFilter($query, $sleeveType, 'stock_entry_items.sleeve_type');
             }
             if ($size) {
                 $query->where('size', $size);
@@ -1323,6 +1735,7 @@ class SalesOrderController extends Controller
             'stock_entry_items.uom_id',
             'stock_entry_items.sleeve_type',
             'stock_entry_items.sku',
+            DB::raw('MAX(stock_entry_items.store_type_id) as store_type_id'),
             DB::raw('MAX(stock_entry_items.id) as stock_entry_item_id'),
             DB::raw('SUM(stock_entry_items.qty_in - stock_entry_items.qty_out) as balance')
         )->groupBy('stock_entry_items.finished_item_code', 'stock_entry_items.color_id', 'stock_entry_items.item_id', 'stock_entry_items.art_no', 'stock_entry_items.size', 'stock_entry_items.uom_id', 'stock_entry_items.sleeve_type', 'stock_entry_items.sku')->get();
@@ -1399,6 +1812,7 @@ class SalesOrderController extends Controller
                 'brand_name' => $brandName,
                 'brand_cat_id' => $item ? $item->brand_category_id : null,
                 'stock_entry_item_id' => $target->stock_entry_item_id ?? $target->id,
+                'store_id' => $target->store_type_id ?? (is_array($storeId) ? ($storeId[0] ?? 3) : ($storeId ?: 3)),
                 'color_id' => $target->color_id,
                 'api_color' => $api_color,
                 'size' => $target->size,
@@ -1457,13 +1871,18 @@ class SalesOrderController extends Controller
         return response()->json(['success' => false, 'message' => 'Item not found or out of stock.']);
     }
 
-    private function applyStoreStockFilter($query, int $storeId, string $column = 'stock_entry_items.store_type_id'): void
+    private function applyStoreStockFilter($query, int|array $storeId, string $column = 'stock_entry_items.store_type_id'): void
     {
-        $query->where(function ($sq) use ($storeId, $column) {
-            if ($storeId === 3) {
-                $sq->where($column, 3)->orWhereNull($column);
-            } elseif ($storeId > 0) {
-                $sq->where($column, $storeId);
+        $ids = is_array($storeId)
+            ? array_values(array_unique(array_filter(array_map('intval', $storeId))))
+            : ($storeId > 0 ? [$storeId] : []);
+
+        $query->where(function ($sq) use ($ids, $column) {
+            if (!empty($ids)) {
+                $sq->whereIn($column, $ids);
+                if (in_array(3, $ids, true)) {
+                    $sq->orWhereNull($column);
+                }
             } else {
                 $sq->whereNull($column)->orWhereNotIn($column, [6, 12, 14]);
             }
@@ -1474,7 +1893,14 @@ class SalesOrderController extends Controller
     {
         $term = $request->term;
         $brandId = $request->brand_id;
-        $storeId = (int)($request->store_id ?? 0);
+        $rawStoreIds = $request->input('store_ids', $request->store_id);
+        if (is_array($rawStoreIds)) {
+            $storeId = array_values(array_unique(array_filter(array_map('intval', $rawStoreIds))));
+        } elseif (is_string($rawStoreIds) && str_contains($rawStoreIds, ',')) {
+            $storeId = array_values(array_unique(array_filter(array_map('intval', explode(',', $rawStoreIds)))));
+        } else {
+            $storeId = (int)($rawStoreIds ?? 0);
+        }
 
         $searchTerms = [$term];
         if (\Illuminate\Support\Facades\Schema::hasTable('barcode_aliases')) {

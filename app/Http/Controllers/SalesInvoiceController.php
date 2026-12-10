@@ -112,12 +112,14 @@ class SalesInvoiceController extends Controller
             }
 
             if ($request->filled('store_id')) {
-                if ((int)$request->store_id === 3) {
-                    $baseQuery->where(function($q) {
-                        $q->where('store_id', 3)->orWhereNull('store_id');
-                    });
-                } else {
-                    $baseQuery->where('store_id', $request->store_id);
+                $filterStoreId = (int)$request->store_id;
+                $baseQuery->where(function ($q) use ($filterStoreId) {
+                    $q->where('store_id', $filterStoreId)
+                      ->orWhereJsonContains('store_ids', $filterStoreId)
+                      ->orWhereJsonContains('store_ids', (string)$filterStoreId);
+                });
+                if ($filterStoreId === 3) {
+                    $baseQuery->orWhereNull('store_id');
                 }
             }
 
@@ -330,16 +332,41 @@ class SalesInvoiceController extends Controller
                     ' . $eInvoiceBtn . '
                 </div>';
 
-                $storeName = 'Finished Goods';
-                $storeBadgeClass = 'bg-label-primary';
-                if ((int)$inv->store_id === 1 || ($inv->store && stripos($inv->store->store_type_name, 'fabric') !== false)) {
-                    $storeName = $inv->store ? $inv->store->store_type_name : 'Fabric';
-                    $storeBadgeClass = 'bg-label-info';
-                } elseif ((int)$inv->store_id === 2 || ($inv->store && stripos($inv->store->store_type_name, 'access') !== false)) {
-                    $storeName = $inv->store ? $inv->store->store_type_name : 'Accessories';
-                    $storeBadgeClass = 'bg-label-warning';
-                } elseif ($inv->store) {
-                    $storeName = $inv->store->store_type_name;
+                $effectiveStoreIds = $inv->effective_store_ids;
+                if (count($effectiveStoreIds) > 1) {
+                    $storeMap = StoreType::whereIn('id', $effectiveStoreIds)->pluck('store_type_name', 'id');
+                    $badges = [];
+                    $rawNames = [];
+                    foreach ($effectiveStoreIds as $sid) {
+                        $sName = $storeMap[$sid] ?? 'Store #' . $sid;
+                        $rawNames[] = $sName;
+                        $badgeCls = 'bg-label-primary';
+                        if ($sid === 1 || stripos($sName, 'fabric') !== false) {
+                            $badgeCls = 'bg-label-info';
+                        } elseif ($sid === 2 || stripos($sName, 'access') !== false) {
+                            $badgeCls = 'bg-label-warning';
+                        } elseif (stripos($sName, 'damage') !== false) {
+                            $badgeCls = 'bg-label-danger';
+                        } elseif (stripos($sName, 'assort') !== false) {
+                            $badgeCls = 'bg-label-success';
+                        }
+                        $badges[] = '<span class="badge ' . $badgeCls . ' me-1 mb-1">' . e($sName) . '</span>';
+                    }
+                    $storeBadgeHtml = implode('', $badges);
+                    $storeName = implode(', ', $rawNames);
+                } else {
+                    $storeName = 'Finished Goods';
+                    $storeBadgeClass = 'bg-label-primary';
+                    if ((int)$inv->store_id === 1 || ($inv->store && stripos($inv->store->store_type_name, 'fabric') !== false)) {
+                        $storeName = $inv->store ? $inv->store->store_type_name : 'Fabric';
+                        $storeBadgeClass = 'bg-label-info';
+                    } elseif ((int)$inv->store_id === 2 || ($inv->store && stripos($inv->store->store_type_name, 'access') !== false)) {
+                        $storeName = $inv->store ? $inv->store->store_type_name : 'Accessories';
+                        $storeBadgeClass = 'bg-label-warning';
+                    } elseif ($inv->store) {
+                        $storeName = $inv->store->store_type_name;
+                    }
+                    $storeBadgeHtml = '<span class="badge ' . $storeBadgeClass . '">' . e($storeName) . '</span>';
                 }
 
                 $soInfo = '';
@@ -353,7 +380,7 @@ class SalesInvoiceController extends Controller
                     'DT_RowIndex' => $count++,
                     'inv_no' => $inv->inv_no . ($isCancelled ? '<br><span class="badge bg-danger mt-1" style="font-size:10px;"><i class="ri ri-close-circle-line align-middle me-1"></i> Cancelled</span>' : ($inv->irn && $inv->einvoice_status !== 'cancelled' ? '<br><span class="badge bg-label-success text-dark mt-1" style="font-size:10px;"><i class="ri ri-checkbox-circle-line align-middle me-1"></i> E-invoice Generated</span>' : '')),
                     'inv_date' => $inv->inv_date ? $inv->inv_date->format('d-m-Y') : '',
-                    'store_name' => '<span class="badge ' . $storeBadgeClass . '">' . e($storeName) . '</span>',
+                    'store_name' => $storeBadgeHtml,
                     'raw_store_name' => $storeName,
                     'customer_name' => ($inv->customer ? $inv->customer->name : '-') . ($inv->customer ? ' <span  class="mini-title">(' . $inv->customer->code . ')</span>' : '') . $soInfo,
                     'so_no' => ($inv->salesOrder ? $inv->salesOrder->so_no : '-') . ($inv->salesOrder && $inv->salesOrder->order_no ? '<br><span class="badge bg-label-info mt-1" style="font-size:10px;">' . $inv->salesOrder->order_no . '</span>' : ''),
@@ -411,9 +438,12 @@ class SalesInvoiceController extends Controller
     {
         $brandId = $request->brand_id;
         $invDateStr = $request->inv_date;
-        $storeId = (int)($request->store_id ?? 0);
+        $storeIds = $this->normalizeStoreIds($request->input('store_ids'), $request->input('store_id'));
+        $storeId = $storeIds[0] ?? 0;
         $storeName = $request->store_name ?? null;
-        $isRawMaterialStore = SalesInvoice::isRawMaterialOrScrapStore($storeId, $storeName);
+        $isRawMaterialStore = !empty($storeIds)
+            ? SalesInvoice::isRawMaterialOrScrapStore($storeId, $storeName)
+            : SalesInvoice::isRawMaterialOrScrapStore($storeId, $storeName);
         
         if (!$isRawMaterialStore && !$brandId) {
             return response()->json(['success' => false, 'message' => 'Brand ID is required.']);
@@ -447,12 +477,30 @@ class SalesInvoiceController extends Controller
 
     public function getStoreStockItems(Request $request)
     {
-        $storeId = (int)$request->store_id;
+        $storeIds = $this->normalizeStoreIds($request->input('store_ids'), $request->input('store_id'));
         $storeName = $request->store_name ?? null;
-        $isRawMaterialStore = SalesInvoice::isRawMaterialOrScrapStore($storeId, $storeName);
-        $isScrapStore = SalesInvoice::isScrapStore($storeId, $storeName);
+        if (empty($storeIds)) {
+            return response()->json(['success' => false, 'data' => []]);
+        }
 
-        if (!$isRawMaterialStore) {
+        $rmStoreIds = [];
+        $hasScrapStore = false;
+        $hasFabricStore = false;
+        $storeModels = StoreType::whereIn('id', $storeIds)->get()->keyBy('id');
+        foreach ($storeIds as $sid) {
+            $sModel = $storeModels[$sid] ?? $sid;
+            if (SalesInvoice::isRawMaterialOrScrapStore($sModel, $storeName)) {
+                $rmStoreIds[] = $sid;
+                if (SalesInvoice::isScrapStore($sModel, $storeName)) {
+                    $hasScrapStore = true;
+                }
+                if ($sid === 1 || ($sModel instanceof StoreType && str_contains(strtoupper($sModel->store_type_name ?? ''), 'FABRIC'))) {
+                    $hasFabricStore = true;
+                }
+            }
+        }
+
+        if (empty($rmStoreIds)) {
             return response()->json(['success' => false, 'data' => []]);
         }
 
@@ -461,25 +509,25 @@ class SalesInvoiceController extends Controller
             ->leftJoin('raw_materials as rm', 'sei.raw_material_id', '=', 'rm.id')
             ->leftJoin('uoms as u', 'sei.uom_id', '=', 'u.id')
             ->leftJoin('styles as s', 'sei.style_id', '=', 's.id')
+            ->leftJoin('store_types as st', function ($j) {
+                $j->on('st.id', '=', DB::raw('COALESCE(sei.store_type_id, se.store_type_id, sei.store_category_id, rm.store_category_id)'));
+            })
             ->whereNull('sei.deleted_at')
             ->whereNull('se.deleted_at')
             ->where('sei.stock_type', 'raw_material')
-            ->where(function($q) use ($storeId, $isScrapStore) {
-                if ($isScrapStore) {
-                    $q->where('sei.store_type_id', $storeId)
-                      ->orWhere('se.store_type_id', $storeId)
-                      ->orWhere('sei.store_category_id', 6)
+            ->where(function($q) use ($rmStoreIds, $hasScrapStore) {
+                $q->whereIn('sei.store_type_id', $rmStoreIds)
+                  ->orWhereIn('se.store_type_id', $rmStoreIds)
+                  ->orWhereIn('sei.store_category_id', $rmStoreIds)
+                  ->orWhere(function($q2) use ($rmStoreIds) {
+                      $q2->whereNull('sei.store_type_id')
+                         ->whereIn('rm.store_category_id', $rmStoreIds);
+                  });
+                if ($hasScrapStore) {
+                    $q->orWhere('sei.store_category_id', 6)
                       ->orWhere(function($q2) {
                           $q2->whereNull('sei.store_type_id')
                              ->where('rm.store_category_id', 6);
-                      });
-                } else {
-                    $q->where('sei.store_type_id', $storeId)
-                      ->orWhere('se.store_type_id', $storeId)
-                      ->orWhere('sei.store_category_id', $storeId)
-                      ->orWhere(function($q2) use ($storeId) {
-                          $q2->whereNull('sei.store_type_id')
-                             ->where('rm.store_category_id', $storeId);
                       });
                 }
             })
@@ -492,6 +540,8 @@ class SalesInvoiceController extends Controller
                 'sei.art_no',
                 'sei.uom_id',
                 'sei.price as rate',
+                DB::raw('COALESCE(sei.store_type_id, se.store_type_id, sei.store_category_id, rm.store_category_id) as resolved_store_id'),
+                'st.store_type_name',
                 DB::raw('(sei.qty_in - COALESCE(sei.qty_out, 0)) as available_qty'),
                 'rm.name as raw_material_name',
                 'rm.code as raw_material_code',
@@ -502,29 +552,39 @@ class SalesInvoiceController extends Controller
             ->get();
 
         $grouped = [];
-        $isFabricStore = ($storeId == 1 || str_contains(strtoupper($storeName ?? ''), 'FABRIC'));
+        $multiStore = count($rmStoreIds) > 1;
 
         foreach ($stockItems as $item) {
+            $itemStoreId = (int)($item->resolved_store_id ?: $rmStoreIds[0]);
+            $itemStoreName = $item->store_type_name ?: ($storeModels[$itemStoreId]->store_type_name ?? '');
+            $isItemScrap = SalesInvoice::isScrapStore($itemStoreId, $itemStoreName);
+            $isItemFabric = ($itemStoreId === 1 || str_contains(strtoupper($itemStoreName), 'FABRIC'));
+
             $name = $item->raw_material_name ?: 'Raw Material #' . $item->raw_material_id;
             $uomCode = $item->uom_code ?: ($item->uom_name ?: 'PCS');
             $uomName = $item->uom_name ?: ($item->uom_code ?: 'PCS');
-            $artNo = $isScrapStore ? '' : ($item->art_no ?: '');
-            $styleName = ($isFabricStore && $item->style_name) ? $item->style_name : '';
+            $artNo = $isItemScrap ? '' : ($item->art_no ?: '');
+            $styleName = ($isItemFabric && $item->style_name) ? $item->style_name : '';
             $rate = (float)($item->rate ?? 0);
 
-            $groupKey = "rm_{$item->raw_material_id}_art_{$artNo}_style_{$item->style_id}_rate_{$rate}";
+            $groupKey = "st_{$itemStoreId}_rm_{$item->raw_material_id}_art_{$artNo}_style_{$item->style_id}_rate_{$rate}";
 
             if (!isset($grouped[$groupKey])) {
                 $displayLabel = $name;
+                if ($multiStore && $itemStoreName) {
+                    $displayLabel .= " [{$itemStoreName}]";
+                }
                 if ($styleName) {
                     $displayLabel .= " | Style: {$styleName}";
                 }
-                if (!$isScrapStore && $artNo && $artNo !== '-') {
+                if (!$isItemScrap && $artNo && $artNo !== '-') {
                     $displayLabel .= " | Art No: {$artNo}";
                 }
 
                 $grouped[$groupKey] = [
                     'stock_entry_item_id' => $item->stock_entry_item_id,
+                    'store_id' => $itemStoreId,
+                    'store_name' => $itemStoreName,
                     'raw_material_id' => $item->raw_material_id,
                     'style_id' => $item->style_id,
                     'style_name' => $styleName,
@@ -573,9 +633,27 @@ class SalesInvoiceController extends Controller
         }
 
         if ($request->isMethod('post')) {
-            $selectedStoreId = (int)($request->store_id ?? 0);
+            $selectedStoreIds = $this->normalizeStoreIds($request->input('store_ids'), $request->input('store_id'));
+            $selectedStoreId = $selectedStoreIds[0] ?? 0;
             $selectedStoreName = $request->store_name ?? null;
-            $isRawMaterialStore = SalesInvoice::isRawMaterialOrScrapStore($selectedStoreId, $selectedStoreName);
+
+            $rmStoreCount = 0;
+            $fgStoreCount = 0;
+            $selectedStoreModels = StoreType::whereIn('id', $selectedStoreIds)->get()->keyBy('id');
+            foreach ($selectedStoreIds as $sid) {
+                $sModel = $selectedStoreModels[$sid] ?? $sid;
+                if (SalesInvoice::isRawMaterialOrScrapStore($sModel, $selectedStoreName)) {
+                    $rmStoreCount++;
+                } else {
+                    $fgStoreCount++;
+                }
+            }
+            $isMixedStoreGroup = ($rmStoreCount > 0 && $fgStoreCount > 0);
+            $isRawMaterialStore = ($rmStoreCount > 0 && $fgStoreCount === 0);
+            $request->merge([
+                'store_id' => $selectedStoreId ?: null,
+                'store_ids' => $selectedStoreIds,
+            ]);
             $selectedBrandId = $request->brand_id;
             
             if ($request->inv_date && ($selectedBrandId || $isRawMaterialStore)) {
@@ -637,6 +715,8 @@ class SalesInvoiceController extends Controller
             $isCancelled = ($request->invoice_status === 'Cancelled');
 
             $rules = [
+                'store_ids' => 'required|array|min:1',
+                'store_ids.*' => 'exists:store_types,id',
                 'store_id' => 'required|exists:store_types,id',
                 'brand_id' => $isRawMaterialStore ? 'nullable|exists:brands,id' : 'required|exists:brands,id',
                 'inv_no' => ['required', 'string', 'min:1', 'max:16', 'regex:/^[a-zA-Z1-9][a-zA-Z0-9\/\-]*$/', 'unique:sales_invoices,inv_no,' . ($id ?? 'NULL') . ',id,deleted_at,NULL'],
@@ -721,7 +801,10 @@ class SalesInvoiceController extends Controller
                 '*.max'           => 'This field must be at most :max characters.',
             ]);
 
-            $validator->after(function ($validator) use ($request, $isCancelled, $isRawMaterialStore) {
+            $validator->after(function ($validator) use ($request, $isCancelled, $isRawMaterialStore, $isMixedStoreGroup) {
+                if ($isMixedStoreGroup) {
+                    $validator->errors()->add('store_ids', 'Finished Goods stores and Raw Material / Scrap stores cannot be mixed in a single invoice.');
+                }
                 if (!$isCancelled && !$isRawMaterialStore && is_array($request->items)) {
                     foreach ($request->items as $index => $item) {
                         $mrp = floatval($item['mrp'] ?? 0);
@@ -754,8 +837,10 @@ class SalesInvoiceController extends Controller
             DB::beginTransaction();
             try {
                 $invoiceData = $request->only([
-                    'inv_no', 'brand_id', 'customer_id', 'store_id', 'agent_id', 'delivery_address', 'remarks', 'invoice_status', 'payment_mode', 'extra_input', 'due_date', 'notes', 'transporter_name', 'transporter_id', 'transport_mode', 'vehicle_no', 'veh_type', 'transport_distance', 'tran_doc_no', 'tran_doc_date', 'lr_no', 'no_of_box', 'hsn_sac', 'sub_total', 'sales_discount', 'box_discount_amount', 'discount_percent', 'discount', 'commission_percent', 'commission_amount', 'total', 'other_state', 'tax_amount', 'igst_percent', 'igst', 'cgst_percent', 'cgst', 'sgst_percent', 'sgst', 'other_charges', 'round_off_type', 'round_off', 'grand_total', 'due_amount'
+                    'inv_no', 'brand_id', 'customer_id', 'store_id', 'store_ids', 'agent_id', 'delivery_address', 'remarks', 'invoice_status', 'payment_mode', 'extra_input', 'due_date', 'notes', 'transporter_name', 'transporter_id', 'transport_mode', 'vehicle_no', 'veh_type', 'transport_distance', 'tran_doc_no', 'tran_doc_date', 'lr_no', 'no_of_box', 'hsn_sac', 'sub_total', 'sales_discount', 'box_discount_amount', 'discount_percent', 'discount', 'commission_percent', 'commission_amount', 'total', 'other_state', 'tax_amount', 'igst_percent', 'igst', 'cgst_percent', 'cgst', 'sgst_percent', 'sgst', 'other_charges', 'round_off_type', 'round_off', 'grand_total', 'due_amount'
                 ]);
+                $invoiceData['store_ids'] = $selectedStoreIds;
+                $invoiceData['store_id'] = $selectedStoreIds[0] ?? $request->store_id;
                 if ($request->tran_doc_date) {
                     $invoiceData['tran_doc_date'] = Carbon::createFromFormat('d-m-Y', $request->tran_doc_date)->format('Y-m-d');
                 }
@@ -885,17 +970,28 @@ class SalesInvoiceController extends Controller
                
                 $oldQuantities = [];
                 $storeChanged = false;
+                $revertedItemIds = [];
                 if ($id) {
-                    $invoice = SalesInvoice::with('items')->findOrFail($id);
-                    $storeChanged = ((int)$invoice->store_id !== (int)$request->store_id);
-                    if ($storeChanged) {
+                    $invoice = SalesInvoice::with('items.stockEntryItem')->findOrFail($id);
+                    $origStoreIds = $invoice->effective_store_ids;
+                    $wasRm = SalesInvoice::isRawMaterialOrScrapStore($invoice->store_id);
+                    if ($wasRm !== $isRawMaterialStore) {
+                        $storeChanged = true;
                         foreach ($invoice->items as $oItem) {
                             $this->sequentialStockRevert($oItem, $oItem->quantity);
                             $oItem->update(['stock_entry_item_id' => null, 'stock_allocations' => null]);
+                            $revertedItemIds[$oItem->id] = true;
                         }
                     } else {
-                        foreach($invoice->items as $oItem) {
-                            $oldQuantities[$oItem->id] = ['quantity' => $oItem->quantity, 'inv_no' => $invoice->inv_no, 'stock_entry_item_id' => $oItem->stock_entry_item_id];
+                        foreach ($invoice->items as $oItem) {
+                            $oItemStoreId = (int)($oItem->store_id ?: ($oItem->stockEntryItem?->store_type_id ?: $invoice->store_id));
+                            if ($oItemStoreId && !in_array($oItemStoreId, $selectedStoreIds, true)) {
+                                $this->sequentialStockRevert($oItem, $oItem->quantity);
+                                $oItem->update(['stock_entry_item_id' => null, 'stock_allocations' => null]);
+                                $revertedItemIds[$oItem->id] = true;
+                            } else {
+                                $oldQuantities[$oItem->id] = ['quantity' => $oItem->quantity, 'inv_no' => $invoice->inv_no, 'stock_entry_item_id' => $oItem->stock_entry_item_id];
+                            }
                         }
                     }
                     
@@ -909,8 +1005,8 @@ class SalesInvoiceController extends Controller
                     
                     $itemIds = collect($submittedItems)->pluck('id')->filter()->toArray();
                     $deletedItems = $invoice->items()->whereNotIn('id', $itemIds)->get();
-                    if (!$storeChanged) {
-                        foreach ($deletedItems as $dItem) {
+                    foreach ($deletedItems as $dItem) {
+                        if (empty($revertedItemIds[$dItem->id])) {
                             $this->sequentialStockRevert($dItem, $dItem->quantity);
                         }
                     }
@@ -941,7 +1037,9 @@ class SalesInvoiceController extends Controller
                         $apiColor = 'A';
                     }
 
-                    $stockEntryItemId = (!$storeChanged && !empty($item['stock_entry_item_id'])) ? $item['stock_entry_item_id'] : null;
+                    $isItemReverted = !empty($item['id']) && !empty($revertedItemIds[$item['id']]);
+                    $stockEntryItemId = (!$storeChanged && !$isItemReverted && !empty($item['stock_entry_item_id'])) ? $item['stock_entry_item_id'] : null;
+                    $itemStoreId = !empty($item['store_id']) ? (int)$item['store_id'] : null;
                     if (empty($stockEntryItemId) && !empty($item['sku'])) {
                         $itemSkuCandidates = array_filter([$item['sku']]);
                         if (\Illuminate\Support\Facades\Schema::hasTable('barcode_aliases')) {
@@ -959,12 +1057,17 @@ class SalesInvoiceController extends Controller
                         })->whereNull('deleted_at')->whereRaw('(qty_in - COALESCE(qty_out, 0)) > 0');
                         if (!$isRawMaterialStore) {
                             $seQuery->where('stock_type', 'finished_goods');
-                            $this->applyFgStoreStockFilter($seQuery, (int)$request->store_id);
+                            $this->applyFgStoreStockFilter($seQuery, $itemStoreId ?: $selectedStoreIds);
                         }
                         $seItem = $seQuery->orderBy('id', 'asc')->first();
                         if ($seItem) {
                             $stockEntryItemId = $seItem->id;
+                            if (!$itemStoreId && $seItem->store_type_id) {
+                                $itemStoreId = (int)$seItem->store_type_id;
+                            }
                         }
+                    } elseif ($stockEntryItemId && !$itemStoreId) {
+                        $itemStoreId = (int)(\App\Models\StockEntryItem::where('id', $stockEntryItemId)->value('store_type_id') ?: $selectedStoreId);
                     }
 
                     if (!$isExtra && !empty($invoiceData['so_ids'])) {
@@ -1018,6 +1121,7 @@ class SalesInvoiceController extends Controller
                         ['id' => !empty($item['id']) ? $item['id'] : null],
                         [
                             'sales_invoice_id' => $invoiceId,
+                            'store_id' => $itemStoreId ?: $selectedStoreId,
                             'sku' => $itemSku,
                             'uom_id' => $item['uom_id'] ?? null,
                             'quantity' => $itemQty,
@@ -3181,12 +3285,15 @@ class SalesInvoiceController extends Controller
     public function getFinishedGoodsStock(Request $request)
     {
         $search = $request->get('q');
-        $storeId = (int)($request->get('store_id') ?: 0);
-        
+        $storeIds = $this->normalizeStoreIds($request->get('store_ids'), $request->get('store_id'));
+        $multiStore = count($storeIds) > 1;
+
         $query = \App\Models\StockEntryItem::select(
-            'stock_entry_items.id', 
-            'stock_entry_items.art_no', 
-            'stock_entry_items.size', 
+            'stock_entry_items.id',
+            'stock_entry_items.store_type_id',
+            'store_types.store_type_name',
+            'stock_entry_items.art_no',
+            'stock_entry_items.size',
             'stock_entry_items.color_id',
             'stock_entry_items.sleeve_type',
             'stock_entry_items.price',
@@ -3196,11 +3303,12 @@ class SalesInvoiceController extends Controller
             \DB::raw('(stock_entry_items.qty_in - COALESCE(stock_entry_items.qty_out, 0)) as available_qty')
         )
         ->leftJoin('colors', 'stock_entry_items.color_id', '=', 'colors.id')
+        ->leftJoin('store_types', 'stock_entry_items.store_type_id', '=', 'store_types.id')
         ->where('stock_entry_items.stock_type', 'finished_goods')
         ->whereNull('stock_entry_items.deleted_at')
         ->having('available_qty', '>', 0);
 
-        $this->applyFgStoreStockFilter($query, $storeId, 'stock_entry_items.store_type_id');
+        $this->applyFgStoreStockFilter($query, !empty($storeIds) ? $storeIds : 0, 'stock_entry_items.store_type_id');
         
         if ($search) {
             $searchTerms = [$search];
@@ -3238,9 +3346,12 @@ class SalesInvoiceController extends Controller
             $mrp = $itemPrice ? $itemPrice->selling_price : 0;
             $price = $itemPrice ? $itemPrice->unit_price : 0;
 
+            $storeLabel = $item->store_type_name ?: ($item->store_type_id ? 'Store #' . $item->store_type_id : 'Finished Goods');
             $results[] = [
                 'id' => $item->id,
-                'text' => $displayName . " (Stock: {$item->available_qty})",
+                'text' => $displayName . ($multiStore ? " [{$storeLabel}]" : '') . " (Stock: {$item->available_qty})",
+                'store_id' => $item->store_type_id ?: 3,
+                'store_name' => $storeLabel,
                 'art_no' => $item->art_no,
                 'size' => $item->size,
                 'color_id' => $item->color_id,
@@ -3258,11 +3369,20 @@ class SalesInvoiceController extends Controller
     private function validateStockAvailability($items, $invoiceId = null)
     {
         $existingInvoiceItems = [];
-        $targetStoreId = (int)(request()->input('store_id') ?: ($invoiceId ? SalesInvoice::where('id', $invoiceId)->value('store_id') : 3));
+        $existingInvoice = $invoiceId ? SalesInvoice::find($invoiceId) : null;
+        $targetStoreIds = $this->normalizeStoreIds(
+            request()->input('store_ids'),
+            request()->input('store_id') ?: ($existingInvoice?->store_id ?: 3)
+        );
+        if (empty($targetStoreIds) && $existingInvoice) {
+            $targetStoreIds = $existingInvoice->effective_store_ids;
+        }
         $storeChanged = false;
         if ($invoiceId) {
-            $originalStoreId = (int)SalesInvoice::where('id', $invoiceId)->value('store_id');
-            $storeChanged = ($originalStoreId !== $targetStoreId);
+            $originalStoreIds = $existingInvoice ? $existingInvoice->effective_store_ids : [];
+            $sortedOrig = $originalStoreIds; sort($sortedOrig);
+            $sortedTarget = $targetStoreIds; sort($sortedTarget);
+            $storeChanged = ($sortedOrig !== $sortedTarget);
             $existingInvoiceItems = SalesInvoiceItem::where('sales_invoice_id', $invoiceId)->get();
             
             $stockFieldsChanged = $storeChanged;
@@ -3347,7 +3467,9 @@ class SalesInvoiceController extends Controller
                 }
             }
             
-            $identifier = $sku ? $sku . '_' . $size . '_' . $sleeve_type . '_' . $finishedItemCode . '_' . $artNo : ($item['item_name'] ?? $item['art_no'] ?? 'unknown');
+            $itemStoreId = !empty($item['store_id']) ? (int)$item['store_id'] : null;
+            $effectiveItemStoreFilter = $itemStoreId ? [$itemStoreId] : $targetStoreIds;
+            $identifier = $sku ? $sku . '_' . $size . '_' . $sleeve_type . '_' . $finishedItemCode . '_' . $artNo . '_' . ($itemStoreId ?: 'any') : ($item['item_name'] ?? $item['art_no'] ?? 'unknown') . '_' . ($itemStoreId ?: 'any');
             
             if (!isset($requiredQuantities[$identifier])) {
                 $requiredQuantities[$identifier] = [
@@ -3356,6 +3478,7 @@ class SalesInvoiceController extends Controller
                     'sleeve_type' => $sleeve_type,
                     'finished_item_code' => $finishedItemCode,
                     'art_no' => $artNo,
+                    'store_id' => $itemStoreId,
                     'qty' => 0,
                     'display' => $sku ?: $identifier
                 ];
@@ -3365,7 +3488,7 @@ class SalesInvoiceController extends Controller
             if (!$stockEntryItemId) {
                 $stockQuery = clone StockEntryItem::where('stock_type', 'finished_goods')
                     ->whereNull('deleted_at');
-                $this->applyFgStoreStockFilter($stockQuery, $targetStoreId);
+                $this->applyFgStoreStockFilter($stockQuery, $effectiveItemStoreFilter);
                 $loopSkuCandidates = array_filter([$item['sku'] ?? null]);
                 if (\Illuminate\Support\Facades\Schema::hasTable('barcode_aliases') && !empty($item['sku'])) {
                     $aliasOld = DB::table('barcode_aliases')->where('new_barcode', $item['sku'])->pluck('old_barcode')->toArray();
@@ -3474,7 +3597,8 @@ class SalesInvoiceController extends Controller
 
             $stockQuery = StockEntryItem::where('stock_type', 'finished_goods')
                 ->whereNull('deleted_at');
-            $this->applyFgStoreStockFilter($stockQuery, $targetStoreId);
+            $reqStoreFilter = !empty($req['store_id']) ? [(int)$req['store_id']] : $targetStoreIds;
+            $this->applyFgStoreStockFilter($stockQuery, $reqStoreFilter);
             $stockQuery->where(function ($q) use ($req, $skuCandidates) {
                     $q->whereIn('sku', $skuCandidates)
                       ->orWhereIn('barcode', $skuCandidates);
@@ -3528,9 +3652,8 @@ class SalesInvoiceController extends Controller
                                 $allocQty = (float)($alloc['qty'] ?? 0);
                                 if ($allocId && $allocQty > 0) {
                                     $stStoreTypeId = StockEntryItem::where('id', $allocId)->value('store_type_id');
-                                    $matchesTarget = ($targetStoreId === 3)
-                                        ? ($stStoreTypeId === null || (int)$stStoreTypeId === 3)
-                                        : ((int)$stStoreTypeId === $targetStoreId);
+                                    $matchesTarget = in_array((int)$stStoreTypeId, $reqStoreFilter, true)
+                                        || ($stStoreTypeId === null && in_array(3, $reqStoreFilter, true));
                                     if ($matchesTarget) {
                                         $alreadyDeducted += $allocQty;
                                     }
@@ -3591,9 +3714,15 @@ class SalesInvoiceController extends Controller
     private function adjustStock($salesInvoiceId, $revert = false, $oldQuantities = [])
     {
         $salesInvoice = SalesInvoice::find($salesInvoiceId);
-        $targetStoreId = (int)($salesInvoice?->store_id ?: (request()->input('store_id') ?: 3));
+        $targetStoreIds = $salesInvoice
+            ? $salesInvoice->effective_store_ids
+            : $this->normalizeStoreIds(request()->input('store_ids'), request()->input('store_id') ?: 3);
+        if (empty($targetStoreIds)) {
+            $targetStoreIds = [3];
+        }
         $items = SalesInvoiceItem::where('sales_invoice_id', $salesInvoiceId)->get();
         foreach ($items as $item) {
+            $itemStoreFilter = !empty($item->store_id) ? [(int)$item->store_id] : $targetStoreIds;
             $stockEntryItemId = $item->stock_entry_item_id;
 
             if (!$stockEntryItemId && !$revert) {
@@ -3608,7 +3737,7 @@ class SalesInvoiceController extends Controller
 
                     $stockQuery = StockEntryItem::where('stock_type', 'finished_goods')
                         ->whereNull('deleted_at');
-                    $this->applyFgStoreStockFilter($stockQuery, $targetStoreId);
+                    $this->applyFgStoreStockFilter($stockQuery, $itemStoreFilter);
                     $stockQuery->where(function ($q) use ($itemSkuCandidates, $item) {
                             $q->whereIn('sku', $itemSkuCandidates)
                               ->orWhereIn('barcode', $itemSkuCandidates);
@@ -3647,7 +3776,7 @@ class SalesInvoiceController extends Controller
                     if ($finishedItemCode) {
                         $stockQuery3 = StockEntryItem::where('stock_type', 'finished_goods')
                             ->whereNull('deleted_at');
-                        $this->applyFgStoreStockFilter($stockQuery3, $targetStoreId);
+                        $this->applyFgStoreStockFilter($stockQuery3, $itemStoreFilter);
                         $stockQuery3->where(function ($q) use ($finishedItemCode) {
                                 $q->where('finished_item_code', $finishedItemCode)
                                   ->orWhere('art_no', $finishedItemCode);
@@ -3787,11 +3916,16 @@ class SalesInvoiceController extends Controller
         }
 
         $salesInvoice = SalesInvoice::find($item->sales_invoice_id);
-        $targetStoreId = (int)($salesInvoice?->store_id ?: 3);
+        $targetStoreIds = !empty($item->store_id)
+            ? [(int)$item->store_id]
+            : ($salesInvoice ? $salesInvoice->effective_store_ids : [3]);
+        if (empty($targetStoreIds)) {
+            $targetStoreIds = [3];
+        }
 
         $stockQuery = StockEntryItem::where('stock_type', 'finished_goods')
             ->whereNull('deleted_at');
-        $this->applyFgStoreStockFilter($stockQuery, $targetStoreId);
+        $this->applyFgStoreStockFilter($stockQuery, $targetStoreIds);
         $stockQuery->where(function ($q) use ($item) {
                 if (!empty($item->sku)) {
                     $itemSkuCandidates = array_filter([$item->sku]);
@@ -3847,7 +3981,7 @@ class SalesInvoiceController extends Controller
         }
 
         $stockQuery->orderByRaw('CASE WHEN id = ' . (int)($item->stock_entry_item_id ?: 0) . ' THEN 0 ELSE 1 END');
-        if ($targetStoreId === 3) {
+        if (in_array(3, $targetStoreIds, true)) {
             $stockQuery->orderByRaw('CASE WHEN store_type_id = 3 THEN 0 WHEN store_type_id IS NULL THEN 1 ELSE 2 END');
         }
         $availableItems = $stockQuery->orderByRaw('(qty_in - qty_out) DESC')->orderBy('id', 'asc')->get();
@@ -4170,16 +4304,39 @@ class SalesInvoiceController extends Controller
         $filters = $request->only(['customer_id', 'brand_id', 'inv_date_range', 'inv_no']);
         return Excel::download(new SalesInvoiceItemsExport($filters), 'Sales_Invoice_Items.xlsx');
     }
-    /**
-     * Restrict FG stock queries strictly to the selected store (FG=3 includes NULL, Assorted=12 & Damaged=6 are strict).
-     */
-    private function applyFgStoreStockFilter($query, int $targetStoreId, string $column = 'store_type_id'): void
+    private function normalizeStoreIds($storeIdsInput, $fallbackStoreId = null): array
     {
-        $query->where(function ($sq) use ($targetStoreId, $column) {
-            if ($targetStoreId === 3) {
-                $sq->where($column, 3)->orWhereNull($column);
-            } elseif ($targetStoreId > 0) {
-                $sq->where($column, $targetStoreId);
+        if (is_string($storeIdsInput)) {
+            $decoded = json_decode($storeIdsInput, true);
+            $storeIdsInput = is_array($decoded) ? $decoded : explode(',', $storeIdsInput);
+        }
+        $ids = is_array($storeIdsInput) ? $storeIdsInput : (empty($storeIdsInput) ? [] : [$storeIdsInput]);
+        $ids = array_values(array_unique(array_filter(array_map('intval', $ids))));
+        if (empty($ids) && !empty($fallbackStoreId)) {
+            if (is_string($fallbackStoreId) && str_contains($fallbackStoreId, ',')) {
+                $ids = array_values(array_unique(array_filter(array_map('intval', explode(',', $fallbackStoreId)))));
+            } else {
+                $ids = [(int) $fallbackStoreId];
+            }
+        }
+        return $ids;
+    }
+
+    /**
+     * Restrict FG stock queries strictly to the selected store(s) (FG=3 includes NULL, Assorted=12 & Damaged=6 are strict).
+     */
+    private function applyFgStoreStockFilter($query, int|array $targetStoreIds, string $column = 'store_type_id'): void
+    {
+        $ids = is_array($targetStoreIds)
+            ? array_values(array_unique(array_filter(array_map('intval', $targetStoreIds))))
+            : ($targetStoreIds > 0 ? [$targetStoreIds] : []);
+
+        $query->where(function ($sq) use ($ids, $column) {
+            if (!empty($ids)) {
+                $sq->whereIn($column, $ids);
+                if (in_array(3, $ids, true)) {
+                    $sq->orWhereNull($column);
+                }
             } else {
                 $sq->whereNull($column)->orWhereNotIn($column, [6, 12, 14]);
             }

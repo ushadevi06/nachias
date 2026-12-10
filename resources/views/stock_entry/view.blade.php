@@ -37,31 +37,51 @@
                             {{-- <button type="button" class="btn btn-secondary" id="import-fg-direct-btn" data-bs-toggle="modal" data-bs-target="#importModal" style="display: none;"><i class="menu-icon icon-base ri ri-upload-2-line"></i> Import </button> --}}
                         @endif
                         @if(auth()->id() == 1 || auth()->user()->can('view stock-entry-finished-goods') || auth()->user()->can('view stock-entry-raw-materials'))
-                            <div id="stock-export-filter-box" class="d-flex align-items-center gap-2">
-                                <input type="text" id="stock_export_date" class="form-control form-control-sm" style="width: 220px;" placeholder="DD-MM-YYYY to DD-MM-YYYY" title="Select Date Range (From Date to To Date)">
+                            <div id="stock-export-filter-box" class="d-flex align-items-center gap-1">
+                                <input type="text" id="stock_export_date" class="form-control form-control-sm" style="width: 190px;" placeholder="DD-MM-YYYY to DD-MM-YYYY" title="Select Date Range (From Date to To Date)">
                                 <button type="button" class="btn btn-sm btn-outline-secondary" id="stock_export_reset_btn" title="Reset Date Filter"><i class="ri ri-refresh-line"></i></button>
                             </div>
                         @endif
                         @if(auth()->id() == 1 || auth()->user()->can('view stock-entry-finished-goods'))
-                            <a href="{{ url('stock_entries/export-finished-goods') }}" class="btn btn-outline-success disabled" id="export-finished-goods-btn" style="display: none; pointer-events: none; opacity: 0.5;" tabindex="-1" aria-disabled="true">
-                                <i class="menu-icon icon-base ri ri-file-excel-line"></i> Export
-                            </a>
-                            <a href="{{ url('stock_entries/export-barcode') }}" class="btn btn-outline-primary disabled" id="export-barcode-btn" style="display: none; pointer-events: none; opacity: 0.5;" tabindex="-1" aria-disabled="true">
-                                <i class="menu-icon icon-base ri ri-file-excel-line"></i> Export Barcode
-                            </a>
-                            <a href="{{ url('fg_stock_taking') }}" class="btn btn-primary" id="stock-taking-btn" style="display: none;">
-                                <i class="menu-icon icon-base ri ri-qr-scan-2-line"></i> Stock Taking
-                            </a>
-                            <a href="{{ route('stock_entries.location_assorted_view') }}" class="btn btn-outline-primary" id="location-assorted-btn" style="display: none;">
-                                <i class="menu-icon icon-base ri ri-arrow-left-right-line"></i> Location to Assorted
-                            </a>
-                            {{-- <a href="{{ route('stock_entries.decimal_stock_audit') }}" class="btn btn-outline-warning" id="decimal-stock-audit-btn" style="display: none;">
-                                <i class="menu-icon icon-base ri ri-scales-3-line"></i> Decimal Stock Audit
-                            </a> --}}
+                            <div class="btn-group" id="fg-export-dropdown-group" style="display: none;">
+                                <button type="button" class="btn btn-outline-success dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">
+                                    <i class="menu-icon icon-base ri ri-file-excel-line"></i> Export
+                                </button>
+                                <ul class="dropdown-menu dropdown-menu-end shadow border">
+                                    <li>
+                                        <a href="{{ url('stock_entries/export-finished-goods') }}" class="dropdown-item d-flex align-items-center py-2 disabled" id="export-finished-goods-btn" style="pointer-events: none; opacity: 0.5;" tabindex="-1" aria-disabled="true">
+                                            <i class="ri-file-excel-line me-2 text-success"></i> Export Finished Goods
+                                        </a>
+                                    </li>
+                                    <li>
+                                        <a href="{{ url('stock_entries/export-barcode') }}" class="dropdown-item d-flex align-items-center py-2 disabled" id="export-barcode-btn" style="pointer-events: none; opacity: 0.5;" tabindex="-1" aria-disabled="true">
+                                            <i class="ri-barcode-line me-2 text-primary"></i> Export Barcode
+                                        </a>
+                                    </li>
+                                </ul>
+                            </div>
+
+                            <div class="btn-group" id="fg-actions-dropdown-group" style="display: none;">
+                                <button type="button" class="btn btn-outline-primary dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">
+                                    <i class="menu-icon icon-base ri ri-tools-line"></i> Actions
+                                </button>
+                                <ul class="dropdown-menu dropdown-menu-end shadow border">
+                                    <li>
+                                        <a href="{{ url('fg_stock_taking') }}" class="dropdown-item d-flex align-items-center py-2" id="stock-taking-btn">
+                                            <i class="ri-qr-scan-2-line me-2 text-primary"></i> Stock Taking
+                                        </a>
+                                    </li>
+                                    <li>
+                                        <a href="{{ route('stock_entries.location_assorted_view') }}" class="dropdown-item d-flex align-items-center py-2" id="location-assorted-btn">
+                                            <i class="ri-arrow-left-right-line me-2 text-info"></i> Location to Assorted
+                                        </a>
+                                    </li>
+                                </ul>
+                            </div>
                         @endif
                         @if(auth()->id() == 1 || auth()->user()->can('create stock-entry-finished-goods'))
                             <a href="{{ route('stock_entries.finished_goods_add') }}" class="btn btn-primary" id="add-fg-stock-entry-btn" style="display: none;">
-                                <i class="menu-icon icon-base ri ri-add-circle-line"></i> Add Finished Goods
+                                <i class="menu-icon icon-base ri ri-add-circle-line"></i> Add
                             </a>
                         @endif
                         @if(auth()->id() == 1 || auth()->user()->can('view stock-entry-raw-materials'))
@@ -526,10 +546,8 @@
                     @else
                         $('#import-fg-direct-btn').hide();
                     @endif
-                    $('#export-finished-goods-btn').show();
-                    $('#export-barcode-btn').show();
-                    $('#stock-taking-btn').show();
-                    $('#location-assorted-btn').show();
+                    $('#fg-export-dropdown-group').show();
+                    $('#fg-actions-dropdown-group').show();
                     $('#add-fg-stock-entry-btn').show();
                     $('#export-raw-materials-btn').hide();
                     table.column(1).visible(true);  // Stock Entry No
@@ -561,11 +579,8 @@
                     @endif
 
                     updateImportModal('Raw Material');
-                    $('#export-finished-goods-btn').hide();
-                    $('#export-barcode-btn').hide();
-                    $('#stock-taking-btn').hide();
-                    $('#location-assorted-btn').hide();
-                    $('#decimal-stock-audit-btn').hide();
+                    $('#fg-export-dropdown-group').hide();
+                    $('#fg-actions-dropdown-group').hide();
                     $('#add-fg-stock-entry-btn').hide();
                     $('#export-raw-materials-btn').show();
                     table.column(1).visible(true);  // Stock Entry No

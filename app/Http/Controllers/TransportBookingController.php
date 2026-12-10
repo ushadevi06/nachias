@@ -316,12 +316,16 @@ class TransportBookingController extends Controller
                 }
 
                 $editBtn = '';
+                $resetBtn = '';
                 if ($canEdit) {
                     $editBtn = "<button type='button' class='btn btn-icon btn-text-primary rounded-pill btn-open-lr-modal me-1' data-id='{$b->id}' data-invoice='{$invNo}' data-box='{$b->box_number}' data-customer='{$custName}' data-customer-email='{$escapedCustEmail}' data-transport='{$b->preferred_transport}' data-rate='{$loadingUnloadingRate}' data-transport-charge='{$savedTransportCharge}' data-lr='{$b->lr_no}' data-lr-image-url='{$escapedLrImageUrl}' data-driver='{$driverVal}' data-driver-name='{$escapedDriverName}' data-booking-date='{$bDate}' title='Update LR Details' style='width: 38px; height: 38px; display: inline-flex; align-items: center; justify-content: center;'><i class='ri ri-pencil-line' style='font-size: 22px;'></i></button>";
+                    if (!empty($b->lr_no) || $b->status === 'Booked') {
+                        $resetBtn = "<button type='button' class='btn btn-icon btn-text-warning rounded-pill btn-reset-lr me-1' data-id='{$b->id}' data-invoice='{$invNo}' data-box='{$b->box_number}' title='Reset LR Details' style='width: 38px; height: 38px; display: inline-flex; align-items: center; justify-content: center;'><i class='ri ri-restart-line' style='font-size: 22px;'></i></button>";
+                    }
                 }
                 $dispatchPdfBtn = "<a href='" . route('transport_bookings.dispatch_card_pdf', $b->id) . "' target='_blank' class='btn btn-icon btn-text-danger rounded-pill' title='View / Download Dispatch Slip PDF' style='width: 38px; height: 38px; display: inline-flex; align-items: center; justify-content: center;'><i class='ri ri-file-pdf-line' style='font-size: 22px;'></i></a>";
 
-                $actionHtml = "<div class='d-flex align-items-center'>{$editBtn}{$dispatchPdfBtn}</div>";
+                $actionHtml = "<div class='d-flex align-items-center'>{$editBtn}{$resetBtn}{$dispatchPdfBtn}</div>";
 
                 if ($b->status === 'Booked' || !empty($b->lr_no)) {
                     $escapedLr = htmlspecialchars($b->lr_no ?: '', ENT_QUOTES, 'UTF-8');
@@ -376,17 +380,30 @@ class TransportBookingController extends Controller
             ->orderBy('preferred_transport')
             ->pluck('preferred_transport');
 
-        $totalBoxesCount = TransportBooking::when(!empty($excludedCustomerIds), function ($q) use ($excludedCustomerIds) {
-            $q->whereNotIn('customer_id', $excludedCustomerIds);
-        })->count();
+        $monthStart = Carbon::now()->startOfMonth()->toDateString();
+        $monthEnd = Carbon::now()->endOfMonth()->toDateString();
 
-        $bookedBoxesCount = TransportBooking::when(!empty($excludedCustomerIds), function ($q) use ($excludedCustomerIds) {
+        $kpiBaseQuery = TransportBooking::when(!empty($excludedCustomerIds), function ($q) use ($excludedCustomerIds) {
             $q->whereNotIn('customer_id', $excludedCustomerIds);
-        })->where('status', 'Booked')->whereNotNull('lr_no')->where('lr_no', '!=', '')->count();
+        })->where(function ($q) use ($monthStart, $monthEnd) {
+            $q->whereBetween(DB::raw('DATE(booking_date)'), [$monthStart, $monthEnd])
+              ->orWhere(function ($sub) use ($monthStart, $monthEnd) {
+                  $sub->whereNull('booking_date')
+                      ->whereHas('salesInvoice', function ($si) use ($monthStart, $monthEnd) {
+                          $si->whereBetween(DB::raw('DATE(tran_doc_date)'), [$monthStart, $monthEnd])
+                             ->orWhere(function ($s2) use ($monthStart, $monthEnd) {
+                                 $s2->whereNull('tran_doc_date')
+                                    ->whereBetween(DB::raw('DATE(inv_date)'), [$monthStart, $monthEnd]);
+                             });
+                      });
+              });
+        });
 
-        $pendingLrCount = TransportBooking::when(!empty($excludedCustomerIds), function ($q) use ($excludedCustomerIds) {
-            $q->whereNotIn('customer_id', $excludedCustomerIds);
-        })->where(function ($q) {
+       $totalBoxesCount = (clone $kpiBaseQuery)->count();
+
+        $bookedBoxesCount = (clone $kpiBaseQuery)->where('status', 'Booked')->whereNotNull('lr_no')->where('lr_no', '!=', '')->count();
+
+        $pendingLrCount = (clone $kpiBaseQuery)->where(function ($q) {
             $q->whereNull('lr_no')->orWhere('lr_no', '');
         })->count();
 
@@ -399,7 +416,66 @@ class TransportBookingController extends Controller
             'pendingLrCount'
         ));
     }
+    public function resetLr(Request $request, $id)
+    {
+        if (auth()->id() != 1 && !auth()->user()->can('create transport-handover') && !auth()->user()->can('edit transport-handover')) {
+            return response()->json(['success' => false, 'message' => 'Unauthorized action. You do not have permission to reset LR details.'], 403);
+        }
 
+        try {
+            $booking = TransportBooking::with(['salesInvoice', 'deliveryAgent'])->find($id);
+            if (!$booking) {
+                return response()->json(['success' => false, 'message' => 'Transport booking not found.'], 404);
+            }
+
+            $oldData = [
+                'lr_no' => $booking->lr_no,
+                'lr_image' => $booking->lr_image,
+                'lr_price' => $booking->lr_price,
+                'transport_charge' => $booking->transport_charge,
+                'status' => $booking->status,
+                'driver_id' => $booking->driver_id,
+                'delivery_agent_id' => $booking->delivery_agent_id,
+                'delivery_agent_name' => $booking->delivery_agent_name,
+            ];
+
+            $deleteImage = $request->boolean('delete_image');
+            $updateData = [
+                'lr_no' => null,
+                'lr_price' => 0,
+                'transport_charge' => 0,
+                'loading_unloading_amount' => 0,
+                'driver_id' => null,
+                'delivery_agent_id' => null,
+                'delivery_agent_name' => null,
+                'status' => 'Ready for Delivery',
+            ];
+
+            if ($deleteImage) {
+                if (!empty($booking->lr_image)) {
+                    $oldPath = public_path('uploads/transport_bookings/lr_images' . DIRECTORY_SEPARATOR . $booking->lr_image);
+                    if (file_exists($oldPath)) {
+                        @unlink($oldPath);
+                    }
+                }
+                $updateData['lr_image'] = null;
+            }
+
+            $booking->update($updateData);
+
+            if (function_exists('addLog')) {
+                $invNo = $booking->salesInvoice ? $booking->salesInvoice->inv_no : "ID #{$booking->sales_invoice_id}";
+                addLog('reset_lr', 'Transport Handover', 'transport_bookings', $booking->id, $oldData, $booking->fresh()->toArray(), "LR details reset for Invoice {$invNo} (Box {$booking->box_number})");
+            }
+
+            return response()->json([
+                'success' => true,
+                'message' => 'LR details reset successfully. You can now enter LR details again.'
+            ]);
+        } catch (\Exception $e) {
+            return response()->json(['success' => false, 'message' => 'Error resetting LR details: ' . $e->getMessage()], 500);
+        }
+    }
     public function recordLr(Request $request, $id)
     {
         if (auth()->id() != 1 && !auth()->user()->can('create transport-handover') && !auth()->user()->can('edit transport-handover')) {

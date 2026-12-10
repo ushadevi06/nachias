@@ -736,10 +736,10 @@
                                 var matchedOldIndices = new Set();
 
                                 function getStrictItemKey(it) {
-                                    var art = (it.art_no || '').trim().toLowerCase();
-                                    var size = (it.size_variant || it.size || '').trim().toLowerCase();
-                                    var item = (it.item_code || it.item_name || it.item_id || '').trim().toLowerCase();
-                                    var color = (it.color_id || it.color || '').trim().toLowerCase();
+                                    var art = String(it.art_no || '').trim().toLowerCase();
+                                    var size = String(it.size_variant || it.size || '').trim().toLowerCase();
+                                    var item = String(it.item_code || it.item_name || it.item_id || '').trim().toLowerCase();
+                                    var color = String(it.color_id || it.color || '').trim().toLowerCase();
                                     return art + '||' + size + '||' + item + '||' + color;
                                 }
 
@@ -879,14 +879,14 @@
                 success: function(res) {
                     if (res.has_capacity) {
                         if (res.is_over_capacity) {
-                            let html = '<span class="text-danger d-block mt-1">' + res.message + '</span>';
+                            let html = '<span class="text-warning fw-semibold d-block mt-1"><i class="ri ri-alert-line me-1"></i>' + res.message + '</span>';
                             $('#warehouse_capacity_info').html(html);
                         } else {
                             let html = '<span class="text-primary d-block mt-1 small">' + res.message + '</span>';
                             $('#warehouse_capacity_info').html(html);
                         }
                     } else {
-                        let html = '<span class="text-danger d-block mt-1">' + (res.message || 'Selected warehouse has NO storage capacity configured for this brand.') + '</span>';
+                        let html = '<span class="text-warning fw-semibold d-block mt-1"><i class="ri ri-alert-line me-1"></i>' + (res.message || 'Selected warehouse has NO storage capacity configured for this brand.') + '</span>';
                         $('#warehouse_capacity_info').html(html);
                     }
                 }

@@ -1649,6 +1649,10 @@ class FgStockTakingController extends Controller
     protected function buildSummaryStats(StockTakingSession $session): array
     {
         $state = self::computeSessionItemsState($session);
+        if ($session->status === 'Completed' && ($state['stats']['total_barcode_scanned_qty'] ?? 0) <= 0.0001 && ($state['stats']['total_open_qty'] ?? 0) > 0.0001) {
+            $state = self::computeSessionItemsState($session, true);
+            $state = self::applyManualDiffEntryToState($session, $state);
+        }
 
         $logCounts = DB::table('stock_taking_scan_logs')->where('session_id', $session->id)->selectRaw('COUNT(*) as total_logs')->selectRaw("SUM(CASE WHEN scan_status IN ('wrong_brand', 'zero_stock', 'not_found', 'duplicate') THEN 1 ELSE 0 END) as alert_logs")->selectRaw("SUM(CASE WHEN scan_status = 'wrong_brand' THEN 1 ELSE 0 END) as wrong_brand_logs")->selectRaw("SUM(CASE WHEN scan_status = 'duplicate' THEN 1 ELSE 0 END) as duplicate_logs")->selectRaw("SUM(CASE WHEN scan_status = 'converted' THEN qty ELSE 0 END) as total_assorted_qty")->selectRaw("COUNT(DISTINCT CASE WHEN scan_status = 'converted' THEN stock_taking_item_id ELSE NULL END) as assorted_skus")->first();
 
@@ -5543,6 +5547,20 @@ class FgStockTakingController extends Controller
         //     'isSummaryOnly' => $isSummaryOnly,
         // ]);
         return $pdf->stream($filename);
+    }
+
+    /**
+     * Compute the official audit summary stats for a session (matching Summary PDF).
+     */
+    public static function computeSummaryStats(StockTakingSession $session): array
+    {
+        $session->loadMissing(['brand', 'items']);
+        $state = self::computeSessionItemsState($session);
+        if (($state['stats']['total_barcode_scanned_qty'] ?? 0) <= 0.0001 && ($state['stats']['total_open_qty'] ?? 0) > 0.0001) {
+            $state = self::computeSessionItemsState($session, true);
+        }
+        $state = self::applyManualDiffEntryToState($session, $state);
+        return $state['stats'] ?? [];
     }
 
     private static function applyManualDiffEntryToState(StockTakingSession $session, array $state): array

@@ -2362,9 +2362,9 @@ class StockEntryController extends Controller
         $storeTypes = StoreType::whereNull('deleted_at')
             ->where('status', 'Active')
             ->where(function ($q) {
-                $q->where('store_type_name', 'not like', '%scrap%')
-                  ->where('store_type_name', 'not like', '%fabric%')
-                  ->where('store_type_name', 'not like', '%accessor%');
+                $q->where('store_type_name', 'like', '%assorted%')
+                  ->orWhere('store_type_name', 'like', '%damage%')
+                  ->orWhere('store_type_name', 'like', '%return%');
             })
             ->orderBy('id', 'desc')
             ->get();
@@ -2550,7 +2550,9 @@ class StockEntryController extends Controller
                 $brandByCode = null;
                 if ($prod !== '') {
                     $parts = explode('-', $prod);
-                    if (count($parts) >= 2) {
+                    if (count($parts) < 3) {
+                        $v->errors()->add("items.{$idx}.product_name", "Row #{$rowNum}: Invalid Item Name '{$prod}'. Expected format like CF-PRT-FS.");
+                    } else {
                         $brandPart = trim($parts[0]);
                         $stylePart = trim($parts[1]);
 

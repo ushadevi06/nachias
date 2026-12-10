@@ -16,6 +16,9 @@
                     </nav>
                 </div>
                 <div class="d-flex gap-2">
+                    <a href="{{ url('sales_orders/picklist/'.$salesOrder->id) }}" target="_blank" class="btn btn-success d-flex align-items-center shadow-sm">
+                        <i class="ri ri-file-list-3-line me-1"></i> Picklist
+                    </a>
                     <a href="{{ url('sales_orders/download-pdf/'.$salesOrder->id) }}" target="_blank" class="btn btn-primary d-flex align-items-center shadow-sm">
                         <i class="ri ri-download-line me-1"></i> Download
                     </a>

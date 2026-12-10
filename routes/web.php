@@ -616,6 +616,8 @@ Route::middleware(['auth.admin', 'auth.session', 'role.active', 'employee.active
     Route::get('sales_orders/view/{id}', [SalesOrderController::class, 'view']);
     Route::get('sales_orders/download-pdf/{id}', [SalesOrderController::class, 'downloadPdf']);
     Route::get('sales_orders/print/{id}', [SalesOrderController::class, 'print']);
+    Route::get('sales_orders/picklist/{id}', [SalesOrderController::class, 'picklist']);
+    Route::get('sales_orders/picklist-pdf/{id}', [SalesOrderController::class, 'picklistPdf']);
     Route::get('sales_orders/delete/{id}', [SalesOrderController::class, 'destroy']);
     Route::post('sales_orders/status/{id}', [SalesOrderController::class, 'updateStatus']);
     Route::post('sales_orders/bulk-update-status', [SalesOrderController::class, 'bulkUpdateStatus']);
@@ -672,6 +674,8 @@ Route::middleware(['auth.admin', 'auth.session', 'role.active', 'employee.active
     Route::get('transport_bookings', [TransportBookingController::class, 'index'])->name('transport_bookings.index');
     Route::get('transport_bookings/sync_existing', [TransportBookingController::class, 'syncExistingInvoices'])->name('transport_bookings.sync_existing');
     Route::get('transport_bookings/print_sheet', [TransportBookingController::class, 'printSheet'])->name('transport_bookings.print_sheet');
+    Route::post('transport_bookings/{id}/reset_lr', [TransportBookingController::class, 'resetLr'])->name('transport_bookings.reset_lr');
+    Route::post('transport_bookings/{id}/reset_lr', [TransportBookingController::class, 'resetLr'])->name('transport_bookings.reset_lr');    
     Route::post('transport_bookings/{id}/record_lr', [TransportBookingController::class, 'recordLr'])->name('transport_bookings.record_lr');
     Route::post('transport_bookings/{id}/mark_picked', [TransportBookingController::class, 'markPicked'])->name('transport_bookings.mark_picked');
     Route::match(['GET', 'POST'], 'transport_bookings/payment_clearance', [TransportBookingController::class, 'paymentClearance'])->name('transport_bookings.payment_clearance');

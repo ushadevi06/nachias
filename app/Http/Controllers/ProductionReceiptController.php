@@ -411,12 +411,7 @@ class ProductionReceiptController extends Controller
                 }
             }
 
-            $capacityError = $this->validateWarehouseBrandStyleCapacity($request, $id);
-            if ($capacityError) {
-                return redirect()->back()->withInput()->withErrors([
-                    'warehouse_id' => $capacityError
-                ]);
-            }
+            $capacityWarningMsg = $this->validateWarehouseBrandStyleCapacity($request, $id);
 
             DB::beginTransaction();
             try {
@@ -624,7 +619,13 @@ class ProductionReceiptController extends Controller
                 }
 
                 DB::commit();
-                return redirect('production_receipts')->with('success', 'Production receipt saved successfully.');
+                $redirect = redirect('production_receipts')->with('success', 'Production receipt saved successfully.');
+                if (!empty($capacityWarningMsg)) {
+                    $redirect->with('warning', $capacityWarningMsg);
+                } elseif (!empty($capacityWarning)) {
+                    $redirect->with('warning', $capacityWarning);
+                }
+                return $redirect;
             }
             catch (\Exception $e) {
                 DB::rollBack();

@@ -12,6 +12,7 @@ class SalesInvoiceItem extends Model
 
     protected $fillable = [
         'sales_invoice_id',
+        'store_id',
         'sku',
         'uom_id',
         'quantity',
@@ -37,6 +38,11 @@ class SalesInvoiceItem extends Model
     public function salesInvoice()
     {
         return $this->belongsTo(SalesInvoice::class);
+    }
+
+    public function store()
+    {
+        return $this->belongsTo(StoreType::class, 'store_id');
     }
 
     public function item()

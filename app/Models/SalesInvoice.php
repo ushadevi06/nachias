@@ -18,6 +18,7 @@ class SalesInvoice extends Model
         'so_ids',
         'customer_id',
         'store_id',
+        'store_ids',
         'agent_id',
         'delivery_address',
         'remarks',
@@ -102,6 +103,7 @@ class SalesInvoice extends Model
         'other_state' => 'boolean',
         'show_fields' => 'array',
         'delivery_show_fields' => 'array',
+        'store_ids' => 'array',
         'ack_date' => 'datetime',
         'eway_bill_date' => 'datetime',
         'eway_bill_valid_till' => 'datetime',
@@ -189,6 +191,31 @@ class SalesInvoice extends Model
     public function store()
     {
         return $this->belongsTo(StoreType::class, 'store_id');
+    }
+
+    /**
+     * Return all selected store IDs as a normalized array of integers.
+     */
+    public function getEffectiveStoreIdsAttribute(): array
+    {
+        $ids = is_array($this->store_ids) ? $this->store_ids : [];
+        $ids = array_values(array_unique(array_filter(array_map('intval', $ids))));
+        if (empty($ids) && !empty($this->store_id)) {
+            $ids = [(int) $this->store_id];
+        }
+        return $ids;
+    }
+
+    /**
+     * Return StoreType models for all selected stores.
+     */
+    public function getSelectedStoresAttribute()
+    {
+        $ids = $this->effective_store_ids;
+        if (empty($ids)) {
+            return collect();
+        }
+        return StoreType::whereIn('id', $ids)->get(['id', 'store_type_name']);
     }
 
     public static function isRawMaterialOrScrapStore($storeIdOrModel, $storeName = null)

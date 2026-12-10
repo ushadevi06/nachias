@@ -472,6 +472,63 @@ $(function() {
     });
 
     // Open LR Modal
+     $(document).on('click', '.btn-reset-lr', function() {
+        const id = $(this).data('id');
+        const invNo = $(this).data('invoice') || '';
+        const box = $(this).data('box') || '';
+
+        Swal.fire({
+            title: 'Reset LR Details?',
+            html: `
+                <p class="mb-3">This will clear the saved LR details for <strong>${invNo}</strong> (Box ${box}) and show "+ Enter LR" again.</p>
+                <label for="swal_reset_image_also" class="d-flex align-items-center justify-content-center gap-2 p-2 px-3 rounded border cursor-pointer mx-auto" style="max-width: 320px; background-color: #fff8ec; border-color: #ff9f43 !important;">
+                    <input class="form-check-input cursor-pointer m-0 flex-shrink-0" type="checkbox" id="swal_reset_image_also" style="width: 18px; height: 18px; border: 2px solid #ff9f43;">
+                    <span class="text-start">
+                        <span class="d-block fw-bold text-dark" style="font-size: 0.92rem;">Delete LR Image also</span>
+                    </span>
+                </label>
+            `,
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonColor: '#ff9f43',
+            cancelButtonColor: '#6c757d',
+            confirmButtonText: 'Yes, Reset',
+            preConfirm: () => {
+                return {
+                    delete_image: document.getElementById('swal_reset_image_also')?.checked ? 1 : 0
+                };
+            }
+        }).then((result) => {
+            if (!result.isConfirmed) return;
+
+            $.ajax({
+                url: "{{ url('transport_bookings') }}/" + id + "/reset_lr",
+                type: "POST",
+                data: {
+                    _token: "{{ csrf_token() }}",
+                    delete_image: result.value ? result.value.delete_image : 0
+                },
+                success: function(response) {
+                    if (response.success) {
+                        Swal.fire({
+                            icon: 'success',
+                            title: 'Reset!',
+                            text: response.message,
+                            timer: 2500,
+                            showConfirmButton: false
+                        });
+                        table.ajax.reload(null, false);
+                    } else {
+                        Swal.fire('Error', response.message || 'Failed to reset LR details.', 'error');
+                    }
+                },
+                error: function(xhr) {
+                    let msg = (xhr.responseJSON && xhr.responseJSON.message) ? xhr.responseJSON.message : 'Failed to reset LR details.';
+                    Swal.fire('Error', msg, 'error');
+                }
+            });
+        });
+    });
     $(document).on('click', '.btn-open-lr-modal', function() {
         let btn = $(this);
         let id = btn.data('id');
