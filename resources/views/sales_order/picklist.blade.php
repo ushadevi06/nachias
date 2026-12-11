@@ -151,6 +151,7 @@
         .kpi-order { background: #f8fafc; }
         .kpi-ready { background: #ecfdf5; border-color: #86efac; }
         .kpi-wip { background: #fefce8; border-color: #fde047; }
+        .kpi-fabric { background: #eff6ff; border-color: #93c5fd; }
         .kpi-closed { background: #fef2f2; border-color: #fca5a5; }
         .kpi-boxes { background: #eff6ff; border-color: #93c5fd; }
 
@@ -167,6 +168,7 @@
         }
         .kpi-ready .kpi-num { color: #15803d; }
         .kpi-wip .kpi-num { color: #b45309; }
+        .kpi-fabric .kpi-num { color: #0369a1; }
         .kpi-closed .kpi-num { color: #b91c1c; }
         .kpi-boxes .kpi-num { color: #1d4ed8; font-size: 12.5px; }
         .kpi-sub {
@@ -175,18 +177,29 @@
             margin-top: 1px;
         }
 
-        /* Main 2-column layout */
+        /* Main layout */
         .main-layout {
             width: 100%;
-            border-collapse: collapse;
+            display: block;
         }
         .left-col {
-            width: 69%;
-            vertical-align: top;
-            padding-right: 10px;
+            width: 100%;
+            display: block;
         }
         .right-col {
-            width: 31%;
+            width: 100%;
+            display: block;
+            margin-bottom: 10px;
+            page-break-inside: avoid;
+            break-inside: avoid;
+        }
+        .bottom-cards-table {
+            width: 100%;
+            border-collapse: separate;
+            border-spacing: 8px 0;
+            margin: 0 -8px;
+        }
+        .bottom-cards-table > tbody > tr > td {
             vertical-align: top;
         }
 
@@ -195,8 +208,6 @@
             margin-bottom: 9px;
             border: 1px solid #cbd5e1;
             border-radius: 5px;
-            overflow: hidden;
-            page-break-inside: avoid;
         }
         .brand-header {
             width: 100%;
@@ -224,6 +235,7 @@
         .pill-light { background: #e2e8f0; color: #0f172a; }
         .pill-ready { background: #dcfce7; color: #166534; }
         .pill-wip { background: #fef08a; color: #854d0e; }
+        .pill-fabric { background: #e0f2fe; color: #0369a1; }
         .pill-closed { background: #fee2e2; color: #991b1b; }
 
         /* Items Table */
@@ -274,6 +286,7 @@
         }
         .st-ready { background: #dcfce7; color: #166534; border: 1px solid #86efac; }
         .st-wip { background: #fef08a; color: #854d0e; border: 1px solid #fde047; }
+        .st-fabric { background: #e0f2fe; color: #0369a1; border: 1px solid #7dd3fc; }
         .st-closed { background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
 
         /* Side Cards */
@@ -323,6 +336,7 @@
         }
         .col-ready { background: #f0fdf4; color: #166534; }
         .col-wip { background: #fefce8; color: #854d0e; }
+        .col-fabric { background: #f0f9ff; color: #0369a1; }
         .col-closed { background: #fef2f2; color: #991b1b; }
 
         .inst-list {
@@ -347,15 +361,35 @@
         .legend-table tr:last-child td { border-bottom: none; }
 
         @media print {
-            body { background: #ffffff; }
+            body { background: #ffffff !important; }
             .no-print-bar { display: none !important; }
             .page-wrapper {
-                border: none;
-                margin: 0;
-                padding: 0;
-                max-width: 100%;
+                border: none !important;
+                margin: 0 !important;
+                padding: 0 !important;
+                max-width: 100% !important;
+            }
+            .brand-header {
+                break-after: avoid;
+                page-break-after: avoid;
+            }
+            .items-table thead {
+                display: table-header-group;
+            }
+            .items-table tbody tr {
+                break-inside: avoid;
+                page-break-inside: avoid;
             }
         }
+        @if(empty($is_print))
+        body { background: #ffffff !important; }
+        .page-wrapper {
+            border: none !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            max-width: 100% !important;
+        }
+        @endif
     </style>
 </head>
 <body>
@@ -396,11 +430,14 @@
         @endphp
         <table class="info-table">
             <tr>
-                <td class="info-card" style="width: 17%;">
+                <td class="info-card" style="width: 19%;">
                     <div class="info-label">Sales Order No.</div>
                     <div class="info-value">{{ $salesOrder->so_no }}</div>
+                    @if(!empty($salesOrder->order_no))
+                        <div class="info-label" style="margin-top: 2px;">OrderAxe: <strong style="color: #0f172a;">{{ $salesOrder->order_no }}</strong></div>
+                    @endif
                 </td>
-                <td class="info-card" style="width: 31%;">
+                <td class="info-card" style="width: 29%;">
                     <div class="info-label">Customer</div>
                     <div class="info-value">{{ $customerName }}@if($customerPlace) – {{ $customerPlace }}@endif</div>
                 </td>
@@ -422,23 +459,19 @@
         <!-- Summary KPI Row -->
         <table class="kpi-table">
             <tr>
-                <td class="kpi-card kpi-order" style="width: 19%;">
+                <td class="kpi-card kpi-order" style="width: 23%;">
                     <div class="kpi-title">Total Order Qty</div>
                     <div class="kpi-num">{{ number_format($totalOrderQty, 0) }} pcs</div>
                 </td>
-                <td class="kpi-card kpi-ready" style="width: 19%;">
+                <td class="kpi-card kpi-ready" style="width: 23%;">
                     <div class="kpi-title">Ready Qty</div>
                     <div class="kpi-num">{{ number_format($totalReadyQty, 0) }} pcs</div>
                 </td>
-                <td class="kpi-card kpi-wip" style="width: 19%;">
+                <td class="kpi-card kpi-wip" style="width: 26%;">
                     <div class="kpi-title">WIP Qty (Production)</div>
                     <div class="kpi-num">{{ number_format($totalWipQty, 0) }} pcs</div>
                 </td>
-                <td class="kpi-card kpi-closed" style="width: 19%;">
-                    <div class="kpi-title">Closed Qty</div>
-                    <div class="kpi-num">{{ number_format($totalClosedQty, 0) }} pcs</div>
-                </td>
-                <td class="kpi-card kpi-boxes" style="width: 24%;">
+                <td class="kpi-card kpi-boxes" style="width: 28%;">
                     <div class="kpi-title">No. of Boxes Needed (Est.)</div>
                     <div class="kpi-num">{{ $boxesNeeded }} Boxes</div>
                     <div class="kpi-sub">@ {{ $pcsPerBox }} pcs / Box (Ready Qty)</div>
@@ -446,10 +479,86 @@
             </tr>
         </table>
 
-        <!-- Main Body: Left Brand/Rack Tables + Right Summary & Instructions -->
-        <table class="main-layout">
-            <tr>
-                <td class="left-col">
+        <!-- Main Body: 3-column Summary/Instructions followed by Full-width Brand/Rack Tables -->
+        <div class="main-layout">
+            <div class="right-col">
+                <table class="bottom-cards-table">
+                    <tr>
+                        <td style="width: 34%;">
+                            <!-- Brandwise Order Summary -->
+                            <div class="side-card" style="margin-bottom: 0;">
+                                <div class="side-header">ORDER SUMMARY (BRANDWISE)</div>
+                                <table class="summary-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Brand</th>
+                                            <th>Order</th>
+                                            <th>Ready</th>
+                                            <th>WIP</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach($brandSummary as $bs)
+                                            <tr>
+                                                <td>{{ $bs['brand'] }}</td>
+                                                <td>{{ number_format($bs['order_qty'], 0) }}</td>
+                                                <td class="col-ready">{{ number_format($bs['ready_qty'], 0) }}</td>
+                                                <td class="col-wip">{{ number_format($bs['wip_qty'], 0) }}</td>
+                                            </tr>
+                                        @endforeach
+                                        <tr class="total-row">
+                                            <td>Total</td>
+                                            <td>{{ number_format($totalOrderQty, 0) }}</td>
+                                            <td>{{ number_format($totalReadyQty, 0) }}</td>
+                                            <td>{{ number_format($totalWipQty, 0) }}</td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </td>
+                        <td style="width: 40%;">
+                            <!-- Picking Instructions -->
+                            <div class="side-card" style="margin-bottom: 0;">
+                                <div class="side-header">PICKING INSTRUCTIONS</div>
+                                <ul class="inst-list">
+                                    <li>
+                                        Pick items rackwise as per <strong>"Store Location"</strong>
+                                        @if(!empty($sampleRacks))
+                                            (e.g., {{ implode(' -> ', $sampleRacks) }}).
+                                        @endif
+                                    </li>
+                                    <li>Keep <strong>WIP</strong> items aside and inform Production for completion (<strong>{{ number_format($totalWipQty, 0) }} pcs</strong>).</li>
+                                    <li><strong>Fabric</strong> items are not in production yet (<strong>{{ number_format($totalFabricQty ?? 0, 0) }} pcs</strong>).</li>
+                                    <li>Verify and tick the picked quantity against each Art Number.</li>
+                                    <li>After picking, hand over to Packing with box count (<strong>{{ $boxesNeeded }} Boxes</strong> @ {{ $pcsPerBox }} pcs/box).</li>
+                                </ul>
+                            </div>
+                        </td>
+                        <td style="width: 26%;">
+                            <!-- Status Indicators -->
+                            <div class="side-card" style="margin-bottom: 0;">
+                                <div class="side-header">Status Indicators</div>
+                                <table class="legend-table">
+                                    <tr>
+                                        <td style="width: 72px;"><span class="status-badge st-ready">Ready</span></td>
+                                        <td>– Stock available in store (pick now)</td>
+                                    </tr>
+                                    <tr>
+                                        <td><span class="status-badge st-wip">WIP</span></td>
+                                        <td>– In Production / Work in Progress</td>
+                                    </tr>
+                                    <tr>
+                                        <td><span class="status-badge st-fabric">Fabric</span></td>
+                                        <td>– Not in production</td>
+                                    </tr>
+                                </table>
+                            </div>
+                        </td>
+                    </tr>
+                </table>
+            </div>
+
+            <div class="left-col">
                     @php $sno = 1; @endphp
                     @forelse($brandGroups as $brandGroup)
                         <div class="brand-section">
@@ -462,8 +571,8 @@
                                         @if($brandGroup['wip_qty'] > 0)
                                             <span class="pill pill-wip">WIP : {{ number_format($brandGroup['wip_qty'], 0) }} pcs</span>
                                         @endif
-                                        @if($brandGroup['closed_qty'] > 0)
-                                            <span class="pill pill-closed">Closed : {{ number_format($brandGroup['closed_qty'], 0) }} pcs</span>
+                                        @if(($brandGroup['fabric_qty'] ?? 0) > 0)
+                                            <span class="pill pill-fabric">Fabric : {{ number_format($brandGroup['fabric_qty'], 0) }} pcs</span>
                                         @endif
                                     </td>
                                 </tr>
@@ -505,8 +614,8 @@
                                                     <span class="status-badge st-ready">Ready</span>
                                                 @elseif($row['status'] === 'WIP')
                                                     <span class="status-badge st-wip">WIP ({{ number_format($row['qty'], 0) }})</span>
-                                                @else
-                                                    <span class="status-badge st-closed">Closed</span>
+                                                @elseif($row['status'] === 'Fabric')
+                                                    <span class="status-badge st-fabric">Fabric</span>
                                                 @endif
                                             </td>
                                         </tr>
@@ -519,81 +628,8 @@
                             No items found in this Sales Order.
                         </div>
                     @endforelse
-                </td>
-
-                <td class="right-col">
-                    <!-- Brandwise Order Summary -->
-                    <div class="side-card">
-                        <div class="side-header">ORDER SUMMARY (BRANDWISE)</div>
-                        <table class="summary-table">
-                            <thead>
-                                <tr>
-                                    <th>Brand</th>
-                                    <th>Order</th>
-                                    <th>Ready</th>
-                                    <th>WIP</th>
-                                    <th>Closed</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                @foreach($brandSummary as $bs)
-                                    <tr>
-                                        <td>{{ $bs['brand'] }}</td>
-                                        <td>{{ number_format($bs['order_qty'], 0) }}</td>
-                                        <td class="col-ready">{{ number_format($bs['ready_qty'], 0) }}</td>
-                                        <td class="col-wip">{{ number_format($bs['wip_qty'], 0) }}</td>
-                                        <td class="col-closed">{{ number_format($bs['closed_qty'], 0) }}</td>
-                                    </tr>
-                                @endforeach
-                                <tr class="total-row">
-                                    <td>Total</td>
-                                    <td>{{ number_format($totalOrderQty, 0) }}</td>
-                                    <td>{{ number_format($totalReadyQty, 0) }}</td>
-                                    <td>{{ number_format($totalWipQty, 0) }}</td>
-                                    <td>{{ number_format($totalClosedQty, 0) }}</td>
-                                </tr>
-                            </tbody>
-                        </table>
-                    </div>
-
-                    <!-- Picking Instructions -->
-                    <div class="side-card">
-                        <div class="side-header">PICKING INSTRUCTIONS</div>
-                        <ul class="inst-list">
-                            <li>
-                                Pick items rackwise as per <strong>"Store Location"</strong>
-                                @if(!empty($sampleRacks))
-                                    (e.g., {{ implode(' -> ', $sampleRacks) }}).
-                                @endif
-                            </li>
-                            <li>Keep <strong>WIP</strong> items aside and inform Production for completion (<strong>{{ number_format($totalWipQty, 0) }} pcs</strong>).</li>
-                            <li><strong>Closed</strong> items are not to be picked (<strong>{{ number_format($totalClosedQty, 0) }} pcs</strong>).</li>
-                            <li>Verify and tick the picked quantity against each Art Number.</li>
-                            <li>After picking, hand over to Packing with box count (<strong>{{ $boxesNeeded }} Boxes</strong> @ {{ $pcsPerBox }} pcs/box).</li>
-                        </ul>
-                    </div>
-
-                    <!-- Status Indicators -->
-                    <div class="side-card">
-                        <div class="side-header">Status Indicators</div>
-                        <table class="legend-table">
-                            <tr>
-                                <td style="width: 72px;"><span class="status-badge st-ready">Ready</span></td>
-                                <td>– Stock available in store (pick now)</td>
-                            </tr>
-                            <tr>
-                                <td><span class="status-badge st-wip">WIP</span></td>
-                                <td>– In Production / Work in Progress</td>
-                            </tr>
-                            <tr>
-                                <td><span class="status-badge st-closed">Closed</span></td>
-                                <td>– Art Number closed / Not to be picked</td>
-                            </tr>
-                        </table>
-                    </div>
-                </td>
-            </tr>
-        </table>
+            </div>
+        </div>
     </div>
 </body>
 </html>

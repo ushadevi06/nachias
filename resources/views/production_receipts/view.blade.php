@@ -67,7 +67,6 @@
                                     <th>Receipt Date</th>
                                     <th>Warehouse</th>
                                     <th>Store</th>
-                                    <th>Store Location</th>
                                     <th>Responsible Person</th>
                                     <th>Total Qty</th>
                                     <th>Status</th>
@@ -188,6 +187,7 @@
             lengthChange: true,
             processing: true,
             serverSide: true,
+            searchDelay: 400,
             ajax: {
                 url: '{{ url('production_receipts') }}',
                 data: function(d) {
@@ -202,7 +202,6 @@
                 { data: 'receipt_date', name: 'receipt_date' },
                 { data: 'warehouse', name: 'warehouse' },
                 { data: 'store', name: 'store' },
-                { data: 'store_location', name: 'store_location' },
                 { data: 'responsible_person', name: 'responsible_person' },
                 { data: 'total_qty', name: 'total_qty' },
                 { data: 'status', name: 'status' },

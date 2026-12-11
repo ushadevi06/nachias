@@ -3157,7 +3157,7 @@ class FgStockTakingController extends Controller
     public function finalize(Request $request, $id)
     {
         $this->authorizeAccess();
-        $mergeOpen = $request->boolean('merge_open');
+        $mergeOpen = $request->boolean('merge_open', true);
 
         $res = DB::transaction(function () use ($id, $mergeOpen) {
             $session = StockTakingSession::with(['brand', 'storeType', 'warehouse', 'starter', 'completer'])->lockForUpdate()->find($id);
@@ -3475,8 +3475,17 @@ class FgStockTakingController extends Controller
                         ->groupBy('store_location_id')
                         ->get();
 
-                    $positiveLive = $liveByLoc->filter(fn($r) => floatval($r->loc_net_qty) > 0.0001)->values();
-                    $liveTotal = round($positiveLive->sum(fn($r) => floatval($r->loc_net_qty)), 2);
+                    $liveNetByLoc = [];
+                    $liveTotal = 0.0;
+                    foreach ($liveByLoc as $r) {
+                        $net = round(floatval($r->loc_net_qty), 2);
+                        if (abs($net) <= 0.0001) {
+                            continue;
+                        }
+                        $locKey = $r->store_location_id ? (int) $r->store_location_id : 0;
+                        $liveNetByLoc[$locKey] = round(($liveNetByLoc[$locKey] ?? 0.0) + $net, 2);
+                        $liveTotal = round($liveTotal + $net, 2);
+                    }
 
                     if ($liveTotal > 0.0001) {
                         $weightsByLoc = [];
@@ -3485,33 +3494,24 @@ class FgStockTakingController extends Controller
                             $weightsByLoc[$lid] = ($weightsByLoc[$lid] ?? 0.0) + floatval($locRow->loc_qty);
                         }
                         $allocated = self::allocateWholeUnitsProportionally($liveTotal, $weightsByLoc);
-                        $inSplits = [];
-                        foreach ($allocated as $lid => $assignQty) {
-                            $inSplits[] = [
-                                'store_location_id' => (int) $lid,
-                                'qty' => $assignQty,
-                            ];
-                        }
 
-                        if (!empty($inSplits)) {
-                            foreach ($positiveLive as $pl) {
-                                $locationSplitRows[] = [
-                                    'item' => $item,
-                                    'sku' => $targetBarcode,
-                                    'store_location_id' => $pl->store_location_id ? (int) $pl->store_location_id : null,
-                                    'qty_in' => 0.0,
-                                    'qty_out' => round(floatval($pl->loc_net_qty), 2),
-                                ];
+                        $allLocKeys = array_unique(array_merge(array_keys($liveNetByLoc), array_keys($allocated)));
+                        foreach ($allLocKeys as $locKey) {
+                            $current = round($liveNetByLoc[$locKey] ?? 0.0, 2);
+                            $target = round($allocated[$locKey] ?? 0.0, 2);
+                            $delta = round($target - $current, 2);
+
+                            if (abs($delta) <= 0.0001) {
+                                continue;
                             }
-                            foreach ($inSplits as $ins) {
-                                $locationSplitRows[] = [
-                                    'item' => $item,
-                                    'sku' => $targetBarcode,
-                                    'store_location_id' => $ins['store_location_id'],
-                                    'qty_in' => $ins['qty'],
-                                    'qty_out' => 0.0,
-                                ];
-                            }
+
+                            $locationSplitRows[] = [
+                                'item' => $item,
+                                'sku' => $targetBarcode,
+                                'store_location_id' => $locKey > 0 ? (int) $locKey : null,
+                                'qty_in' => $delta > 0 ? $delta : 0.0,
+                                'qty_out' => $delta < 0 ? abs($delta) : 0.0,
+                            ];
                         }
                     }
                     continue;
@@ -5512,11 +5512,9 @@ class FgStockTakingController extends Controller
 
         $isSummaryOnly = $request->query('summary_only') == '1' || $request->query('mode') === 'summary';
         $isOpenStockAsScanned = false;
-        if ($isSummaryOnly && ($state['stats']['total_barcode_scanned_qty'] ?? 0) <= 0.0001 && ($state['stats']['total_open_qty'] ?? 0) > 0.0001) {
-            $state = self::computeSessionItemsState($session, true);
-            $isOpenStockAsScanned = true;
-        }
         if ($isSummaryOnly) {
+            $state = self::computeSessionItemsState($session, true);
+            $isOpenStockAsScanned = ($state['stats']['total_open_qty'] ?? 0) > 0.0001;
             $state = self::applyManualDiffEntryToState($session, $state);
         }
 
@@ -5555,10 +5553,7 @@ class FgStockTakingController extends Controller
     public static function computeSummaryStats(StockTakingSession $session): array
     {
         $session->loadMissing(['brand', 'items']);
-        $state = self::computeSessionItemsState($session);
-        if (($state['stats']['total_barcode_scanned_qty'] ?? 0) <= 0.0001 && ($state['stats']['total_open_qty'] ?? 0) > 0.0001) {
-            $state = self::computeSessionItemsState($session, true);
-        }
+        $state = self::computeSessionItemsState($session, true);
         $state = self::applyManualDiffEntryToState($session, $state);
         return $state['stats'] ?? [];
     }

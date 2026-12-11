@@ -1,11 +1,11 @@
 @extends('layouts.common')
-@section('title', 'Add Return / Single / Damage Stock Entry - ' . env('WEBSITE_NAME'))
+@section('title', 'Open Stock Entry - ' . env('WEBSITE_NAME'))
 @section('content')
 <div class="container-xxl section-padding">
     <div class="row">
         <div class="col-lg-12">
             <div class="table-header-box d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
-                <h4 class="mb-0">Add Return / Single / Damage Stock Entry</h4>
+                <h4 class="mb-0">Open Stock Entry</h4>
                 <a href="{{ url('stock_entries?tab=finished_goods') }}" class="btn btn-secondary text-uppercase">
                     <i class="ri ri-arrow-left-line me-1"></i> Back to Stock Entry
                 </a>

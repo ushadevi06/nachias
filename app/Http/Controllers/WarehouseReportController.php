@@ -1041,7 +1041,7 @@ class WarehouseReportController extends Controller
             ->where('stock_entry_items.store_type_id', $assortedStoreTypeId)
             ->whereNull('stock_entry_items.deleted_at');
 
-        if ($brandId) {
+        if ($brandId && $search === '') {
             $subQuery->where('stock_entry_items.brand_id', $brandId);
         }
         if ($warehouseId) {
@@ -1268,7 +1268,7 @@ class WarehouseReportController extends Controller
             ->where('stock_entry_items.store_type_id', $assortedStoreTypeId)
             ->whereNull('stock_entry_items.deleted_at');
 
-        if ($brandId) {
+        if ($brandId && $search === '') {
             $query->where('stock_entry_items.brand_id', $brandId);
         }
         if ($styleId !== null && $styleId !== '') {
@@ -4016,200 +4016,8 @@ class WarehouseReportController extends Controller
                 ]);
 
             case 'brandwise-finalized-stock':
-                $warehouseId = ($request->warehouse_id && $request->warehouse_id !== 'all') ? (int) $request->warehouse_id : null;
-                $storeId = ($request->store_id && $request->store_id !== 'all') ? (int) $request->store_id : null;
-                $brandId = ($request->brand_id && $request->brand_id !== 'all') ? (int) $request->brand_id : null;
-                $sessionMode = $request->input('session_mode', 'latest');
-                $fromDate = $request->from_date ? date('Y-m-d', strtotime(str_replace('/', '-', $request->from_date))) : null;
-                $toDate = $request->to_date ? date('Y-m-d', strtotime(str_replace('/', '-', $request->to_date))) : null;
-
-                $sessionsQuery = StockTakingSession::query()
-                    ->whereNull('deleted_at')
-                    ->where('status', '!=', 'In Progress')
-                    ->whereNotNull('completed_at')
-                    ->whereNotNull('brand_id');
-
-                if ($brandId) {
-                    $sessionsQuery->where('brand_id', $brandId);
-                }
-                if ($warehouseId) {
-                    $sessionsQuery->where('warehouse_id', $warehouseId);
-                }
-                if ($storeId) {
-                    $sessionsQuery->where('store_location_id', $storeId);
-                }
-                if ($fromDate && $toDate) {
-                    $sessionsQuery->whereBetween(DB::raw('DATE(completed_at)'), [$fromDate, $toDate]);
-                } elseif ($fromDate) {
-                    $sessionsQuery->where(DB::raw('DATE(completed_at)'), '>=', $fromDate);
-                } elseif ($toDate) {
-                    $sessionsQuery->where(DB::raw('DATE(completed_at)'), '<=', $toDate);
-                }
-
-                $sessions = $sessionsQuery
-                    ->with('brand')
-                    ->orderByDesc('completed_at')
-                    ->orderByDesc('id')
-                    ->get();
-
-                if ($sessionMode !== 'all') {
-                    $latestMap = [];
-                    foreach ($sessions as $s) {
-                        $key = $s->brand_id . '_' . ($s->warehouse_id ?? 0) . '_' . ($s->store_location_id ?? 0);
-                        if (!isset($latestMap[$key])) {
-                            $latestMap[$key] = $s;
-                        }
-                    }
-                    $targetSessions = array_values($latestMap);
-                } else {
-                    $targetSessions = $sessions->all();
-                }
-
-                if (empty($targetSessions)) {
-                    return response()->json([
-                        'draw' => $draw,
-                        'recordsTotal' => 0,
-                        'recordsFiltered' => 0,
-                        'data' => [],
-                        'summary' => [
-                            'brands_count' => 0,
-                            'system_qty' => 0,
-                            'scanned_qty' => 0,
-                            'excess_qty' => 0,
-                            'shortage_qty' => 0,
-                            'difference_qty' => 0,
-                            'final_qty' => 0,
-                            'final_value' => 0,
-                            'accuracy_pct' => 0,
-                        ],
-                        'chart' => [],
-                        'insights' => ['No finalized stock-taking sessions found for the selected filters.'],
-                    ]);
-                }
-
-                $brandAgg = [];
-                foreach ($targetSessions as $sess) {
-                    if (!$sess->brand || $sess->brand->deleted_at) {
-                        continue;
-                    }
-                    if ($search) {
-                        $bName = strtolower((string) $sess->brand->brand_name);
-                        $bCode = strtolower((string) $sess->brand->code);
-                        $sTerm = strtolower($search);
-                        if (!str_contains($bName, $sTerm) && !str_contains($bCode, $sTerm)) {
-                            continue;
-                        }
-                    }
-
-                    $stats = FgStockTakingController::computeSummaryStats($sess);
-                    $bId = (int) $sess->brand_id;
-
-                    if (!isset($brandAgg[$bId])) {
-                        $brandAgg[$bId] = [
-                            'brand_id' => $bId,
-                            'brand' => $sess->brand->brand_name,
-                            'system_qty' => 0.0,
-                            'scanned_qty' => 0.0,
-                            'excess_qty' => 0.0,
-                            'shortage_qty' => 0.0,
-                            'final_value' => 0.0,
-                            'session_count' => 0,
-                            'last_finalized_at' => $sess->completed_at,
-                        ];
-                    }
-
-                    $brandAgg[$bId]['system_qty'] += (float) ($stats['total_system_qty'] ?? 0);
-                    $brandAgg[$bId]['scanned_qty'] += (float) ($stats['total_scanned_qty'] ?? 0);
-                    $brandAgg[$bId]['excess_qty'] += (float) ($stats['excess_qty'] ?? 0);
-                    $brandAgg[$bId]['shortage_qty'] += (float) ($stats['shortage_qty'] ?? 0);
-                    $brandAgg[$bId]['final_value'] += (float) ($stats['total_scanned_value'] ?? 0);
-                    $brandAgg[$bId]['session_count'] += 1;
-                    if ($sess->completed_at && (!$brandAgg[$bId]['last_finalized_at'] || $sess->completed_at > $brandAgg[$bId]['last_finalized_at'])) {
-                        $brandAgg[$bId]['last_finalized_at'] = $sess->completed_at;
-                    }
-                }
-
-                $allData = [];
-                $totSystem = 0;
-                $totScanned = 0;
-                $totExcess = 0;
-                $totShortage = 0;
-                $totValue = 0;
-
-                foreach ($brandAgg as $row) {
-                    $sys = (float) $row['system_qty'];
-                    $scan = (float) $row['scanned_qty'];
-                    $exc = (float) $row['excess_qty'];
-                    $shrt = (float) $row['shortage_qty'];
-                    $diff = $scan - $sys;
-                    $final = $scan;
-                    $val = (float) $row['final_value'];
-                    $acc = $sys > 0 ? round(max(0, (1 - (abs($diff) / $sys)) * 100), 1) : ($scan > 0 ? 100.0 : 0.0);
-
-                    $totSystem += $sys;
-                    $totScanned += $scan;
-                    $totExcess += $exc;
-                    $totShortage += $shrt;
-                    $totValue += $val;
-
-                    $allData[] = [
-                        'brand_id' => $row['brand_id'],
-                        'brand' => $row['brand'],
-                        'session_count' => $row['session_count'],
-                        'last_finalized_at' => $row['last_finalized_at'] ? date('d-m-Y', strtotime($row['last_finalized_at'])) : '-',
-                        'system_qty' => round($sys, 2),
-                        'scanned_qty' => round($scan, 2),
-                        'excess_qty' => round($exc, 2),
-                        'shortage_qty' => round($shrt, 2),
-                        'difference_qty' => round($diff, 2),
-                        'final_qty' => round($final, 2),
-                        'accuracy_pct' => $acc,
-                        'final_value' => round($val, 2),
-                    ];
-                }
-
-                // Sort by final_qty desc by default
-                usort($allData, function ($a, $b) {
-                    return $b['final_qty'] <=> $a['final_qty'];
-                });
-
-                $totDiff = $totScanned - $totSystem;
-                $totAcc = $totSystem > 0 ? round(max(0, (1 - (abs($totDiff) / $totSystem)) * 100), 1) : ($totScanned > 0 ? 100.0 : 0.0);
-
-                // Build Management Interpretation insights
-                $insights = [];
-                if (count($allData) > 0) {
-                    if ($totScanned > 0 && count($allData) >= 2) {
-                        $top2 = array_slice($allData, 0, 2);
-                        $top2Sum = $top2[0]['final_qty'] + $top2[1]['final_qty'];
-                        $top2Share = round(($top2Sum / $totScanned) * 100, 1);
-                        $insights[] = "<strong>{$top2[0]['brand']}</strong> and <strong>{$top2[1]['brand']}</strong> contribute <strong>" . number_format($top2Sum) . " pcs</strong> (<strong>{$top2Share}%</strong> of all finalized stock).";
-                    } elseif ($totScanned > 0) {
-                        $insights[] = "<strong>{$allData[0]['brand']}</strong> accounts for <strong>" . number_format($allData[0]['final_qty']) . " pcs</strong> of finalized stock.";
-                    }
-
-                    $byShortage = $allData;
-                    usort($byShortage, fn($a, $b) => $b['shortage_qty'] <=> $a['shortage_qty']);
-                    if ($byShortage[0]['shortage_qty'] > 0) {
-                        $s1 = $byShortage[0];
-                        $sNote = "<strong>{$s1['brand']}</strong> has the largest shortage (<strong>" . number_format($s1['shortage_qty']) . " pcs</strong>)";
-                        if (isset($byShortage[1]) && $byShortage[1]['shortage_qty'] > 0) {
-                            $sNote .= ", followed by <strong>{$byShortage[1]['brand']}</strong> (<strong>" . number_format($byShortage[1]['shortage_qty']) . " pcs</strong>)";
-                        }
-                        $insights[] = $sNote . ". Audit unbilled dispatches or missing stock.";
-                    }
-
-                    $byExcess = $allData;
-                    usort($byExcess, fn($a, $b) => $b['excess_qty'] <=> $a['excess_qty']);
-                    if ($byExcess[0]['excess_qty'] > 0) {
-                        $e1 = $byExcess[0];
-                        $insights[] = "<strong>{$e1['brand']}</strong> recorded the highest excess (<strong>+" . number_format($e1['excess_qty']) . " pcs</strong>). Verify unposted production receipts or returns.";
-                    }
-
-                    $netSign = $totDiff >= 0 ? '+' : '';
-                    $insights[] = "Overall net variance is <strong>{$netSign}" . number_format($totDiff) . " pcs</strong> with <strong>{$totAcc}%</strong> system-to-physical accuracy.";
-                }
-
+                $result = $this->buildBrandwiseFinalizedStockData($request, $search);
+                $allData = $result['data'];
                 $recordsTotal = count($allData);
                 $recordsFiltered = $recordsTotal;
                 $pagedData = ($length != -1) ? array_slice($allData, $start, $length) : $allData;
@@ -4219,25 +4027,10 @@ class WarehouseReportController extends Controller
                     'recordsTotal' => $recordsTotal,
                     'recordsFiltered' => $recordsFiltered,
                     'data' => $pagedData,
-                    'summary' => [
-                        'brands_count' => $recordsTotal,
-                        'system_qty' => round($totSystem, 2),
-                        'scanned_qty' => round($totScanned, 2),
-                        'excess_qty' => round($totExcess, 2),
-                        'shortage_qty' => round($totShortage, 2),
-                        'difference_qty' => round($totDiff, 2),
-                        'final_qty' => round($totScanned, 2),
-                        'final_value' => round($totValue, 2),
-                        'accuracy_pct' => $totAcc,
-                    ],
-                    'chart' => array_map(function ($r) {
-                        return [
-                            'brand' => $r['brand'],
-                            'system_qty' => $r['system_qty'],
-                            'final_qty' => $r['final_qty'],
-                        ];
-                    }, $allData),
-                    'insights' => $insights,
+                    'summary' => $result['summary'],
+                    'chart' => $result['chart'],
+                    'insights' => $result['insights'],
+                    'management_decision' => $result['management_decision'] ?? '',
                 ]);
 
             default:
@@ -4936,7 +4729,7 @@ class WarehouseReportController extends Controller
         $draw = intval($request->draw);
         $start = intval($request->start);
         $rawLen = intval($request->length); $length = ($rawLen > 0 || $rawLen === -1) ? $rawLen : 10;
-        $search = is_array($request->search) ? ($request->search['value'] ?? '') : (string)($request->search ?? '');
+        $search = trim(is_array($request->search) ? ($request->search['value'] ?? '') : (string)($request->search ?? ''));
 
         $brandName = $request->brand_name;
         $storeId = $request->store_id;
@@ -5354,7 +5147,7 @@ class WarehouseReportController extends Controller
             }
         }
 
-        $search = is_array($request->search) ? ($request->search['value'] ?? '') : (string)($request->search ?? '');
+        $search = trim(is_array($request->search) ? ($request->search['value'] ?? '') : (string)($request->search ?? ''));
         $filteredItems = $lostItems;
         if (!empty($search)) {
             $searchLower = strtolower($search);
@@ -5513,12 +5306,12 @@ class WarehouseReportController extends Controller
         $draw = intval($request->draw);
         $start = intval($request->start);
         $rawLen = intval($request->length); $length = ($rawLen > 0 || $rawLen === -1) ? $rawLen : 10;
-        $search = is_array($request->search) ? ($request->search['value'] ?? '') : (string)($request->search ?? '');
+        $search = trim(is_array($request->search) ? ($request->search['value'] ?? '') : (string)($request->search ?? ''));
 
         $brandId = $request->brand_id;
         $brandName = $request->brand_name;
         $brandCode = null;
-        if ($brandId) {
+        if ($brandId && $search === '') {
             $brandObj = DB::table('brands')->where('id', $brandId)->first();
             if ($brandObj) {
                 if (!$brandName) $brandName = $brandObj->brand_name;
@@ -5556,7 +5349,7 @@ class WarehouseReportController extends Controller
             ->where('stock_entry_items.stock_type', 'finished_goods')
             ->whereNull('stock_entry_items.deleted_at');
 
-        if ($brandId) {
+        if ($brandId && $search === '') {
             $stockItemsQuery->where(function($q) use ($brandId, $brandCode) {
                 $q->where('stock_entry_items.brand_id', $brandId);
                 if ($brandCode) {
@@ -5576,9 +5369,9 @@ class WarehouseReportController extends Controller
         if ($storeTypeId) {
             $stockItemsQuery->where('stock_entry_items.store_type_id', $storeTypeId);
         }
-        if ($search) {
+        if ($search !== '') {
             $searchArt = null;
-            if (preg_match('/^BC([0-9]{4,5})([0-9]{2})([0-9]{2})([0-9]{2})$/i', $search, $sm)) {
+            if (preg_match('/^BC([0-9]{4,5})([0-9]{2})/i', $search, $sm)) {
                 $searchArt = $sm[1] . '-' . (int)$sm[2];
             }
             $stockItemsQuery->where(function($q) use ($search, $searchArt) {
@@ -5615,7 +5408,7 @@ class WarehouseReportController extends Controller
             ->whereNull('stock_entry_items.deleted_at')
             ->whereBetween(DB::raw('DATE(COALESCE(stock_entries.stock_date, stock_entry_items.created_at))'), [$fromDate, $toDate]);
 
-        if ($brandId) {
+        if ($brandId && $search === '') {
             $inwardQuery->where(function($q) use ($brandId, $brandCode) {
                 $q->where('stock_entry_items.brand_id', $brandId);
                 if ($brandCode) {
@@ -5655,7 +5448,7 @@ class WarehouseReportController extends Controller
             ->whereNull('stock_entry_items.deleted_at')
             ->where(DB::raw('DATE(COALESCE(stock_entries.stock_date, stock_entry_items.created_at))'), '>=', $fromDate);
 
-        if ($brandId) {
+        if ($brandId && $search === '') {
             $inwardTillNowQuery->where(function($q) use ($brandId, $brandCode) {
                 $q->where('stock_entry_items.brand_id', $brandId);
                 if ($brandCode) {
@@ -5695,7 +5488,7 @@ class WarehouseReportController extends Controller
             ->whereNull('sales_invoice_items.deleted_at')
             ->whereBetween('sales_invoices.inv_date', [$fromDate, $toDate]);
 
-        if ($brandId) {
+        if ($brandId && $search === '') {
             $salesQuery->where(function($q) use ($brandId, $brandCode) {
                 $q->where('stock_entry_items.brand_id', $brandId);
                 if ($brandCode) {
@@ -5737,7 +5530,7 @@ class WarehouseReportController extends Controller
             ->whereNull('sales_invoice_items.deleted_at')
             ->where('sales_invoices.inv_date', '>=', $fromDate);
 
-        if ($brandId) {
+        if ($brandId && $search === '') {
             $salesTillNowQuery->where(function($q) use ($brandId, $brandCode) {
                 $q->where('stock_entry_items.brand_id', $brandId);
                 if ($brandCode) {
@@ -5783,7 +5576,7 @@ class WarehouseReportController extends Controller
             ->whereNull('credit_note_items.deleted_at')
             ->whereBetween('credit_notes.note_date', [$fromDate, $toDate]);
 
-        if ($brandId) {
+        if ($brandId && $search === '') {
             $returnsQuery->where(function($q) use ($brandId, $brandCode) {
                 $q->where('stock_entry_items.brand_id', $brandId);
                 if ($brandCode) {
@@ -5829,7 +5622,7 @@ class WarehouseReportController extends Controller
             ->whereNull('credit_note_items.deleted_at')
             ->where('credit_notes.note_date', '>=', $fromDate);
 
-        if ($brandId) {
+        if ($brandId && $search === '') {
             $returnsTillNowQuery->where(function($q) use ($brandId, $brandCode) {
                 $q->where('stock_entry_items.brand_id', $brandId);
                 if ($brandCode) {
@@ -5865,7 +5658,60 @@ class WarehouseReportController extends Controller
         $totSalesReturn = 0;
         $totNetClosing = 0;
 
-        // Fetch physical locations from Stock Taking scan logs / open stock logs
+        // Fetch live per-location rack stock from stock_entry_items (reflects stock movements, sales, inward)
+        $liveLocQuery = DB::table('stock_entry_items as sei')
+            ->leftJoin('store_locations as sl', 'sl.id', '=', 'sei.store_location_id')
+            ->where('sei.stock_type', 'finished_goods')
+            ->whereNull('sei.deleted_at')
+            ->whereNotNull('sl.store_location')
+            ->where('sl.store_location', '!=', 'S1')
+            ->select(
+                'sei.art_no',
+                'sei.sleeve_type',
+                'sei.size',
+                'sl.store_location',
+                DB::raw('SUM(sei.qty_in - sei.qty_out) as total_qty')
+            );
+
+        if ($brandId) {
+            $liveLocQuery->where(function($q) use ($brandId, $brandCode) {
+                $q->where('sei.brand_id', $brandId);
+                if ($brandCode) {
+                    $q->orWhere(function($sub) use ($brandCode) {
+                        $sub->whereNull('sei.brand_id')
+                            ->where('sei.art_no', 'like', $brandCode . '%');
+                    });
+                }
+            });
+        }
+        if ($storeId) {
+            $liveLocQuery->where('sei.store_location_id', $storeId);
+        }
+        if ($warehouseId) {
+            $liveLocQuery->where('sei.warehouse_id', $warehouseId);
+        }
+        if ($storeTypeId) {
+            $liveLocQuery->where('sei.store_type_id', $storeTypeId);
+        }
+
+        $liveLocRows = $liveLocQuery
+            ->groupBy('sei.art_no', 'sei.sleeve_type', 'sei.size', 'sl.store_location')
+            ->havingRaw('SUM(sei.qty_in - sei.qty_out) > 0')
+            ->orderBy('sl.store_location')
+            ->get();
+
+        $liveLocMap = [];
+        foreach ($liveLocRows as $row) {
+            $k = $makeKey($row->art_no, $row->sleeve_type, $row->size);
+            $sk = $makeSimpleKey($row->art_no, $row->size);
+            $qty = (float)$row->total_qty == (int)$row->total_qty ? (int)$row->total_qty : (float)$row->total_qty;
+            $badge = '<span class="badge bg-light text-dark border me-1 mb-1 d-inline-flex align-items-center gap-1" style="font-weight: 500; font-size: 0.75rem;"><i class="ri ri-map-pin-line text-muted"></i><span>' . htmlspecialchars($row->store_location) . '</span>' . ($qty > 0 ? '<span class="badge bg-primary text-white rounded-pill px-1" style="font-size: 0.65rem;">' . $qty . ' pcs</span>' : '') . '</span>';
+
+            $liveLocMap[$k][$row->store_location] = $badge;
+            $liveLocMap[$sk][$row->store_location] = $badge;
+        }
+
+        // Fetch physical locations from Stock Taking scan logs / open stock logs (fallback)
         $stLocMap = [];
         $sessionQuery = DB::table('stock_taking_sessions as s')
             ->whereExists(function($q) {
@@ -5920,7 +5766,7 @@ class WarehouseReportController extends Controller
                 ->leftJoin('store_locations as sl', 'sl.id', '=', 'o.store_location_id')
                 ->whereNotNull('sl.store_location');
 
-            if ($brandId) {
+            if ($brandId && $search === '') {
                 $openQuery->where('o.brand_id', $brandId);
             }
             if ($warehouseId) {
@@ -5971,21 +5817,7 @@ class WarehouseReportController extends Controller
                 continue;
             }
 
-            $totOpStock += $opStock;
-            $totInward += $inward;
-            $totSales += $sales;
-            $totClosing += $closing;
-            $totSalesReturn += $salesReturn;
-            $totNetClosing += $netClosing;
-
-            $artNoClean = (string)($item->art_no ?? '');
-            $artNoSafe = addslashes($artNoClean);
-            $bNameSafe = addslashes($brandName ?? '');
-            $salesLink = $sales > 0 
-                ? '<a href="javascript:void(0)" onclick="drillDownToStockInwardSalesInvoices(event, ' . ($brandId ?: 'null') . ', \'' . $bNameSafe . '\', \'' . $artNoSafe . '\')" class="text-primary fw-bold text-decoration-underline" title="View Sales Invoices">' . number_format($sales, 0) . '</a>'
-                : '';
-
-            $stBadges = $stLocMap[$key] ?? ($stLocMap[$simpleKey] ?? null);
+            $stBadges = $liveLocMap[$key] ?? ($liveLocMap[$simpleKey] ?? ($stLocMap[$key] ?? ($stLocMap[$simpleKey] ?? null)));
             if ($stBadges && !empty($stBadges)) {
                 $locHtml = implode(' ', $stBadges);
             } elseif (!empty($item->store_location) && $item->store_location !== '-') {
@@ -6003,10 +5835,42 @@ class WarehouseReportController extends Controller
             }
             $barcodeHtml = $barcodeVal !== '' ? '<span class="text-dark">' . htmlspecialchars($barcodeVal) . '</span>' : '<span class="text-muted">-</span>';
 
+            $itemNameText = (string)($item->finished_item_code ?: ($item->style_name ?: '-'));
+            if ($search !== '') {
+                $locText = strip_tags($locHtml);
+                $matched = (
+                    stripos((string)($item->art_no ?? ''), $search) !== false ||
+                    stripos($barcodeVal, $search) !== false ||
+                    stripos((string)($item->barcode ?? ''), $search) !== false ||
+                    stripos($itemNameText, $search) !== false ||
+                    stripos((string)($item->style_name ?? ''), $search) !== false ||
+                    stripos((string)($item->sleeve_type ?? ''), $search) !== false ||
+                    stripos((string)($item->size ?? ''), $search) !== false ||
+                    stripos($locText, $search) !== false
+                );
+                if (!$matched) {
+                    continue;
+                }
+            }
+
+            $totOpStock += $opStock;
+            $totInward += $inward;
+            $totSales += $sales;
+            $totClosing += $closing;
+            $totSalesReturn += $salesReturn;
+            $totNetClosing += $netClosing;
+
+            $artNoClean = (string)($item->art_no ?? '');
+            $artNoSafe = addslashes($artNoClean);
+            $bNameSafe = addslashes($brandName ?? '');
+            $salesLink = $sales > 0 
+                ? '<a href="javascript:void(0)" onclick="drillDownToStockInwardSalesInvoices(event, ' . ($brandId ?: 'null') . ', \'' . $bNameSafe . '\', \'' . $artNoSafe . '\')" class="text-primary fw-bold text-decoration-underline" title="View Sales Invoices">' . number_format($sales, 0) . '</a>'
+                : '';
+
             $allItems[] = [
                 'art_no' => '<strong>' . htmlspecialchars($item->art_no ?: '-') . '</strong>',
                 'barcode' => $barcodeHtml,
-                'item_name' => htmlspecialchars($item->finished_item_code ?: ($item->style_name ?: '-')),
+                'item_name' => htmlspecialchars($itemNameText),
                 'sleeve_type' => htmlspecialchars($item->sleeve_type ?: '-'),
                 'size' => htmlspecialchars($item->size ?: '-'),
                 'store_location' => $locHtml,
@@ -6024,7 +5888,7 @@ class WarehouseReportController extends Controller
 
         $pagedData = $length != -1 ? array_slice($allItems, $start, $length) : $allItems;
 
-        if ($brandId) {
+        if ($brandId && $search === '') {
             $brandCurrStockQuery = DB::table('stock_entry_items')
                 ->leftJoin('brands', function($join) {
                     $join->on(function($query) {
@@ -6243,7 +6107,7 @@ class WarehouseReportController extends Controller
         $draw = intval($request->draw);
         $start = intval($request->start);
         $rawLen = intval($request->length); $length = ($rawLen > 0 || $rawLen === -1) ? $rawLen : 10;
-        $search = is_array($request->search) ? ($request->search['value'] ?? '') : (string)($request->search ?? '');
+        $search = trim(is_array($request->search) ? ($request->search['value'] ?? '') : (string)($request->search ?? ''));
 
         $brandId = $request->brand_id;
         $artNo = $request->art_no;
@@ -6277,7 +6141,7 @@ class WarehouseReportController extends Controller
             ->whereNull('sales_invoice_items.deleted_at')
             ->whereBetween('sales_invoices.inv_date', [$fromDate, $toDate]);
 
-        if ($brandId) {
+        if ($brandId && $search === '') {
             $query->where('brands.id', $brandId);
         }
         if ($artNo) {
@@ -6487,7 +6351,7 @@ class WarehouseReportController extends Controller
         if ($warehouseId) {
             $query->where('stock_entry_items.warehouse_id', $warehouseId);
         }
-        if ($brandId) {
+        if ($brandId && $search === '') {
             $query->where('brands.id', $brandId);
         }
         if ($storeId) {
@@ -6805,5 +6669,333 @@ class WarehouseReportController extends Controller
 
         $filename = 'Job_Card_Tracking_' . str_replace(['/', '\\'], '_', $jobCard->job_card_no) . '.pdf';
         return $pdf->stream($filename);
+    }
+
+    /**
+     * Build brand-wise finalized FG stock taking summary, chart data, and management insights.
+     */
+    private function buildBrandwiseFinalizedStockData(Request $request, string $search = ''): array
+    {
+        $warehouseId = ($request->warehouse_id && $request->warehouse_id !== 'all') ? (int) $request->warehouse_id : null;
+        $storeId = ($request->store_id && $request->store_id !== 'all') ? (int) $request->store_id : null;
+        $brandId = ($request->brand_id && $request->brand_id !== 'all') ? (int) $request->brand_id : null;
+        $sessionMode = $request->input('session_mode', 'latest');
+        $fromDate = $request->from_date ? date('Y-m-d', strtotime(str_replace('/', '-', $request->from_date))) : null;
+        $toDate = $request->to_date ? date('Y-m-d', strtotime(str_replace('/', '-', $request->to_date))) : null;
+
+        $sessionsQuery = StockTakingSession::query()
+            ->whereNull('deleted_at')
+            ->where('status', '!=', 'In Progress')
+            ->whereNotNull('completed_at')
+            ->whereNotNull('brand_id');
+
+        if ($brandId && $search === '') {
+            $sessionsQuery->where('brand_id', $brandId);
+        }
+        if ($warehouseId) {
+            $sessionsQuery->where('warehouse_id', $warehouseId);
+        }
+        if ($storeId) {
+            $sessionsQuery->where('store_location_id', $storeId);
+        }
+        if ($fromDate && $toDate) {
+            $sessionsQuery->whereBetween(DB::raw('DATE(completed_at)'), [$fromDate, $toDate]);
+        } elseif ($fromDate) {
+            $sessionsQuery->where(DB::raw('DATE(completed_at)'), '>=', $fromDate);
+        } elseif ($toDate) {
+            $sessionsQuery->where(DB::raw('DATE(completed_at)'), '<=', $toDate);
+        }
+
+        $sessions = $sessionsQuery
+            ->with('brand')
+            ->orderByDesc('completed_at')
+            ->orderByDesc('id')
+            ->get();
+
+        if ($sessionMode !== 'all') {
+            $latestMap = [];
+            foreach ($sessions as $s) {
+                $key = $s->brand_id . '_' . ($s->warehouse_id ?? 0) . '_' . ($s->store_location_id ?? 0);
+                if (!isset($latestMap[$key])) {
+                    $latestMap[$key] = $s;
+                }
+            }
+            $targetSessions = array_values($latestMap);
+        } else {
+            $targetSessions = $sessions->all();
+        }
+
+        if (empty($targetSessions)) {
+            return [
+                'data' => [],
+                'summary' => [
+                    'brands_count' => 0,
+                    'system_qty' => 0,
+                    'scanned_qty' => 0,
+                    'excess_qty' => 0,
+                    'shortage_qty' => 0,
+                    'difference_qty' => 0,
+                    'final_qty' => 0,
+                    'final_value' => 0,
+                    'accuracy_pct' => 0,
+                ],
+                'chart' => [],
+                'insights' => ['No finalized stock-taking sessions found for the selected filters.'],
+                'management_decision' => '',
+            ];
+        }
+
+        $statsBySession = [];
+        $uncachedSessions = [];
+        foreach ($targetSessions as $sess) {
+            $cacheKey = 'finalized_sess_stats_v2_' . $sess->id . '_' . ($sess->updated_at ? $sess->updated_at->timestamp : 0);
+            $cached = \Illuminate\Support\Facades\Cache::get($cacheKey);
+            if (is_array($cached)) {
+                $statsBySession[$sess->id] = $cached;
+            } else {
+                $uncachedSessions[] = $sess;
+            }
+        }
+
+        if (!empty($uncachedSessions)) {
+            $uncachedIds = array_map(fn($s) => $s->id, $uncachedSessions);
+            $itemsBySession = \App\Models\StockTakingItem::whereIn('session_id', $uncachedIds)
+                ->get()
+                ->groupBy('session_id');
+            foreach ($uncachedSessions as $sess) {
+                $sess->setRelation('items', $itemsBySession->get($sess->id, collect()));
+                $stats = FgStockTakingController::computeSummaryStats($sess);
+                $statsBySession[$sess->id] = $stats;
+                $cacheKey = 'finalized_sess_stats_v2_' . $sess->id . '_' . ($sess->updated_at ? $sess->updated_at->timestamp : 0);
+                \Illuminate\Support\Facades\Cache::put($cacheKey, $stats, 600);
+            }
+        }
+
+        $brandAgg = [];
+        foreach ($targetSessions as $sess) {
+            if (!$sess->brand || $sess->brand->deleted_at) {
+                continue;
+            }
+            if ($search) {
+                $bName = strtolower((string) $sess->brand->brand_name);
+                $bCode = strtolower((string) $sess->brand->code);
+                $sTerm = strtolower($search);
+                if (!str_contains($bName, $sTerm) && !str_contains($bCode, $sTerm)) {
+                    continue;
+                }
+            }
+
+            $stats = $statsBySession[$sess->id] ?? [];
+            $bId = (int) $sess->brand_id;
+
+            if (!isset($brandAgg[$bId])) {
+                $brandAgg[$bId] = [
+                    'brand_id' => $bId,
+                    'brand' => $sess->brand->brand_name,
+                    'system_qty' => 0.0,
+                    'scanned_qty' => 0.0,
+                    'excess_qty' => 0.0,
+                    'shortage_qty' => 0.0,
+                    'final_value' => 0.0,
+                    'session_count' => 0,
+                    'last_finalized_at' => $sess->completed_at,
+                ];
+            }
+
+            $brandAgg[$bId]['system_qty'] += (float) ($stats['total_system_qty'] ?? 0);
+            $brandAgg[$bId]['scanned_qty'] += (float) ($stats['total_scanned_qty'] ?? 0);
+            $brandAgg[$bId]['excess_qty'] += (float) ($stats['excess_qty'] ?? 0);
+            $brandAgg[$bId]['shortage_qty'] += (float) ($stats['shortage_qty'] ?? 0);
+            $brandAgg[$bId]['final_value'] += (float) ($stats['total_scanned_value'] ?? 0);
+            $brandAgg[$bId]['session_count'] += 1;
+            if ($sess->completed_at && (!$brandAgg[$bId]['last_finalized_at'] || $sess->completed_at > $brandAgg[$bId]['last_finalized_at'])) {
+                $brandAgg[$bId]['last_finalized_at'] = $sess->completed_at;
+            }
+        }
+
+        $allData = [];
+        $totSystem = 0;
+        $totScanned = 0;
+        $totExcess = 0;
+        $totShortage = 0;
+        $totValue = 0;
+
+        foreach ($brandAgg as $row) {
+            $sys = (float) $row['system_qty'];
+            $scan = (float) $row['scanned_qty'];
+            $exc = (float) $row['excess_qty'];
+            $shrt = (float) $row['shortage_qty'];
+            $diff = $scan - $sys;
+            $final = $scan;
+            $val = (float) $row['final_value'];
+            $acc = $sys > 0 ? round(max(0, (1 - (abs($diff) / $sys)) * 100), 1) : ($scan > 0 ? 100.0 : 0.0);
+
+            $totSystem += $sys;
+            $totScanned += $scan;
+            $totExcess += $exc;
+            $totShortage += $shrt;
+            $totValue += $val;
+
+            $allData[] = [
+                'brand_id' => $row['brand_id'],
+                'brand' => $row['brand'],
+                'session_count' => $row['session_count'],
+                'last_finalized_at' => $row['last_finalized_at'] ? date('d-m-Y', strtotime($row['last_finalized_at'])) : '-',
+                'system_qty' => round($sys, 2),
+                'scanned_qty' => round($scan, 2),
+                'excess_qty' => round($exc, 2),
+                'shortage_qty' => round($shrt, 2),
+                'difference_qty' => round($diff, 2),
+                'final_qty' => round($final, 2),
+                'accuracy_pct' => $acc,
+                'final_value' => round($val, 2),
+            ];
+        }
+
+        usort($allData, function ($a, $b) {
+            return $b['final_qty'] <=> $a['final_qty'];
+        });
+
+        $totDiff = $totScanned - $totSystem;
+        $totAcc = $totSystem > 0 ? round(max(0, (1 - (abs($totDiff) / $totSystem)) * 100), 1) : ($totScanned > 0 ? 100.0 : 0.0);
+
+        $insights = [];
+        $managementDecision = '';
+        if (count($allData) > 0) {
+            $netSign = $totDiff > 0 ? '+' : '';
+            $insights[] = "<strong>Overall reconciliation:</strong> <strong>" . number_format($totScanned) . " pcs</strong> scanned against <strong>" . number_format($totSystem) . " pcs</strong> system stock, achieving <strong>{$totAcc}%</strong> accuracy. Net variance is <strong>{$netSign}" . number_format($totDiff) . " pcs</strong> (Excess: +" . number_format($totExcess) . ", Shortage: -" . number_format($totShortage) . "). Audit variances before posting stock adjustments.";
+
+            $byAccAsc = $allData;
+            usort($byAccAsc, fn($a, $b) => $a['accuracy_pct'] <=> $b['accuracy_pct']);
+            $weakest = $byAccAsc[0];
+            if ($weakest['accuracy_pct'] < 98) {
+                $wSign = $weakest['difference_qty'] > 0 ? '+' : '';
+                $insights[] = "<strong>Weakest accuracy brand:</strong> <strong>{$weakest['brand']}</strong> recorded <strong>{$weakest['accuracy_pct']}%</strong> accuracy (net variance <strong>{$wSign}" . number_format($weakest['difference_qty']) . " pcs</strong>). Review article-level bin counts, barcode scans, and recent movements.";
+            }
+
+            $byShortage = $allData;
+            usort($byShortage, fn($a, $b) => $b['shortage_qty'] <=> $a['shortage_qty']);
+            $topShortageBrand = null;
+            if ($byShortage[0]['shortage_qty'] > 0) {
+                $s1 = $byShortage[0];
+                $topShortageBrand = $s1['brand'];
+                $sNote = "<strong>Shortage concentration:</strong> <strong>{$s1['brand']}</strong> has the largest shortage (<strong>-" . number_format($s1['shortage_qty']) . " pcs</strong>)";
+                if (isset($byShortage[1]) && $byShortage[1]['shortage_qty'] > 0) {
+                    $sNote .= ", followed by <strong>{$byShortage[1]['brand']}</strong> (<strong>-" . number_format($byShortage[1]['shortage_qty']) . " pcs</strong>)";
+                }
+                $insights[] = $sNote . ". Audit unbilled dispatches, pending transfers, or missing stock.";
+            }
+
+            $byExcess = $allData;
+            usort($byExcess, fn($a, $b) => $b['excess_qty'] <=> $a['excess_qty']);
+            $topExcessBrand = null;
+            if ($byExcess[0]['excess_qty'] > 0) {
+                $e1 = $byExcess[0];
+                $topExcessBrand = $e1['brand'];
+                $eNote = "<strong>Excess concentration:</strong> <strong>{$e1['brand']}</strong> recorded the highest excess (<strong>+" . number_format($e1['excess_qty']) . " pcs</strong>)";
+                if (isset($byExcess[1]) && $byExcess[1]['excess_qty'] > 0) {
+                    $eNote .= ", followed by <strong>{$byExcess[1]['brand']}</strong> (<strong>+" . number_format($byExcess[1]['excess_qty']) . " pcs</strong>)";
+                }
+                $insights[] = $eNote . ". Verify unposted production receipts, sales returns, or SKU mismatches.";
+            }
+
+            $byAccDesc = $allData;
+            usort($byAccDesc, fn($a, $b) => $b['accuracy_pct'] <=> $a['accuracy_pct']);
+            $strongest = array_values(array_filter($byAccDesc, fn($r) => $r['accuracy_pct'] >= 98));
+            if (count($strongest) >= 2) {
+                $insights[] = "<strong>Strongest accuracy:</strong> <strong>{$strongest[0]['brand']}</strong> (<strong>{$strongest[0]['accuracy_pct']}%</strong>) and <strong>{$strongest[1]['brand']}</strong> (<strong>{$strongest[1]['accuracy_pct']}%</strong>) are tightly reconciled and ready for booking and dispatch commitments.";
+            } elseif (count($strongest) === 1) {
+                $insights[] = "<strong>Strongest accuracy:</strong> <strong>{$strongest[0]['brand']}</strong> achieved <strong>{$strongest[0]['accuracy_pct']}%</strong> accuracy and is ready for immediate dispatch commitments.";
+            }
+
+            if ($totScanned > 0 && count($allData) >= 2) {
+                $top2 = array_slice($allData, 0, 2);
+                $top2Sum = $top2[0]['final_qty'] + $top2[1]['final_qty'];
+                $top2Val = $top2[0]['final_value'] + $top2[1]['final_value'];
+                $top2Share = round(($top2Sum / $totScanned) * 100, 1);
+                $insights[] = "<strong>Stock &amp; value concentration:</strong> <strong>{$top2[0]['brand']}</strong> and <strong>{$top2[1]['brand']}</strong> contribute <strong>" . number_format($top2Sum) . " pcs</strong> (<strong>{$top2Share}%</strong> of finalized stock; <strong>&#8377;" . number_format($top2Val, 2) . "</strong>).";
+            } elseif ($totScanned > 0) {
+                $insights[] = "<strong>Stock &amp; value concentration:</strong> <strong>{$allData[0]['brand']}</strong> accounts for <strong>" . number_format($allData[0]['final_qty']) . " pcs</strong> (<strong>&#8377;" . number_format($allData[0]['final_value'], 2) . "</strong>) of finalized stock.";
+            }
+
+            $actionParts = [];
+            if ($topShortageBrand) {
+                $actionParts[] = "assign owners to reconcile <strong>{$topShortageBrand}</strong> shortages";
+            }
+            if ($topExcessBrand) {
+                $actionParts[] = "verify unposted receipts/returns for <strong>{$topExcessBrand}</strong>";
+            }
+            if (!empty($actionParts)) {
+                $managementDecision = ucfirst(implode(', ', $actionParts)) . ", and clear high-accuracy brands for booking and dispatch.";
+            } else {
+                $managementDecision = "All finalized brands are reconciled with minimal variance; stock figures are cleared for booking and dispatch planning.";
+            }
+        }
+
+        return [
+            'data' => $allData,
+            'summary' => [
+                'brands_count' => count($allData),
+                'system_qty' => round($totSystem, 2),
+                'scanned_qty' => round($totScanned, 2),
+                'excess_qty' => round($totExcess, 2),
+                'shortage_qty' => round($totShortage, 2),
+                'difference_qty' => round($totDiff, 2),
+                'final_qty' => round($totScanned, 2),
+                'final_value' => round($totValue, 2),
+                'accuracy_pct' => $totAcc,
+            ],
+            'chart' => array_map(function ($r) {
+                return [
+                    'brand' => $r['brand'],
+                    'system_qty' => $r['system_qty'],
+                    'final_qty' => $r['final_qty'],
+                ];
+            }, $allData),
+            'insights' => $insights,
+            'management_decision' => $managementDecision,
+        ];
+    }
+
+    /**
+     * Export Brandwise Finalized Stock Report as PDF including KPIs, table, and Management Interpretation.
+     */
+    public function exportBrandwiseFinalizedStockPdf(Request $request)
+    {
+        $result = $this->buildBrandwiseFinalizedStockData($request);
+
+        $brandName = ($request->brand_id && $request->brand_id !== 'all')
+            ? (Brand::find((int) $request->brand_id)?->brand_name ?? 'All Brands')
+            : 'All Brands';
+        $warehouseName = ($request->warehouse_id && $request->warehouse_id !== 'all')
+            ? (Warehouse::find((int) $request->warehouse_id)?->warehouse_name ?? 'All Warehouses')
+            : 'All Warehouses';
+        $storeName = ($request->store_id && $request->store_id !== 'all')
+            ? (StoreLocation::find((int) $request->store_id)?->store_location ?? 'All Store Locations')
+            : 'All Store Locations';
+        $sessionModeLabel = ($request->input('session_mode', 'latest') === 'all')
+            ? 'All Finalized Sessions in Range'
+            : 'Latest Snapshot (Per Brand & Location)';
+        $dateRangeLabel = ($request->from_date || $request->to_date)
+            ? trim(($request->from_date ?: 'Start') . ' to ' . ($request->to_date ?: 'Today'))
+            : 'All Dates';
+
+        $pdf = Pdf::loadView('reports.warehouse_report.brandwise_finalized_stock_pdf', [
+            'rows' => $result['data'],
+            'summary' => $result['summary'],
+            'insights' => $result['insights'],
+            'managementDecision' => $result['management_decision'] ?? '',
+            'filters' => [
+                'brand' => $brandName,
+                'warehouse' => $warehouseName,
+                'store' => $storeName,
+                'session_mode' => $sessionModeLabel,
+                'date_range' => $dateRangeLabel,
+            ],
+            'generatedAt' => date('d-m-Y h:i A'),
+        ]);
+        $pdf->setPaper('A4', 'landscape');
+
+        return $pdf->download('Brandwise_Finalized_Stock_' . date('Ymd_His') . '.pdf');
     }
 }

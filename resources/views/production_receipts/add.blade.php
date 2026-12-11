@@ -388,10 +388,7 @@
                 tbody.append(rowHtml);
             });
 
-            tbody.find('.select2').select2({
-                width: '100%',
-                placeholder: 'Select Location'
-            });
+            // Lazy-init Select2 on store-location-select only when interacted with (prevents page freeze on large job cards)
 
             var handledGroups = new Set();
             items.forEach(function(item) {
@@ -632,10 +629,6 @@
             $lastInGroup.after(splitRowHtml);
 
             var $newRow = $lastInGroup.next();
-            $newRow.find('.select2').select2({
-                width: '100%',
-                placeholder: 'Select Location'
-            });
 
             recalculateGroupValues(groupKey);
         });
@@ -857,6 +850,18 @@
                 return false;
             }
         });
+        $(document).on('focus mousedown', '#items-tbody .store-location-select:not(.select2-hidden-accessible)', function(e) {
+            var $sel = $(this);
+            $sel.select2({
+                width: '100%',
+                placeholder: 'Select Location'
+            });
+            if (e.type === 'mousedown') {
+                e.preventDefault();
+                $sel.select2('open');
+            }
+        });
+
         $(document).on('keypress', '.scan-qty', function (e) {
             if (e.which === 45 || e.which === 43) {
                 e.preventDefault();

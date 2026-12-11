@@ -636,7 +636,7 @@ $isSuper = $user->id == 1;
                                 <!-- Store -->
                                 @if($user && ($isSuper || $user->can('view grn-entry') || $user->can('view stock-entry-raw-materials') || $user->can('view stock-entry-finished-goods') || $user->can('view debit-notes') || $user->can('view stock-consumable-return')))
                                     <li
-                                        class="menu-item {{ (request()->is('grn_entries*') || request()->is('stock_entries*') || request()->is('fg_stock_taking*') || request()->is('debit_notes*') || request()->is('stock_consumables_returns*')  || request()->is('swatches*')) ? 'active' : '' }}">
+                                        class="menu-item {{ (request()->is('grn_entries*') || request()->is('stock_entries*') || request()->is('stock_movements*') || request()->is('fg_stock_taking*') || request()->is('debit_notes*') || request()->is('stock_consumables_returns*')  || request()->is('swatches*')) ? 'active' : '' }}">
                                         <a href="javascript:void(0)" class="menu-link menu-toggle">
                                             <i class="menu-icon icon-base ri ri-shopping-bag-line"></i>
                                             <div>Store</div>
@@ -656,6 +656,21 @@ $isSuper = $user->id == 1;
                                                         <div>Stock Entry</div>
                                                     </a>
                                                 </li>
+                                            @endif
+
+                                            @if($isSuper || $user->can('view stock-entry-finished-goods') || $user->can('create stock-entry-finished-goods'))
+                                                <li class="menu-item {{ request()->is('stock_movements') || request()->is('stock_movements/[0-9]*') ? 'active' : '' }}">
+                                                    <a href="{{ url('stock_movements') }}" class="menu-link">
+                                                        <div>Stock Movement</div>
+                                                    </a>
+                                                </li>
+                                                {{-- Hidden for now: Stock Location Audit
+                                                <li class="menu-item {{ request()->is('stock_movements/location-audit*') ? 'active' : '' }}">
+                                                    <a href="{{ url('stock_movements/location-audit') }}" class="menu-link">
+                                                        <div>Stock Location Audit</div>
+                                                    </a>
+                                                </li>
+                                                --}}
                                             @endif
 
 

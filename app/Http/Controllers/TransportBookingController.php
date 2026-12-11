@@ -462,7 +462,54 @@ class TransportBookingController extends Controller
             }
 
             $booking->update($updateData);
+             if ($booking->sales_invoice_id) {
+                $distinctLrs = TransportBooking::where('sales_invoice_id', $booking->sales_invoice_id)
+                    ->whereNotNull('lr_no')
+                    ->where('lr_no', '!=', '')
+                    ->pluck('lr_no')
+                    ->unique()
+                    ->implode(', ');
 
+                $allBooked = TransportBooking::where('sales_invoice_id', $booking->sales_invoice_id)
+                    ->where('status', '!=', 'Booked')
+                    ->doesntExist();
+
+                $invoiceUpdate = [
+                    'lr_no' => !empty($distinctLrs) ? $distinctLrs : null,
+                    'tran_doc_no' => !empty($distinctLrs) ? $distinctLrs : null,
+                    'vehicle_no' => !empty($distinctLrs) ? $distinctLrs : null,
+                ];
+
+                if (!$allBooked) {
+                    $invoiceUpdate['delivery_status'] = 'Pending';
+                }
+
+                $booking->salesInvoice()->update($invoiceUpdate);
+            }
+             if ($booking->sales_invoice_id) {
+                $distinctLrs = TransportBooking::where('sales_invoice_id', $booking->sales_invoice_id)
+                    ->whereNotNull('lr_no')
+                    ->where('lr_no', '!=', '')
+                    ->pluck('lr_no')
+                    ->unique()
+                    ->implode(', ');
+
+                $allBooked = TransportBooking::where('sales_invoice_id', $booking->sales_invoice_id)
+                    ->where('status', '!=', 'Booked')
+                    ->doesntExist();
+
+                $invoiceUpdate = [
+                    'lr_no' => !empty($distinctLrs) ? $distinctLrs : null,
+                    'tran_doc_no' => !empty($distinctLrs) ? $distinctLrs : null,
+                    'vehicle_no' => !empty($distinctLrs) ? $distinctLrs : null,
+                ];
+
+                if (!$allBooked) {
+                    $invoiceUpdate['delivery_status'] = 'Pending';
+                }
+
+                $booking->salesInvoice()->update($invoiceUpdate);
+            }
             if (function_exists('addLog')) {
                 $invNo = $booking->salesInvoice ? $booking->salesInvoice->inv_no : "ID #{$booking->sales_invoice_id}";
                 addLog('reset_lr', 'Transport Handover', 'transport_bookings', $booking->id, $oldData, $booking->fresh()->toArray(), "LR details reset for Invoice {$invNo} (Box {$booking->box_number})");

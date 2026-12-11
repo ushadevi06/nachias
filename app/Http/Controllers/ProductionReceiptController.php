@@ -35,19 +35,25 @@ class ProductionReceiptController extends Controller
         }
 
         if ($request->ajax()) {
-            $query = ProductionReceipt::with(['jobCard', 'storeType', 'storeLocation', 'warehouse', 'additionalBatch', 'employee', 'items.storeLocation'])->orderBy('id', 'desc');
+            $query = ProductionReceipt::with(['jobCard', 'storeType', 'warehouse', 'additionalBatch', 'employee'])
+                ->withSum('items as total_qty_sum', 'qty_to_receive')
+                ->orderBy('id', 'desc');
 
-            $totalRecords = $query->count();
+            $totalRecords = ProductionReceipt::count();
+            $hasFilters = false;
 
             if ($request->filled('warehouse_id')) {
+                $hasFilters = true;
                 $query->where('warehouse_id', $request->warehouse_id);
             }
 
             if ($request->filled('store_type_id')) {
+                $hasFilters = true;
                 $query->where('store_type_id', $request->store_type_id);
             }
 
             if ($request->filled('date_range')) {
+                $hasFilters = true;
                 try {
                     $rangeStr = $request->date_range;
                     if (str_contains($rangeStr, ' to ')) {
@@ -62,6 +68,7 @@ class ProductionReceiptController extends Controller
                     }
                 } catch (\Exception $e) {}
             } elseif ($request->filled('from_date') || $request->filled('to_date')) {
+                $hasFilters = true;
                 if ($request->filled('from_date')) {
                     try {
                         $fromDate = \Carbon\Carbon::createFromFormat('d-m-Y', $request->from_date)->format('Y-m-d');
@@ -77,40 +84,57 @@ class ProductionReceiptController extends Controller
             }
 
             if ($request->has('search') && !empty($request->input('search')['value'])) {
-                $search = $request->input('search')['value'];
+                $hasFilters = true;
+                $search = trim($request->input('search')['value']);
                 $numericSearch = preg_replace('/[₹,\s]/', '', $search);
-                $query->where(function ($q) use ($search, $numericSearch) {
-                    $q->where('receipt_no', 'like', "%{$search}%")
-                        ->orWhereDate('receipt_date', $search)
-                        ->orWhereRaw("DATE_FORMAT(receipt_date, '%d-%m-%Y') LIKE ?", ["%{$search}%"])
-                        ->orWhereHas('jobCard', function ($q2) use ($search) {
-                            $q2->where('job_card_no', 'like', "%{$search}%");
-                        })
-                        ->orWhereHas('storeType', function ($q3) use ($search) {
-                            $q3->where('store_type_name', 'like', "%{$search}%");
-                        })
-                        ->orWhereHas('storeLocation', function ($q4) use ($search) {
-                            $q4->where('store_location', 'like', "%{$search}%");
-                        })
-                        ->orWhereHas('warehouse', function ($q5) use ($search) {
-                            $q5->where('warehouse_name', 'like', "%{$search}%");
-                        })
-                        ->orWhereHas('employee', function ($q6) use ($search) {
-                            $cleanEmpSearch = str_replace('.', '', $search);
-                            $q6->where('name', 'like', "%{$search}%")
-                               ->orWhere('emp_id', 'like', "%{$search}%")
-                               ->orWhereRaw("CONCAT(name, ' (', COALESCE(emp_id, ''), ')') LIKE ?", ["%{$search}%"])
-                               ->orWhereRaw("REPLACE(name, '.', '') LIKE ?", ["%{$cleanEmpSearch}%"]);
-                        });
+                $cleanEmpSearch = str_replace('.', '', $search);
 
-                    if ($numericSearch !== '' && preg_match('/\d/', $numericSearch)) {
-                        $q->orWhereRaw("(SELECT COALESCE(SUM(qty_to_receive), 0) FROM production_receipt_items WHERE production_receipt_items.production_receipt_id = production_receipts.id) LIKE ?", ["%{$numericSearch}%"])
-                          ->orWhereRaw("FORMAT((SELECT COALESCE(SUM(qty_to_receive), 0) FROM production_receipt_items WHERE production_receipt_items.production_receipt_id = production_receipts.id), 2) LIKE ?", ["%{$numericSearch}%"]);
+                $matchedJcIds = JobCardEntry::where('job_card_no', 'like', "%{$search}%")->pluck('id')->all();
+                $matchedStoreTypeIds = StoreType::where('store_type_name', 'like', "%{$search}%")->pluck('id')->all();
+                $matchedWarehouseIds = Warehouse::where('warehouse_name', 'like', "%{$search}%")->pluck('id')->all();
+                $matchedEmployeeIds = User::where(function ($q6) use ($search, $cleanEmpSearch) {
+                    $q6->where('name', 'like', "%{$search}%")
+                       ->orWhere('emp_id', 'like', "%{$search}%")
+                       ->orWhereRaw("CONCAT(name, ' (', COALESCE(emp_id, ''), ')') LIKE ?", ["%{$search}%"])
+                       ->orWhereRaw("REPLACE(name, '.', '') LIKE ?", ["%{$cleanEmpSearch}%"]);
+                })->pluck('id')->all();
+
+                $matchedQtyReceiptIds = [];
+                if ($numericSearch !== '' && is_numeric($numericSearch)) {
+                    $matchedQtyReceiptIds = DB::table('production_receipt_items')
+                        ->select('production_receipt_id')
+                        ->groupBy('production_receipt_id')
+                        ->havingRaw('SUM(qty_to_receive) = ? OR CAST(ROUND(SUM(qty_to_receive), 2) AS CHAR) LIKE ?', [(float)$numericSearch, "%{$numericSearch}%"])
+                        ->pluck('production_receipt_id')
+                        ->all();
+                }
+
+                $query->where(function ($q) use ($search, $matchedJcIds, $matchedStoreTypeIds, $matchedWarehouseIds, $matchedEmployeeIds, $matchedQtyReceiptIds) {
+                    $q->where('receipt_no', 'like', "%{$search}%")
+                        ->orWhereRaw("DATE_FORMAT(receipt_date, '%d-%m-%Y') LIKE ?", ["%{$search}%"]);
+
+                    if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $search)) {
+                        $q->orWhereDate('receipt_date', $search);
+                    }
+                    if (!empty($matchedJcIds)) {
+                        $q->orWhereIn('job_card_id', $matchedJcIds);
+                    }
+                    if (!empty($matchedStoreTypeIds)) {
+                        $q->orWhereIn('store_type_id', $matchedStoreTypeIds);
+                    }
+                    if (!empty($matchedWarehouseIds)) {
+                        $q->orWhereIn('warehouse_id', $matchedWarehouseIds);
+                    }
+                    if (!empty($matchedEmployeeIds)) {
+                        $q->orWhereIn('employee_id', $matchedEmployeeIds);
+                    }
+                    if (!empty($matchedQtyReceiptIds)) {
+                        $q->orWhereIn('id', $matchedQtyReceiptIds);
                     }
                 });
             }
 
-            $filteredRecords = $query->count();
+            $filteredRecords = $hasFilters ? $query->count() : $totalRecords;
 
             $start = $request->input('start', 0);
             $length = $request->input('length', 10);
@@ -196,7 +220,7 @@ class ProductionReceiptController extends Controller
                     }
                 }
 
-                $totalQty = $row->items ? $row->items->sum('qty_to_receive') : 0;
+                $totalQty = (float) ($row->total_qty_sum ?? 0);
 
                 $data[] = [
                     'DT_RowIndex' => $i++,
@@ -205,9 +229,6 @@ class ProductionReceiptController extends Controller
                     'receipt_date' => $row->receipt_date ? date('d-m-Y', strtotime($row->receipt_date)) : '-',
                     'warehouse' => $row->warehouse ? $row->warehouse->warehouse_name : '-',
                     'store' => $row->storeType ? $row->storeType->store_type_name : '-',
-                    'store_location' => ($row->items && $row->items->pluck('storeLocation.store_location')->filter()->unique()->isNotEmpty()) 
-                        ? $row->items->pluck('storeLocation.store_location')->filter()->unique()->implode(', ') 
-                        : ($row->storeLocation ? $row->storeLocation->store_location : '-'),
                     'responsible_person' => $employeeName,
                     'total_qty' => number_format($totalQty, 2),
                     'status' => $statusBadge,

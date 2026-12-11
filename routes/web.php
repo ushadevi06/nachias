@@ -560,9 +560,23 @@ Route::middleware(['auth.admin', 'auth.session', 'role.active', 'employee.active
     Route::get('stock_entries/location-assorted-convert', [StockEntryController::class, 'locationAssortedConvertView'])->name('stock_entries.location_assorted_view');
     Route::post('stock_entries/location-assorted-preview', [StockEntryController::class, 'previewLocationAssorted'])->name('stock_entries.location_assorted_preview');
     Route::post('stock_entries/location-assorted-process', [StockEntryController::class, 'processLocationAssorted'])->name('stock_entries.location_assorted_process');
+
+    /* Stock Movement Module (FG to Assorted) */
+    Route::get('stock_movements', [\App\Http\Controllers\StockMovementController::class, 'index'])->name('stock_movements.index');
+    Route::get('stock_movements/add', [\App\Http\Controllers\StockMovementController::class, 'add'])->name('stock_movements.add');
+    Route::get('stock_movements/location-audit', [\App\Http\Controllers\StockMovementController::class, 'locationAudit'])->name('stock_movements.location_audit');
+    Route::post('stock_movements/location-audit/preview', [\App\Http\Controllers\StockMovementController::class, 'locationAuditPreview'])->name('stock_movements.location_audit_preview');
+    Route::post('stock_movements/location-audit/sync', [\App\Http\Controllers\StockMovementController::class, 'syncLocationAudit'])->name('stock_movements.location_audit_sync');
+    Route::post('stock_movements/preview', [\App\Http\Controllers\StockMovementController::class, 'preview'])->name('stock_movements.preview');
+    Route::post('stock_movements', [\App\Http\Controllers\StockMovementController::class, 'store'])->name('stock_movements.store');
+    Route::get('stock_movements/{id}', [\App\Http\Controllers\StockMovementController::class, 'show'])->name('stock_movements.show');
+    Route::post('stock_movements/{id}/cancel', [\App\Http\Controllers\StockMovementController::class, 'cancel'])->name('stock_movements.cancel');
     Route::get('stock_entries/fix-over-converted-assorted', [StockEntryController::class, 'fixOverConvertedAssortedView'])->name('stock_entries.fix_over_converted_view');
     Route::post('stock_entries/fix-over-converted-assorted', [StockEntryController::class, 'applyFixOverConvertedAssorted'])->name('stock_entries.fix_over_converted_apply');
     Route::post('stock_entries/restore-location-splits', [StockEntryController::class, 'restoreLocationSplits'])->name('stock_entries.restore_location_splits');
+    Route::get('stock_entries/zero-negative-stock', [StockEntryController::class, 'zeroNegativeStockView'])->name('stock_entries.zero_negative_view');
+    Route::get('stock_entries/zero-negative-stock/csv', [StockEntryController::class, 'downloadZeroNegativeStockCsv'])->name('stock_entries.zero_negative_csv');
+    Route::post('stock_entries/zero-negative-stock', [StockEntryController::class, 'applyZeroNegativeStock'])->name('stock_entries.zero_negative_apply');
     Route::get('stock_entries/finished-goods/add', [StockEntryController::class, 'addFinishedGoods'])->name('stock_entries.finished_goods_add');
     Route::post('stock_entries/finished-goods/store', [StockEntryController::class, 'storeFinishedGoods'])->name('stock_entries.finished_goods_store');
     Route::get('stock_entries/decimal-stock-audit', [StockEntryController::class, 'decimalStockAuditView'])->name('stock_entries.decimal_stock_audit');
@@ -934,6 +948,7 @@ Route::middleware(['auth.admin', 'auth.session', 'role.active', 'employee.active
     Route::get('reports', [ReportController::class, 'index']);
     Route::get('warehouse_reports', [WarehouseReportController::class, 'index']);
     Route::get('warehouse_reports/export/brandwise-fg-stock', [WarehouseReportController::class, 'exportBrandwiseFgStock']);
+    Route::get('warehouse_reports/export/brandwise-finalized-stock-pdf', [WarehouseReportController::class, 'exportBrandwiseFinalizedStockPdf']);
     Route::get('warehouse_reports/ajax/{type}', [WarehouseReportController::class, 'ajaxReportData']);
     Route::get('warehouse_reports/brandwise_stock_details/{id}', [WarehouseReportController::class, 'brandwiseStockDetails']);
     Route::get('warehouse_reports/brandwise_styles', [WarehouseReportController::class, 'getBrandwiseStyles']);

@@ -3847,13 +3847,9 @@
             $table.find('tr:last-child .select2-size-multi').select2({ placeholder: 'Select sizes', allowClear: true });
             updateLayMarkRowNumbers($table);
             if (typeof updateLayMarkSleeveOptions === 'function') updateLayMarkSleeveOptions();
-            if (!isEditMode) {
-                window._isMatrixManuallyEdited = false;
-                if (!isCanvasMode()) {
-                    calculateMatrixFromLayMarks();
-                } else {
-                    calculateMatrixTotals();
-                }
+            window._isMatrixManuallyEdited = false;
+            if (!isCanvasMode()) {
+                calculateMatrixFromLayMarks();
             } else {
                 calculateMatrixTotals();
             }
@@ -3878,13 +3874,9 @@
             if ($table.find('tr.lay-mark-row').length > 1) {
                 $row.remove();
                 updateLayMarkRowNumbers($table);
-                if (!isEditMode) {
-                    window._isMatrixManuallyEdited = false;
-                    if (!isCanvasMode()) {
-                        calculateMatrixFromLayMarks();
-                    } else {
-                        calculateMatrixTotals();
-                    }
+                window._isMatrixManuallyEdited = false;
+                if (!isCanvasMode()) {
+                    calculateMatrixFromLayMarks();
                 } else {
                     calculateMatrixTotals();
                 }
@@ -3928,12 +3920,9 @@
                 isSyncing = false;
             }
 
-            if (!isEditMode) {
-                if (!isCanvasMode()) {
-                    calculateMatrixFromLayMarks();
-                } else {
-                    calculateMatrixTotals();
-                }
+            window._isMatrixManuallyEdited = false;
+            if (!isCanvasMode()) {
+                calculateMatrixFromLayMarks();
             } else {
                 calculateMatrixTotals();
             }
@@ -4237,7 +4226,7 @@
         }
 
         function calculateMatrixFromLayMarks() {
-            if (isCanvasMode() || window._isMatrixManuallyEdited || isEditMode) return;
+            if (isCanvasMode() || window._isMatrixManuallyEdited) return;
             const matrixData = {};
             let needsSync = false;
             $('.lay-mark-table').each(function() {
@@ -4332,23 +4321,19 @@
         }
 
         $(document).on('input', 'input[name*="[no_of_lay]"], input[name*="[meter]"], .lay-mark-table input', function() {
-            if (!isEditMode) {
-                window._isMatrixManuallyEdited = false;
-                if (!isCanvasMode()) {
-                    calculateMatrixFromLayMarks();
-                    return;
-                }
+            window._isMatrixManuallyEdited = false;
+            if (!isCanvasMode()) {
+                calculateMatrixFromLayMarks();
+                return;
             }
             calculateMatrixTotals();
         });
 
         $(document).on('change select2:select select2:unselect', '.select2-size-multi, [name*="[sleeve]"]', function() {
-            if (!isEditMode) {
-                window._isMatrixManuallyEdited = false;
-                if (!isCanvasMode()) {
-                    calculateMatrixFromLayMarks();
-                    return;
-                }
+            window._isMatrixManuallyEdited = false;
+            if (!isCanvasMode()) {
+                calculateMatrixFromLayMarks();
+                return;
             }
             calculateMatrixTotals();
         });

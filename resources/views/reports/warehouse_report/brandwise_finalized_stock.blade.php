@@ -10,11 +10,6 @@
                 <option value="all">All Finalized Sessions in Range</option>
             </select>
         </div>
-        <div>
-            <button type="button" class="btn btn-sm btn-outline-dark" onclick="printBrandwiseFinalizedReport()">
-                <i class="ri ri-printer-line me-1"></i> Print / Save PDF
-            </button>
-        </div>
     </div>
 
     <!-- Print-only Header -->
@@ -129,12 +124,13 @@
         <div class="col-12 col-lg-5">
             <div class="card border shadow-none h-100">
                 <div class="card-header py-3 border-bottom">
-                    <h6 class="mb-0 fw-bold">Management Interpretation</h6>
+                    <h6 class="mb-0 fw-bold">Key findings – management attention required</h6>
                 </div>
-                <div class="card-body pt-3">
+                <div class="card-body pt-3 d-flex flex-column justify-content-between">
                     <ul class="mb-0 ps-3 d-flex flex-column gap-2" id="finalizedInsightsList">
-                        <li class="text-muted">Loading insights...</li>
+                        <li class="text-muted">Loading key findings...</li>
                     </ul>
+                    <div id="finalizedManagementDecision" class="mt-3 pt-2 border-top small text-dark" style="display: none;"></div>
                 </div>
             </div>
         </div>
@@ -142,6 +138,9 @@
 </div>
 
 <style>
+    #brandwiseFinalizedStockTable thead th {
+        position: relative;
+    }
     .fin-bar-row {
         margin-bottom: 12px;
     }
@@ -245,11 +244,19 @@
 
         var $insights = $('#finalizedInsightsList');
         if (!insights.length) {
-            $insights.html('<li class="text-muted">No insights available for the selected filters.</li>');
+            $insights.html('<li class="text-muted">No key findings available for the selected filters.</li>');
         } else {
             $insights.html(insights.map(function(line) {
                 return '<li>' + line + '</li>';
             }).join(''));
+        }
+
+        var decision = (json && json.management_decision) ? json.management_decision : '';
+        var $decision = $('#finalizedManagementDecision');
+        if (decision) {
+            $decision.html('<strong>Management decision:</strong> ' + decision).show();
+        } else {
+            $decision.hide().empty();
         }
     }
 

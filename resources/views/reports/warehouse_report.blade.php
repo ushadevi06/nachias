@@ -735,9 +735,34 @@ $(document).ready(function() {
         triggerWarehouseExport('.buttons-excel');
     });
     $('#btn-pdf').on('click', function() {
+        var activeTabId = $('.tab-pane.active').attr('id') || $('#report_type_select').val();
+        if (activeTabId === 'brandwise-finalized-stock') {
+            var fromDate = $('.start_date').val() || '';
+            var toDate = $('.end_date').val() || '';
+            var brandId = $('select[name="brand_id"]').val() || '';
+            var warehouseId = $('#filter_warehouse_id').val() || 'all';
+            var storeId = $('#filter_store_location_id').val() || '';
+            var sessionMode = $('#finalized_session_mode').val() || 'latest';
+
+            var pdfUrl = "{{ url('warehouse_reports/export/brandwise-finalized-stock-pdf') }}"
+                + "?from_date=" + encodeURIComponent(fromDate)
+                + "&to_date=" + encodeURIComponent(toDate)
+                + "&brand_id=" + encodeURIComponent(brandId)
+                + "&warehouse_id=" + encodeURIComponent(warehouseId)
+                + "&store_id=" + encodeURIComponent(storeId)
+                + "&session_mode=" + encodeURIComponent(sessionMode);
+
+            window.location.href = pdfUrl;
+            return;
+        }
         triggerWarehouseExport('.buttons-pdf');
     });
     $('#btn-print').on('click', function() {
+        var activeTabId = $('.tab-pane.active').attr('id') || $('#report_type_select').val();
+        if (activeTabId === 'brandwise-finalized-stock' && typeof window.printBrandwiseFinalizedReport === 'function') {
+            window.printBrandwiseFinalizedReport();
+            return;
+        }
         triggerWarehouseExport('.buttons-print');
     });
 

@@ -76,11 +76,11 @@
                             <i class="ri-lock-2-line fs-3 me-3 text-warning"></i>
                             <div>
                                 @if ($invoice->einvoice_status === 'generated')
-                                    <h6 class="alert-heading mb-1 text-dark fw-bold">E-Invoice Generated</h6>
-                                    <div class="small text-muted">This invoice has an active E-Invoice (IRN). Customer details, items, quantities, and rates are strictly locked to maintain GST compliance. Authorized signature, attachments, and Transport &amp; E-Way Bill details are editable.</div>
+                                    <h6 class="alert-heading mb-1 text-dark fw-bold">E-Invoice Generated (Locked in Readonly Mode)</h6>
+                                    <div class="small text-muted">This invoice has an active E-Invoice (IRN) and is locked in readonly mode.</div>
                                 @elseif ($isBooked)
                                     <h6 class="alert-heading mb-1 text-dark fw-bold">LR Booked / Out for Delivery (Locked in Readonly Mode)</h6>
-                                    <div class="small text-muted">Transport LR (<strong>{{ $invoice->lr_no ?: 'Booked' }}</strong>) has already been recorded and dispatch notification sent. Invoice items and customer details cannot be edited.</div>
+                                    <div class="small text-muted">Transport LR (<strong>{{ $invoice->lr_no ?: 'Booked' }}</strong>) has already been recorded and dispatch notification sent. This invoice is locked in readonly mode and cannot be edited.</div>
                                 @else
                                     <h6 class="alert-heading mb-1 text-dark fw-bold">Dispatched (Locked in Readonly Mode)</h6>
                                     <div class="small text-muted">This invoice has already been dispatched and is locked in readonly mode.</div>
@@ -110,18 +110,50 @@
                                 <h4>{{ $invoice ? 'Edit' : 'Add' }} Sales Invoice</h4>
                             </div>
                             <div class="row g-4">
-                                <div class="col-md-6 col-xl-3" id="store_container">
+                                @php
+                                    $rawOldStoreIds = old('store_ids');
+                                    if (is_array($rawOldStoreIds) && !empty($rawOldStoreIds)) {
+                                        $selectedStoreIds = array_values(array_unique(array_filter(array_map('intval', $rawOldStoreIds))));
+                                    } elseif (old('store_id')) {
+                                        $selectedStoreIds = [(int) old('store_id')];
+                                    } elseif (isset($invoice)) {
+                                        $selectedStoreIds = $invoice->effective_store_ids ?: [3];
+                                    } else {
+                                        $selectedStoreIds = [3];
+                                    }
+                                    $primaryStoreId = $selectedStoreIds[0] ?? 3;
+                                    $initialStoreGroup = \App\Models\SalesInvoice::isRawMaterialOrScrapStore($primaryStoreId) ? 'rm' : 'fg';
+                                @endphp
+                                <div class="col-md-6 col-xl-4" id="store_container">
+                                    <div class="d-flex align-items-center justify-content-between mb-1">
+                                        <span class="small fw-semibold text-muted">Store Category</span>
+                                        <div class="btn-group btn-group-sm" role="group" aria-label="Store Category">
+                                            <input type="radio" class="btn-check" name="store_category_group" id="store_group_fg" value="fg" {{ $initialStoreGroup === 'fg' ? 'checked' : '' }} autocomplete="off">
+                                            <label class="btn btn-outline-primary py-0 px-2" for="store_group_fg" style="font-size: 11px;">Finished Goods</label>
+                                            <input type="radio" class="btn-check" name="store_category_group" id="store_group_rm" value="rm" {{ $initialStoreGroup === 'rm' ? 'checked' : '' }} autocomplete="off">
+                                            <label class="btn btn-outline-info py-0 px-2" for="store_group_rm" style="font-size: 11px;">Raw Material / Scrap</label>
+                                        </div>
+                                    </div>
+                                    <input type="hidden" name="store_id" id="primary_store_id" value="{{ $primaryStoreId }}">
                                     <div class="form-floating form-floating-outline">
-                                        <select id="store_id" name="store_id" class="select2 form-select @error('store_id') is-invalid @enderror"
-                                            data-placeholder="Select Store">
-                                            <option value="">Select Store</option>
+                                        <select id="store_id" name="store_ids[]" class="select2 form-select @error('store_ids') is-invalid @enderror @error('store_id') is-invalid @enderror"
+                                            multiple data-placeholder="Select Store(s)">
                                             @foreach ($stores as $store)
+                                                @php
+                                                    $isRmOpt = \App\Models\SalesInvoice::isRawMaterialOrScrapStore($store);
+                                                    $optGroup = $isRmOpt ? 'rm' : 'fg';
+                                                    $isOptSelected = in_array((int)$store->id, $selectedStoreIds, true);
+                                                @endphp
                                                 <option value="{{ $store->id }}"
-                                                    {{ old('store_id', isset($invoice) ? $invoice->store_id : '3') == $store->id ? 'selected' : '' }}>
+                                                    data-group="{{ $optGroup }}"
+                                                    {{ $isOptSelected ? 'selected' : '' }}>
                                                     {{ $store->store_type_name }}</option>
                                             @endforeach
                                         </select>
-                                        <label for="store_id">Store <span class="text-danger">*</span></label>
+                                        <label for="store_id">Store(s) <span class="text-danger">*</span></label>
+                                        @error('store_ids')
+                                            <div class="text-danger small mt-1">{{ $message }}</div>
+                                        @enderror
                                         @error('store_id')
                                             <div class="text-danger small mt-1">{{ $message }}</div>
                                         @enderror
@@ -412,7 +444,7 @@
                                     </thead>
                                     <tbody id="item-rows">
                                         @php
-                                            $isCurrentRawMaterialStore = \App\Models\SalesInvoice::isRawMaterialOrScrapStore(old('store_id', isset($invoice) ? $invoice->store_id : 3));
+                                            $isCurrentRawMaterialStore = ($initialStoreGroup === 'rm');
                                             $items = old('items');
                                             if (!$items && isset($invoice)) {
                                                 $items = $invoice->items
@@ -639,6 +671,12 @@
                                                             'sku' => $item->sku ?? null,
                                                             'finished_item_code' => $item->stockEntryItem?->finished_item_code ?? ($rowSeItem?->finished_item_code ?? ($item->finished_item_code ?? '')),
                                                             'stock_entry_item_id' => $item->stock_entry_item_id ?? null,
+                                                            'store_id' => $item->store_id ?? null,
+                                                            'picklist_rack' => $item->picklist_rack ?? null,
+                                                            'picked_rack' => $item->picked_rack ?? null,
+                                                            'rack_mismatch_reason' => $item->rack_mismatch_reason ?? null,
+                                                            'expected_size' => $item->expected_size ?? null,
+                                                            'size_mismatch_reason' => $item->size_mismatch_reason ?? null,
                                                             'is_extra' => $item->is_extra ?? 0,
                                                             'is_open_order' =>
                                                                 isset($invoice) &&
@@ -734,15 +772,15 @@
                                                             $openSkuCandidates = array_unique(array_merge($openSkuCandidates, $aliasOld, $aliasNew));
                                                         }
 
-                                                        $selectedStoreId = (int) old('store_id', isset($invoice) ? ($invoice->store_id ?? 3) : 3);
                                                         $openStockQuery = \Illuminate\Support\Facades\DB::table('stock_entry_items')
                                                             ->where('stock_type', 'finished_goods')
                                                             ->whereNull('deleted_at')
-                                                            ->where(function ($sq) use ($selectedStoreId) {
-                                                                if ($selectedStoreId === 3) {
-                                                                    $sq->where('store_type_id', 3)->orWhereNull('store_type_id');
-                                                                } elseif ($selectedStoreId > 0) {
-                                                                    $sq->where('store_type_id', $selectedStoreId);
+                                                            ->where(function ($sq) use ($selectedStoreIds) {
+                                                                if (!empty($selectedStoreIds)) {
+                                                                    $sq->whereIn('store_type_id', $selectedStoreIds);
+                                                                    if (in_array(3, $selectedStoreIds, true)) {
+                                                                        $sq->orWhereNull('store_type_id');
+                                                                    }
                                                                 } else {
                                                                     $sq->whereNull('store_type_id')->orWhereNotIn('store_type_id', [6, 12, 14]);
                                                                 }
@@ -778,7 +816,26 @@
                                                             }
                                                         }
 
-                                                        $rowObj->stock_qty = (float)$openStockQuery->sum(\Illuminate\Support\Facades\DB::raw('qty_in - COALESCE(qty_out, 0)'));
+                                                        $storeRows = $openStockQuery
+                                                            ->select('store_type_id', \Illuminate\Support\Facades\DB::raw('SUM(qty_in - COALESCE(qty_out, 0)) as bal'))
+                                                            ->groupBy('store_type_id')
+                                                            ->get();
+                                                        $rowStoreStock = [];
+                                                        foreach ($selectedStoreIds as $sid) {
+                                                            $rowStoreStock[(string)$sid] = 0.0;
+                                                        }
+                                                        foreach ($storeRows as $sr) {
+                                                            $sidKey = $sr->store_type_id ? (string)$sr->store_type_id : '3';
+                                                            if (isset($rowStoreStock[$sidKey])) {
+                                                                $rowStoreStock[$sidKey] += (float)$sr->bal;
+                                                            }
+                                                        }
+                                                        $rowStoreId = !empty($rowObj->store_id) ? (int)$rowObj->store_id : (int)($selectedStoreIds[0] ?? 3);
+                                                        if (isset($invoice) && $invoice->invoice_status !== 'Cancelled') {
+                                                            $rowStoreStock[(string)$rowStoreId] = ($rowStoreStock[(string)$rowStoreId] ?? 0.0) + (float)($rowObj->quantity ?? 0);
+                                                        }
+                                                        $rowObj->store_stock = $rowStoreStock;
+                                                        $rowObj->stock_qty = $rowStoreStock[(string)$rowStoreId] ?? 0.0;
 
                                                         $openOrderItems[$index] = $rowObj;
                                                     } else {
@@ -808,16 +865,23 @@
                                                             <div class="fw-bold text-dark">{{ $row->item_name ?: ($row->brand_name ?: 'Raw Material') }}</div>
                                                             <input type="hidden" class="invoice-item-db-id" name="items[{{ $index }}][id]" value="{{ $row->id ?? '' }}">
                                                             <input type="hidden" name="items[{{ $index }}][stock_entry_item_id]" class="stock-entry-item-id" value="{{ $row->stock_entry_item_id ?? '' }}">
+                                                            <select name="items[{{ $index }}][store_id]" class="form-select form-select-sm mt-1 item-store-select" style="{{ count($selectedStoreIds) > 1 ? '' : 'display:none;' }}">
+                                                                @foreach ($stores as $stOpt)
+                                                                    @if (in_array((int)$stOpt->id, $selectedStoreIds, true))
+                                                                        <option value="{{ $stOpt->id }}" {{ ((int)($row->store_id ?? ($selectedStoreIds[0] ?? 3)) === (int)$stOpt->id) ? 'selected' : '' }}>{{ $stOpt->store_type_name }}</option>
+                                                                    @endif
+                                                                @endforeach
+                                                            </select>
                                                             <input type="hidden" name="items[{{ $index }}][item_name]" class="item-name" value="{{ $row->item_name ?? '' }}">
                                                             <input type="hidden" name="items[{{ $index }}][brand_name]" class="brand-name" value="{{ $row->brand_name ?? '' }}">
                                                             <input type="hidden" name="items[{{ $index }}][stock_qty]" class="stock-qty" value="{{ $row->stock_qty ?? '' }}">
                                                         </td>
-                                                        <td class="rm-style-col" style="{{ (int)old('store_id', isset($invoice) ? $invoice->store_id : 3) == 1 ? '' : 'display: none;' }}">
+                                                        <td class="rm-style-col" style="{{ in_array(1, $selectedStoreIds, true) ? '' : 'display: none;' }}">
                                                             <span class="style-text">{{ $row->style_name ?? '-' }}</span>
                                                             <input type="hidden" name="items[{{ $index }}][style_id]" class="style-id" value="{{ $row->style_id ?? '' }}">
                                                             <input type="hidden" name="items[{{ $index }}][style_name]" class="style-name" value="{{ $row->style_name ?? '' }}">
                                                         </td>
-                                                        <td class="rm-art-col" style="{{ \App\Models\SalesInvoice::isScrapStore(old('store_id', isset($invoice) ? $invoice->store_id : 3)) ? 'display: none;' : '' }}">
+                                                        <td class="rm-art-col" style="{{ \App\Models\SalesInvoice::isScrapStore($primaryStoreId) && count($selectedStoreIds) === 1 ? 'display: none;' : '' }}">
                                                             <span class="art-no-text">{{ $row->art_no ?? '-' }}</span>
                                                             <input type="hidden" name="items[{{ $index }}][art_no]" class="art-no" value="{{ $row->art_no ?? '' }}">
                                                         </td>
@@ -889,9 +953,27 @@
                                                             <input type="hidden" name="items[{{ $index }}][sleeve_type]" class="sleeve-type" value="{{ $row->sleeve_type ?? '' }}">
                                                             <input type="hidden" name="items[{{ $index }}][sku]" class="sku" value="{{ $row->sku ?? '' }}">
                                                             <input type="hidden" name="items[{{ $index }}][stock_entry_item_id]" class="stock-entry-item-id" value="{{ $row->stock_entry_item_id ?? '' }}">
+                                                            <select name="items[{{ $index }}][store_id]" class="form-select form-select-sm mt-1 item-store-select" style="{{ count($selectedStoreIds) > 1 ? '' : 'display:none;' }}">
+                                                                @foreach ($stores as $stOpt)
+                                                                    @if (in_array((int)$stOpt->id, $selectedStoreIds, true))
+                                                                        <option value="{{ $stOpt->id }}" {{ ((int)($row->store_id ?? ($selectedStoreIds[0] ?? 3)) === (int)$stOpt->id) ? 'selected' : '' }}>{{ $stOpt->store_type_name }}</option>
+                                                                    @endif
+                                                                @endforeach
+                                                            </select>
                                                             <input type="hidden" name="items[{{ $index }}][max_qty]" class="max-qty" value="{{ $row->max_qty ?? '' }}">
                                                             <input type="hidden" name="items[{{ $index }}][stock_qty]" class="stock-qty" value="{{ $row->stock_qty ?? '' }}">
+                                                            <input type="hidden" name="items[{{ $index }}][picklist_rack]" class="picklist-rack-input" value="{{ $row->picklist_rack ?? '' }}">
+                                                            <input type="hidden" name="items[{{ $index }}][picked_rack]" value="{{ $row->picked_rack ?? '' }}">
+                                                            <input type="hidden" name="items[{{ $index }}][rack_mismatch_reason]" value="{{ $row->rack_mismatch_reason ?? '' }}">
+                                                            <input type="hidden" name="items[{{ $index }}][expected_size]" class="expected-size-input" value="{{ $row->expected_size ?? '' }}">
+                                                            <input type="hidden" name="items[{{ $index }}][size_mismatch_reason]" value="{{ $row->size_mismatch_reason ?? '' }}">
                                                             <input type="hidden" name="items[{{ $index }}][is_extra]" class="is-extra" value="{{ $row->is_extra ?? '' }}">
+                                                            @if(!empty($row->picklist_rack) || !empty($row->picked_rack))
+                                                                <div class="small text-muted mt-1">Rack: <strong>{{ $row->picked_rack ?: $row->picklist_rack }}</strong>@if(!empty($row->rack_mismatch_reason)) <span class="text-danger">({{ $row->rack_mismatch_reason }})</span>@endif</div>
+                                                            @endif
+                                                            @if(!empty($row->size_mismatch_reason))
+                                                                <div class="small text-danger">Size Reason: {{ $row->size_mismatch_reason }}</div>
+                                                            @endif
                                                         </td>
                                                         <td>
                                                             <span class="color-text">{{ !empty($row->api_color) ? $row->api_color : (!empty($row->color_name) ? $row->color_name : '-') }}</span>
@@ -1051,6 +1133,16 @@
                                                         </div>
                                                         <input type="hidden" class="invoice-item-db-id" name="items[{{ $index }}][id]" value="{{ $row->id ?? '' }}">
                                                         <input type="hidden" name="items[{{ $index }}][stock_entry_item_id]" class="stock-entry-item-id" value="{{ $row->stock_entry_item_id ?? '' }}">
+                                                        <select name="items[{{ $index }}][store_id]" class="form-select form-select-sm mt-1 item-store-select" style="{{ count($selectedStoreIds) > 1 ? '' : 'display:none;' }}">
+                                                            @foreach ($stores as $stOpt)
+                                                                @if (in_array((int)$stOpt->id, $selectedStoreIds, true))
+                                                                    @php
+                                                                        $optStock = isset($row->store_stock[(string)$stOpt->id]) ? (float)$row->store_stock[(string)$stOpt->id] : null;
+                                                                    @endphp
+                                                                    <option value="{{ $stOpt->id }}" @if($optStock !== null) data-stock="{{ $optStock }}" @endif {{ ((int)($row->store_id ?? ($selectedStoreIds[0] ?? 3)) === (int)$stOpt->id) ? 'selected' : '' }}>{{ $stOpt->store_type_name }}{{ $optStock !== null ? ' (' . $optStock . ')' : '' }}</option>
+                                                                @endif
+                                                            @endforeach
+                                                        </select>
                                                         <input type="hidden" name="items[{{ $index }}][item_id]" value="{{ $row->item_id ?? '' }}">
                                                         <input type="hidden" name="items[{{ $index }}][brand_cat_id]" value="{{ $row->brand_cat_id ?? '' }}">
                                                         <input type="hidden" name="items[{{ $index }}][is_extra]" value="1">
@@ -1868,12 +1960,29 @@
             window.loadCustomerSalesOrders = function(keepSelected = false) {
                 var customerId = $('#customer_id').val();
                 var brandId = $('#brand_id').val();
-                var storeId = $('#store_id').val();
+                var storeId = window.getSelectedStoreIds().join(',');
                 var soSelect = $('#so_ids');
 
                 if (!customerId) {
                     soSelect.empty().val(null).trigger('change.select2');
                     window.availableSOItems = [];
+            if (window.isEditMode && $('#so_id').val() && $('#so_id').val().length > 0) {
+                $.ajax({
+                    url: "{{ url('sales_invoices/get-multiple-sale-orders-details') }}",
+                    type: "POST",
+                    data: {
+                        _token: "{{ csrf_token() }}",
+                        so_ids: $('#so_id').val(),
+                        store_id: $('#store_id').val(),
+                        store_ids: ($('#store_ids').val() || [])
+                    },
+                    success: function(res) {
+                        if (res && res.success && Array.isArray(res.items)) {
+                            window.availableSOItems = res.items;
+                        }
+                    }
+                });
+            }
                     return;
                 }
 
@@ -1996,8 +2105,9 @@
                         },
                         success: function(data) {
                             if (data.success) {
-                                if (!$('#store_id').val()) $('#store_id').val(data.store_id)
-                                    .trigger('change');
+                                if (window.getSelectedStoreIds().length === 0 && data.store_id) {
+                                    $('#store_id').val([String(data.store_id)]).trigger('change');
+                                }
                                 if (!$('#agent_id').val()) $('#agent_id').val(data.agent_id)
                                     .trigger('change');
                                 if (!$('#commission_percent').val()) $('#commission_percent')
@@ -2081,6 +2191,23 @@
                     });
                 } else {
                     window.availableSOItems = [];
+            if (window.isEditMode && $('#so_id').val() && $('#so_id').val().length > 0) {
+                $.ajax({
+                    url: "{{ url('sales_invoices/get-multiple-sale-orders-details') }}",
+                    type: "POST",
+                    data: {
+                        _token: "{{ csrf_token() }}",
+                        so_ids: $('#so_id').val(),
+                        store_id: $('#store_id').val(),
+                        store_ids: ($('#store_ids').val() || [])
+                    },
+                    success: function(res) {
+                        if (res && res.success && Array.isArray(res.items)) {
+                            window.availableSOItems = res.items;
+                        }
+                    }
+                });
+            }
                 }
             });
 
@@ -2091,6 +2218,23 @@
             window.isBooked = "{{ $isBooked ? 'true' : 'false' }}";
             window.isInvoiceLocked = {{ $isInvoiceLocked ? 'true' : 'false' }};
             window.availableSOItems = [];
+            if (window.isEditMode && $('#so_id').val() && $('#so_id').val().length > 0) {
+                $.ajax({
+                    url: "{{ url('sales_invoices/get-multiple-sale-orders-details') }}",
+                    type: "POST",
+                    data: {
+                        _token: "{{ csrf_token() }}",
+                        so_ids: $('#so_id').val(),
+                        store_id: $('#store_id').val(),
+                        store_ids: ($('#store_ids').val() || [])
+                    },
+                    success: function(res) {
+                        if (res && res.success && Array.isArray(res.items)) {
+                            window.availableSOItems = res.items;
+                        }
+                    }
+                });
+            }
 
             function getRowArtNo($row) {
                 return String(
@@ -2173,9 +2317,12 @@
             window.applyOpenOrderArtNoFilter = applyOpenOrderArtNoFilter;
 
             function addInvoiceItem(matchedItem, qty = null, maxQty = null) {
-                if (window.isInvoiceLocked || window.einvoiceStatus === 'generated' || window.isDispatched === 'true') {
+                if (window.isInvoiceLocked) {
                     return;
                 }
+                // if (window.isInvoiceLocked || window.einvoiceStatus === 'generated' || window.isDispatched === 'true') {
+                //     return;
+                // }
                 if (maxQty === null && matchedItem.qty) {
                     maxQty = matchedItem.qty;
                 }
@@ -2242,6 +2389,59 @@
                         rowSku = window.barcodeAliases[rowSku];
                     }
 
+                    var picklistRack = matchedItem.picklist_rack || '';
+                    var availRacks = Array.isArray(matchedItem.available_racks) ? matchedItem.available_racks : [];
+                    var rackHtml = '';
+                    if (picklistRack || availRacks.length > 0) {
+                        var rackOpts = availRacks.map(function(rk) {
+                            var sel = (rk === picklistRack) ? 'selected' : '';
+                            return `<option value="${rk}" ${sel}>${rk}</option>`;
+                        }).join('');
+                        rackOpts += `<option value="Other Rack">Other Rack</option>`;
+                        rackHtml = `
+                            <div class="mt-1 rack-picker-box">
+                                <div class="small text-muted">Picklist Rack: <strong class="text-dark">${picklistRack || '-'}</strong></div>
+                                <input type="hidden" name="items[${index}][picklist_rack]" class="picklist-rack-input" value="${picklistRack}">
+                                <select name="items[${index}][picked_rack]" class="form-select form-select-sm mt-1 picked-rack-select" style="font-size: 0.78rem;">
+                                    ${rackOpts}
+                                </select>
+                                <div class="rack-reason-wrapper mt-1" style="display:none;">
+                                    <input type="text" name="items[${index}][rack_mismatch_reason]" class="form-control form-control-sm border-warning rack-reason-input" placeholder="Reason for different rack *">
+                                </div>
+                            </div>`;
+                    }
+
+                    var expectedSize = String(matchedItem.expected_size || matchedItem.size_name || matchedItem.size_id || '');
+                    var availSizes = Array.isArray(matchedItem.available_sizes) ? matchedItem.available_sizes : [];
+                    if (expectedSize && !availSizes.map(String).includes(expectedSize)) {
+                        availSizes = [expectedSize].concat(availSizes);
+                    }
+                    var sizeHtml = '';
+                    if (availSizes.length > 0) {
+                        var sizeOpts = availSizes.map(function(sz) {
+                            var sel = (String(sz) === expectedSize) ? 'selected' : '';
+                            return `<option value="${sz}" ${sel}>${sz}</option>`;
+                        }).join('');
+                        sizeHtml = `
+                            <div class="size-picker-box">
+                                <div class="small text-muted">Picklist: <strong>${expectedSize || '-'}</strong></div>
+                                <input type="hidden" name="items[${index}][expected_size]" class="expected-size-input" value="${expectedSize}">
+                                <input type="hidden" name="items[${index}][size]" class="size-id" value="${matchedItem.size_id || expectedSize}">
+                                <input type="hidden" name="items[${index}][size_name]" class="size-name" value="${expectedSize}">
+                                <select class="form-select form-select-sm mt-1 picked-size-select" style="font-size: 0.78rem; min-width: 72px;">
+                                    ${sizeOpts}
+                                </select>
+                                <div class="size-reason-wrapper mt-1" style="display:none;">
+                                    <input type="text" name="items[${index}][size_mismatch_reason]" class="form-control form-control-sm border-warning size-reason-input" placeholder="Reason for size mismatch *">
+                                </div>
+                            </div>`;
+                    } else {
+                        sizeHtml = `
+                            <span class="size-text">${expectedSize}</span>
+                            <input type="hidden" name="items[${index}][expected_size]" class="expected-size-input" value="${expectedSize}">
+                            <input type="hidden" name="items[${index}][size]" class="size-id" value="${matchedItem.size_id}">
+                            <input type="hidden" name="items[${index}][size_name]" class="size-name" value="${expectedSize}">`;
+                    }
                     var html = `
                     <tr class="item-row">
                     <td class="s-no text-center">${index + 1}</td>
@@ -2249,6 +2449,7 @@
                         <div class="fw-bold text-dark">${matchedItem.brand_name || ''}</div>
                         ${(matchedItem.item_name && matchedItem.item_name !== matchedItem.brand_name) ? `<div class="small text-muted">${matchedItem.item_name} (${matchedItem.sleeve || ''})</div>` : ''}
                         ${rowSku ? `<div class="small text-primary">Barcode: ${rowSku}</div>` : ''}
+                        ${rackHtml}
                         <input type="hidden" name="items[${index}][brand_id]" class="brand-id" value="${matchedItem.brand_id}">
                         <input type="hidden" name="items[${index}][brand_name]" class="brand-name" value="${matchedItem.brand_name || ''}">
                         <input type="hidden" name="items[${index}][item_id]" class="item-id" value="${matchedItem.item_id || ''}">
@@ -2257,6 +2458,7 @@
                         <input type="hidden" name="items[${index}][sku]" class="sku" value="${rowSku}">
                         <input type="hidden" name="items[${index}][old_sku]" class="old-sku" value="${matchedItem.old_sku || matchedItem.sku || ''}">
                         <input type="hidden" name="items[${index}][stock_entry_item_id]" class="stock-entry-item-id" value="${matchedItem.stock_entry_item_id || ''}">
+                        ${window.buildItemStoreSelectHtml(`items[${index}][store_id]`, matchedItem.store_id || '')}
                         <input type="hidden" name="items[${index}][is_extra]" class="is-extra" value="${matchedItem.is_extra || ''}">
                         <input type="hidden" name="items[${index}][hsn_sac]" class="hsn-sac" value="${matchedItem.hsn_sac || $('#hsn_sac').val() || '62053000'}">
                     </td>
@@ -2276,13 +2478,12 @@
                         <input type="hidden" name="items[${index}][uom_code]" class="uom-code" value="${matchedItem.uom_code}">
                     </td>
                     <td>
-                        <span class="size-text">${matchedItem.size_name || matchedItem.size_id || ''}</span>
-                        <input type="hidden" name="items[${index}][size]" class="size-id" value="${matchedItem.size_id}">
-                        <input type="hidden" name="items[${index}][size_name]" class="size-name" value="${matchedItem.size_name || matchedItem.size_id || ''}">
+                        ${sizeHtml}
                     </td>
                     <td>
                         <div class="form-floating form-floating-outline">
                             <input type="number" step="any" class="form-control qty" name="items[${index}][quantity]" value="${qty}" data-max="${matchedItem.is_open_order == 1 ? '' : (maxQty || '')}" data-stock="${matchedItem.stock_qty !== undefined ? matchedItem.stock_qty : ''}" max="${matchedItem.is_open_order == 1 ? '' : (maxQty || '')}">
+                            <input type="hidden" name="items[${index}][so_max_qty]" value="${matchedItem.is_open_order == 1 ? '' : (maxQty || '')}">
                             <label>Qty *</label>
                         </div>
                         <div class="qty-error text-danger small" style="display:none;"></div>
@@ -2328,6 +2529,55 @@
             } else if (typeof applyOpenOrderArtNoFilter === 'function') {
                 applyOpenOrderArtNoFilter();
             }
+            });
+
+            $(document).on('change', '.picked-rack-select', function() {
+                var $box = $(this).closest('.rack-picker-box');
+                var expectedRack = ($box.find('.picklist-rack-input').val() || '').trim();
+                var selectedRack = ($(this).val() || '').trim();
+                var $reasonWrap = $box.find('.rack-reason-wrapper');
+                var $reasonInput = $box.find('.rack-reason-input');
+
+                if (expectedRack !== '' && selectedRack !== '' && selectedRack.toLowerCase() !== expectedRack.toLowerCase()) {
+                    $reasonWrap.show();
+                    $reasonInput.prop('required', true).focus();
+                } else {
+                    $reasonWrap.hide();
+                    $reasonInput.prop('required', false).val('');
+                }
+            });
+
+            $(document).on('change', '.picked-size-select', function() {
+                var $box = $(this).closest('.size-picker-box');
+                var expectedSize = ($box.find('.expected-size-input').val() || '').trim();
+                var selectedSize = ($(this).val() || '').trim();
+                $box.find('.size-id').val(selectedSize);
+                $box.find('.size-name').val(selectedSize);
+
+                var $reasonWrap = $box.find('.size-reason-wrapper');
+                var $reasonInput = $box.find('.size-reason-input');
+                if (expectedSize !== '' && selectedSize !== '' && selectedSize.toLowerCase() !== expectedSize.toLowerCase()) {
+                    $reasonWrap.show();
+                    $reasonInput.prop('required', true).focus();
+                } else {
+                    $reasonWrap.hide();
+                    $reasonInput.prop('required', false).val('');
+                }
+            });
+
+            $(document).on('input change', '#item-rows .qty', function() {
+                var maxAttr = $(this).attr('data-max');
+                if (maxAttr !== undefined && maxAttr !== '') {
+                    var maxVal = parseFloat(maxAttr);
+                    var curVal = parseFloat($(this).val()) || 0;
+                    var $err = $(this).closest('td').find('.qty-error');
+                    if (!isNaN(maxVal) && curVal > maxVal) {
+                        $(this).val(maxVal);
+                        $err.text('Cannot exceed Picklist qty (' + maxVal + ')').show();
+                    } else {
+                        $err.hide().text('');
+                    }
+                }
             });
 
             $(document).on('click', '.open_delete_row', function() {
@@ -2568,6 +2818,9 @@
 
             updateOpenOrderIndices();
             calculateTotals();
+            if (window.isInvoiceLocked) {
+                return;
+            }
 
             $(document).on('click', '.remove-item', function(e) {
                 e.preventDefault();
@@ -2581,9 +2834,10 @@
                     updateSerialNumbers();
                 }
                 if ($('#item-rows .item-row').length === 0) {
-                    let storeVal = $('#store_id').val();
-                    let isRM = (storeVal == '1' || storeVal == '2');
-                    let cols = isRM ? (storeVal == '1' ? 10 : 9) : 10;
+                    let storeIds = window.getSelectedStoreIds();
+                    let isRM = $('input[name="store_category_group"]:checked').val() === 'rm';
+                    let hasFabric = storeIds.includes('1');
+                    let cols = isRM ? (hasFabric ? 10 : 9) : 10;
                     $('#item-rows').html(
                         `<tr class="item-row"><td colspan="${cols}" class="text-center">No items found</td></tr>`
                     );
@@ -3294,7 +3548,7 @@
 
             $(function() {
                 $('#btn_add_extra_item').click(function() {
-                    if (window.isInvoiceLocked || window.einvoiceStatus === 'generated' || window.isDispatched === 'true') {
+                    if (window.isInvoiceLocked) {
                         Swal.fire('Error',
                             'Cannot modify items. Invoice is locked (E-invoice generated, LR booked or dispatched).',
                             'error');
@@ -3389,7 +3643,7 @@
                     }
                     $.getJSON("{{ url('sales_orders/search-stock-items') }}", {
                         term: codeToSearch,
-                        store_id: $('#store_id').val(),
+                        store_id: window.getSelectedStoreIds().join(','),
                         brand_id: $('#brand_id').val(),
                         include_merged: 1
                     }, function(data) {
@@ -3440,7 +3694,7 @@
                         let sizeParam = ui.item.size ? `&size=${encodeURIComponent(ui.item.size)}` : '';
                         let itemCodeParam = ui.item.id ? `&item_code=${encodeURIComponent(ui.item.id)}` : '';
                         let artNoParam = ui.item.art_no ? `&art_no=${encodeURIComponent(ui.item.art_no)}` : '';
-                        let storeIdVal = $('#store_id').val();
+                        let storeIdVal = window.getSelectedStoreIds().join(',');
                         let storeParam = storeIdVal ? `&store_id=${encodeURIComponent(storeIdVal)}` : '';
                         let brandIdVal = $('#brand_id').val();
                         let brandParam = brandIdVal ? `&brand_id=${encodeURIComponent(brandIdVal)}&include_merged=1` : '';
@@ -3527,7 +3781,7 @@
                     }
 
                     let codeToSearch = val.split('|')[0].trim();
-                    let storeIdVal = $('#store_id').val();
+                    let storeIdVal = window.getSelectedStoreIds().join(',');
                     let storeParam = storeIdVal ? `&store_id=${encodeURIComponent(storeIdVal)}` : '';
                     let brandIdVal = $('#brand_id').val();
                     let brandParam = brandIdVal ? `&brand_id=${encodeURIComponent(brandIdVal)}&include_merged=1` : '';
@@ -3611,7 +3865,10 @@
 
             let size = res.size === null ? "" : res.size;
             let sizeStock = res.size_stock || {};
-            let balance = sizeStock[size] !== undefined ? sizeStock[size] : (res.balance || 0);
+            let storeStockMap = res.store_stock || null;
+            let balance = (storeStockMap && res.store_id && storeStockMap[String(res.store_id)] !== undefined)
+                ? storeStockMap[String(res.store_id)]
+                : (res.balance !== undefined ? res.balance : (sizeStock[size] || 0));
 
             let rowHtml = `
             <tr class="item-row">
@@ -3621,6 +3878,7 @@
                         <label>Stock Item*</label>
                     </div>
                     <input type="hidden" name="items[open_${index}][stock_entry_item_id]" class="stock-entry-item-id" value="${res.stock_entry_item_id || ''}">
+                    ${window.buildItemStoreSelectHtml(`items[open_${index}][store_id]`, res.store_id || '', res.store_stock || null)}
                     <input type="hidden" name="items[open_${index}][item_id]" value="${res.item_id || ''}">
                     <input type="hidden" name="items[open_${index}][brand_cat_id]" value="${res.brand_cat_id || ''}">
                     <input type="hidden" name="items[open_${index}][is_extra]" value="1">
@@ -3664,7 +3922,7 @@
                 </td>
                 <td>
                     <div class="form-floating form-floating-outline">
-                        <input type="number" name="items[open_${index}][quantity]" class="form-control qty-input open-qty" value="${qty}" data-original-qty="${qty}" min="0">
+                        <input type="number" name="items[open_${index}][quantity]" class="form-control qty-input open-qty" value="${qty}" data-original-qty="${qty}" data-stock="${Math.max(0, parseFloat(balance))}" min="0">
                     </div>
                     <div class="stock-info-wrapper mt-1">
                         <small class="stock-label text-muted">Stock: <span class="available-stock-display">${Math.max(0, parseFloat(balance)).toFixed(2)}</span></small>
@@ -3826,10 +4084,129 @@
             }
         });
 
+        window.getSelectedStoreIds = function() {
+            var val = $('#store_id').val();
+            if (Array.isArray(val)) {
+                return val.map(String).filter(Boolean);
+            }
+            return val ? [String(val)] : [];
+        };
+
+        window.getSelectedStoreText = function() {
+            return $('#store_id option:selected').map(function() {
+                return ($(this).text() || '').trim();
+            }).get().join(', ').toUpperCase();
+        };
+
+        window.buildItemStoreSelectHtml = function(inputName, preferredStoreId, storeStockMap) {
+            let selectedOpts = $('#store_id option:selected').map(function() {
+                return { id: String($(this).val()), text: $(this).text().trim() };
+            }).get();
+            let hasStockMap = storeStockMap && typeof storeStockMap === 'object' && Object.keys(storeStockMap).length > 0;
+            let chosenId = preferredStoreId ? String(preferredStoreId) : (selectedOpts[0] ? selectedOpts[0].id : '');
+            if (hasStockMap) {
+                let firstWithStock = selectedOpts.find(o => parseFloat(storeStockMap[o.id] ?? 0) > 0);
+                if ((!chosenId || parseFloat(storeStockMap[chosenId] ?? 0) <= 0) && firstWithStock) {
+                    chosenId = firstWithStock.id;
+                }
+            } else if (selectedOpts.length && !selectedOpts.some(o => o.id === chosenId)) {
+                chosenId = selectedOpts[0].id;
+            }
+            let anyPositive = hasStockMap && selectedOpts.some(o => parseFloat(storeStockMap[o.id] ?? 0) > 0);
+            let optionsHtml = selectedOpts.map(o => {
+                if (hasStockMap) {
+                    let sQty = parseFloat(storeStockMap[o.id] ?? 0);
+                    let isDisabled = anyPositive && sQty <= 0 ? 'disabled' : '';
+                    return `<option value="${o.id}" data-stock="${sQty}" ${o.id === chosenId ? 'selected' : ''} ${isDisabled}>${o.text} (${sQty})</option>`;
+                }
+                return `<option value="${o.id}" ${o.id === chosenId ? 'selected' : ''}>${o.text}</option>`;
+            }).join('');
+            let hideStyle = selectedOpts.length > 1 ? '' : 'display:none;';
+            return `<select name="${inputName}" class="form-select form-select-sm mt-1 item-store-select" style="${hideStyle}">${optionsHtml}</select>`;
+        };
+
+        $(document).on('change', '.item-store-select', function() {
+            let $sel = $(this);
+            let $opt = $sel.find('option:selected');
+            let stockAttr = $opt.attr('data-stock');
+            if (stockAttr !== undefined && stockAttr !== '') {
+                let newStock = parseFloat(stockAttr) || 0;
+                let $row = $sel.closest('tr');
+                $row.find('.available-stock-display').text(newStock.toFixed(2));
+                $row.find('.qty-input, .qty').attr('data-stock', newStock).trigger('input');
+            }
+        });
+
+        window.syncAllItemStoreSelects = function() {
+            let selectedOpts = $('#store_id option:selected').map(function() {
+                return { id: String($(this).val()), text: $(this).text().trim() };
+            }).get();
+            $('.item-store-select').each(function() {
+                let $sel = $(this);
+                let prevVal = String($sel.val() || '');
+                $sel.empty();
+                selectedOpts.forEach(function(o) {
+                    $sel.append(new Option(o.text, o.id, o.id === prevVal, o.id === prevVal));
+                });
+                if (!selectedOpts.some(o => o.id === prevVal) && selectedOpts[0]) {
+                    $sel.val(selectedOpts[0].id);
+                }
+                if (selectedOpts.length > 1) {
+                    $sel.show();
+                } else {
+                    $sel.hide();
+                }
+            });
+        };
+
         let originalBrandId = "{{ isset($invoice) ? $invoice->brand_id : '' }}";
         let originalStoreId = "{{ isset($invoice) ? $invoice->store_id : '' }}";
+        let originalStoreIds = @json(isset($invoice) ? $invoice->effective_store_ids : []);
         let originalInvNo = "{{ isset($invoice) ? $invoice->inv_no : '' }}";
         let originalInvDate = "{{ isset($invoice) ? $invoice->inv_date->format('d-m-Y') : '' }}";
+
+        const allStoreOptionsCache = $('#store_id option').map(function() {
+            return {
+                id: $(this).val(),
+                text: $(this).text(),
+                group: $(this).attr('data-group') || 'fg'
+            };
+        }).get();
+
+        function filterStoreOptionsByGroup(group, preselectIds) {
+            let $select = $('#store_id');
+            let targetIds = Array.isArray(preselectIds) ? preselectIds.map(String) : [];
+            $select.empty();
+            let groupOpts = allStoreOptionsCache.filter(opt => opt.group === group);
+            // Append preselected options first in exact priority order, then remaining options
+            targetIds.forEach(function(tid) {
+                let opt = groupOpts.find(o => String(o.id) === tid);
+                if (opt) {
+                    let $opt = new Option(opt.text, opt.id, true, true);
+                    $($opt).attr('data-group', opt.group);
+                    $select.append($opt);
+                }
+            });
+            groupOpts.forEach(function(opt) {
+                if (!targetIds.includes(String(opt.id))) {
+                    let $opt = new Option(opt.text, opt.id, false, false);
+                    $($opt).attr('data-group', opt.group);
+                    $select.append($opt);
+                }
+            });
+            if ($select.val() === null || $select.val().length === 0) {
+                let firstVal = $select.find('option:first').val();
+                if (group === 'fg' && $select.find('option[value="3"]').length) {
+                    firstVal = '3';
+                }
+                if (firstVal) {
+                    $select.val([firstVal]);
+                }
+            }
+            $select.trigger('change.select2');
+            let curIds = window.getSelectedStoreIds();
+            $('#primary_store_id').val(curIds[0] || '');
+        }
 
         function getFinancialYearStart(dateStr) {
             if (!dateStr) return null;
@@ -3849,13 +4226,22 @@
             $('#is_manual_inv_no').val('1');
         });
 
+        let invoiceNoAjaxRequest = null;
+
         function updateInvoiceNo() {
-            let storeId = $('#store_id').val();
+            if (invoiceNoAjaxRequest && invoiceNoAjaxRequest.readyState !== 4) {
+                invoiceNoAjaxRequest.abort();
+                invoiceNoAjaxRequest = null;
+            }
+
+            let storeIds = window.getSelectedStoreIds();
+            let storeId = storeIds[0] || '';
             let brandId = $('#brand_id').val();
             let invDate = $('input[name="inv_date"]').val();
-            let storeText = ($('#store_id option:selected').text() || '').toUpperCase();
+            let storeText = window.getSelectedStoreText();
 
-            let isRM = (storeText.includes('FABRIC') || storeText.includes('ACCESSORIES') || storeText.includes('SCRAP') || storeId == '1' || storeId == '2');
+            let isRM = ($('input[name="store_category_group"]:checked').val() === 'rm')
+                || (storeText.includes('FABRIC') || storeText.includes('ACCESSORIES') || storeText.includes('SCRAP') || storeIds.includes('1') || storeIds.includes('2'));
             if (isRM) {
                 if (!invDate) {
                     $('#inv_no').val('');
@@ -3868,16 +4254,17 @@
                 }
             }
 
-            if (originalInvNo && ((isRM && storeId == originalStoreId) || (!isRM && brandId == originalBrandId)) && getFinancialYearStart(invDate) === getFinancialYearStart(originalInvDate)) {
+            if (originalInvNo && ((isRM && storeIds.includes(String(originalStoreId))) || (!isRM && brandId == originalBrandId)) && getFinancialYearStart(invDate) === getFinancialYearStart(originalInvDate)) {
                 $('#inv_no').val(originalInvNo);
                 return;
             }
 
-            $.ajax({
+            invoiceNoAjaxRequest = $.ajax({
                 url: '{{ url('sales_invoices/get_next_invoice_no') }}',
                 method: 'GET',
                 data: {
                     store_id: storeId,
+                    store_ids: storeIds,
                     store_name: storeText,
                     brand_id: brandId,
                     inv_date: invDate
@@ -3890,8 +4277,10 @@
                         console.error(response.message);
                     }
                 },
-                error: function(xhr) {
-                    console.error('AJAX error fetching invoice number');
+                error: function(xhr, status) {
+                    if (status !== 'abort') {
+                        console.error('AJAX error fetching invoice number');
+                    }
                 }
             });
         }
@@ -3959,16 +4348,18 @@
                         .appendTo(ul);
                 }
                 let raw = item.rawItem;
-                let storeId = $('#store_id').val();
-                let storeText = ($('#store_id option:selected').text() || '').toUpperCase();
-                let isScrap = (storeId == '15' || storeText.includes('SCRAP'));
-                let styleBadge = (storeId == '1' && raw.style_name) ? `<span class="badge bg-label-info ms-1 small" style="font-size: 11px;">Style: ${raw.style_name}</span>` : '';
+                let storeIds = window.getSelectedStoreIds();
+                let storeText = window.getSelectedStoreText();
+                let isScrap = (storeIds.length === 1 && (storeIds.includes('15') || storeText.includes('SCRAP')));
+                let styleBadge = (raw.style_name && (raw.store_id == 1 || storeIds.includes('1'))) ? `<span class="badge bg-label-info ms-1 small" style="font-size: 11px;">Style: ${raw.style_name}</span>` : '';
+                let storeBadge = (storeIds.length > 1 && raw.store_name) ? `<span class="badge bg-label-primary ms-1 small" style="font-size: 11px;">${raw.store_name}</span>` : '';
                 let hasArt = !isScrap && raw.art_no && raw.art_no !== '-' && raw.art_no.trim() !== '';
                 let artBadge = hasArt ? `<span class="badge bg-label-secondary ms-1 small" style="font-size: 11px;">Art: ${raw.art_no}</span>` : '';
                 let html = `
                     <div class="d-flex justify-content-between align-items-center">
                         <div>
                             <strong class="text-dark">${raw.item_name || 'Raw Material'}</strong>
+                            ${storeBadge}
                             ${styleBadge}
                             ${artBadge}
                         </div>
@@ -3983,17 +4374,19 @@
             $input.off('focus.stock_ac click.stock_ac');
         }
 
-        function loadStoreStockItems(storeId) {
-            let storeText = ($('#store_id option:selected').text() || '').toUpperCase();
-            let isAllowed = (storeText.includes('FABRIC') || storeText.includes('ACCESSORIES') || storeText.includes('SCRAP') || storeId == '1' || storeId == '2');
-            if (!storeId || !isAllowed) {
+        function loadStoreStockItems(storeIdsInput) {
+            let storeIds = Array.isArray(storeIdsInput) ? storeIdsInput : window.getSelectedStoreIds();
+            let storeText = window.getSelectedStoreText();
+            let isAllowed = ($('input[name="store_category_group"]:checked').val() === 'rm')
+                || (storeText.includes('FABRIC') || storeText.includes('ACCESSORIES') || storeText.includes('SCRAP') || storeIds.includes('1') || storeIds.includes('2'));
+            if (!storeIds.length || !isAllowed) {
                 window.availableStoreStockItems = [];
                 return;
             }
             $.ajax({
                 url: '{{ url('sales_invoices/get-store-stock-items') }}',
                 method: 'GET',
-                data: { store_id: storeId, store_name: storeText },
+                data: { store_id: storeIds[0], store_ids: storeIds, store_name: storeText },
                 success: function(response) {
                     if (response.success) {
                         window.availableStoreStockItems = response.data || [];
@@ -4037,25 +4430,30 @@
                     index = 0;
                 }
 
-                let storeId = $('#store_id').val();
+                let storeIds = window.getSelectedStoreIds();
+                let itemStoreId = matchedItem.store_id || storeIds[0] || '';
+                let hasFabric = storeIds.includes('1');
+                let onlyScrap = (storeIds.length === 1 && (storeIds.includes('15') || window.getSelectedStoreText().includes('SCRAP')));
+                let storeTag = (storeIds.length > 1 && matchedItem.store_name) ? `<span class="badge bg-label-primary ms-1" style="font-size: 10px;">${matchedItem.store_name}</span>` : '';
                 let rateVal = parseFloat(matchedItem.rate || 0);
                 let html = `
                 <tr class="item-row rm-item-row">
                     <td class="s-no text-center">${index + 1}</td>
                     <td>
-                        <div class="fw-bold text-dark">${matchedItem.item_name || 'Raw Material'}</div>
+                        <div class="fw-bold text-dark">${matchedItem.item_name || 'Raw Material'} ${storeTag}</div>
                         <input type="hidden" class="invoice-item-db-id" name="items[${index}][id]" value="">
                         <input type="hidden" name="items[${index}][stock_entry_item_id]" class="stock-entry-item-id" value="${matchedItem.stock_entry_item_id}">
+                        <input type="hidden" name="items[${index}][store_id]" class="item-store-id" value="${itemStoreId}">
                         <input type="hidden" name="items[${index}][item_name]" class="item-name" value="${matchedItem.item_name || ''}">
                         <input type="hidden" name="items[${index}][brand_name]" class="brand-name" value="${matchedItem.item_name || ''}">
                         <input type="hidden" name="items[${index}][stock_qty]" class="stock-qty" value="${matchedItem.available_qty}">
                     </td>
-                    <td class="rm-style-col" style="${storeId == '1' ? '' : 'display: none;'}">
+                    <td class="rm-style-col" style="${hasFabric ? '' : 'display: none;'}">
                         <span class="style-text">${matchedItem.style_name || '-'}</span>
                         <input type="hidden" name="items[${index}][style_id]" class="style-id" value="${matchedItem.style_id || ''}">
                         <input type="hidden" name="items[${index}][style_name]" class="style-name" value="${matchedItem.style_name || ''}">
                     </td>
-                    <td class="rm-art-col" style="${(storeId == '15' || ($('#store_id option:selected').text() || '').toUpperCase().includes('SCRAP')) ? 'display: none;' : ''}">
+                    <td class="rm-art-col" style="${onlyScrap ? 'display: none;' : ''}">
                         <span class="art-no-text">${matchedItem.art_no || '-'}</span>
                         <input type="hidden" name="items[${index}][art_no]" class="art-no" value="${matchedItem.art_no || ''}">
                     </td>
@@ -4102,11 +4500,12 @@
         }
 
         function applyStoreMode(isInit) {
-            let storeId = $('#store_id').val();
-            let storeText = ($('#store_id option:selected').text() || '').toUpperCase();
-            let isRM = (storeText.includes('FABRIC') || storeText.includes('ACCESSORIES') || storeText.includes('SCRAP') || storeId == '1' || storeId == '2');
-            let isScrap = storeText.includes('SCRAP');
-            let isFabric = storeText.includes('FABRIC') || storeId == '1';
+            let storeIds = window.getSelectedStoreIds();
+            let storeText = window.getSelectedStoreText();
+            let activeGroup = $('input[name="store_category_group"]:checked').val();
+            let isRM = (activeGroup === 'rm') || (storeText.includes('FABRIC') || storeText.includes('ACCESSORIES') || storeText.includes('SCRAP') || storeIds.includes('1') || storeIds.includes('2'));
+            let isOnlyScrap = (storeIds.length === 1 && (storeText.includes('SCRAP') || storeIds.includes('15')));
+            let isFabric = storeText.includes('FABRIC') || storeIds.includes('1');
 
             if (isRM) {
                 $('#agent_container').hide();
@@ -4139,13 +4538,13 @@
                     $('.rm-style-col').hide();
                 }
 
-                if (isScrap) {
+                if (isOnlyScrap) {
                     $('.rm-art-col').hide();
                 } else {
                     $('.rm-art-col').show();
                 }
 
-                loadStoreStockItems(storeId);
+                loadStoreStockItems(storeIds);
                 updateInvoiceNo();
             } else {
                 $('#hsn_container').show();
@@ -4171,19 +4570,36 @@
             }
         }
 
-        let previousStoreIsRM = (function() {
-            let sId = $('#store_id').val();
-            let sText = ($('#store_id option:selected').text() || '').toUpperCase();
-            return (sText.includes('FABRIC') || sText.includes('ACCESSORIES') || sText.includes('SCRAP') || sId == '1' || sId == '2');
-        })();
+        let previousStoreIsRM = ($('input[name="store_category_group"]:checked').val() === 'rm');
+
+        filterStoreOptionsByGroup(
+            previousStoreIsRM ? 'rm' : 'fg',
+            @json($selectedStoreIds)
+        );
+
+        $('input[name="store_category_group"]').on('change', function() {
+            let newGroup = $(this).val();
+            filterStoreOptionsByGroup(newGroup, []);
+            $('#store_id').trigger('change');
+        });
+
+        $('#store_id').on('select2:select', function(e) {
+            var element = e.params.data.element;
+            var $element = $(element);
+            $element.detach();
+            $(this).append($element);
+            $(this).trigger('change.select2');
+        });
 
         $('#store_id').on('change', function() {
-            let newStoreId = $(this).val();
-            let storeText = ($(this).find('option:selected').text() || '').toUpperCase();
-            let isRM = (storeText.includes('FABRIC') || storeText.includes('ACCESSORIES') || storeText.includes('SCRAP') || newStoreId == '1' || newStoreId == '2');
+            let storeIds = window.getSelectedStoreIds();
+            $('#primary_store_id').val(storeIds[0] || '');
+            let storeText = window.getSelectedStoreText();
+            let isRM = ($('input[name="store_category_group"]:checked').val() === 'rm')
+                || (storeText.includes('FABRIC') || storeText.includes('ACCESSORIES') || storeText.includes('SCRAP') || storeIds.includes('1') || storeIds.includes('2'));
 
-            // Only clear items when switching to/from Raw Material / Scrap stores; keep FG/Assorted/Damaged items intact
-            if (isRM || previousStoreIsRM) {
+            // Only clear items when switching between Finished Goods and Raw Material / Scrap groups
+            if (isRM !== previousStoreIsRM) {
                 $('#item-rows').empty();
                 $('#open-order-item-rows tbody').empty();
                 $('#store_stock_search_input').val('');
@@ -4207,6 +4623,10 @@
                 calculateTotals();
             }
 
+            if (typeof window.syncAllItemStoreSelects === 'function') {
+                window.syncAllItemStoreSelects();
+            }
+
             applyStoreMode(false);
         });
 
@@ -4227,43 +4647,11 @@
         }
 
         $(function() {
-            if (window.isInvoiceLocked || window.einvoiceStatus === 'generated' || window.isDispatched === 'true') {
-                var allowedFieldNames = [
-                    'signature_file',
-                    'attachment_file',
-                    'notes',
-                    'transport_mode',
-                    'transporter_name',
-                    'transporter_id',
-                    'vehicle_no',
-                    'veh_type',
-                    'transport_distance',
-                    'tran_doc_date',
-                    'show_fields[]',
-                    'delivery_show_fields[]'
-                ];
-                var allowedIds = [
-                    'signature_file',
-                    'attachment_file',
-                    'notes',
-                    'transport_mode',
-                    'transporter_name',
-                    'transporter_id',
-                    'vehicle_no',
-                    'veh_type',
-                    'transport_distance',
-                    'tran_doc_date'
-                ];
+            if (window.isInvoiceLocked) {
 
                 $('form.common-form input, form.common-form select, form.common-form textarea').each(function() {
                     var $el = $(this);
                     var nameAttr = $el.attr('name');
-                    var idAttr = $el.attr('id');
-
-                    // Keep Signature, Attachments, Notes, and Transport/E-Way bill details editable
-                    if (allowedFieldNames.indexOf(nameAttr) !== -1 || allowedIds.indexOf(idAttr) !== -1) {
-                        return;
-                    }
 
                     if ($el.attr('type') === 'hidden' && (nameAttr === '_token' || nameAttr ===
                         '_method')) {
@@ -4295,12 +4683,12 @@
                 });
 
                 $('input').each(function() {
-                    if (this.name !== 'tran_doc_date' && this.id !== 'bottom_tran_doc_date' && this._flatpickr) {
+                    if (this._flatpickr) {
                         this._flatpickr.destroy();
                     }
                 });
 
-                $('#btn_add_extra_item, #open_camera, #open_order_camera, .remove-item').hide();
+                  $('#btn_add_extra_item, #open_camera, #open_order_camera, .remove-item, form.common-form button[type="submit"], form.common-form input[type="submit"]').hide();
             }
 
             $('form.common-form').on('submit', function() {

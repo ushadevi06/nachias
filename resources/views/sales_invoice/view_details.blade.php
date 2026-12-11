@@ -392,7 +392,31 @@
                                             @endif
                                         </thead>
                                         <tbody>
-                                            @foreach($invoice->items as $index => $item)
+                                            @php
+                                                $sortedInvoiceItems = !$isRawMaterial
+                                                    ? $invoice->items->sortBy(fn($i) => !empty($i->is_extra) ? 1 : 0)->values()
+                                                    : $invoice->items;
+                                                $hasPicklistSection = !$isRawMaterial && $sortedInvoiceItems->contains(fn($i) => empty($i->is_extra));
+                                                $hasOpenOrderSection = !$isRawMaterial && $sortedInvoiceItems->contains(fn($i) => !empty($i->is_extra));
+                                                $picklistHeaderShown = false;
+                                                $openOrderHeaderShown = false;
+                                            @endphp
+                                            @foreach($sortedInvoiceItems as $index => $item)
+                                                @if(!$isRawMaterial && empty($item->is_extra) && !$picklistHeaderShown)
+                                                    @php $picklistHeaderShown = true; @endphp
+                                                    <tr class="table-primary">
+                                                        <td colspan="10" class="fw-bold py-2 text-primary">
+                                                            <i class="ri ri-list-check-2 me-1"></i> Picklist Items
+                                                        </td>
+                                                    </tr>
+                                                @elseif(!$isRawMaterial && !empty($item->is_extra) && !$openOrderHeaderShown)
+                                                    @php $openOrderHeaderShown = true; @endphp
+                                                    <tr class="table-info">
+                                                        <td colspan="10" class="fw-bold py-2 text-info">
+                                                            <i class="ri ri-add-circle-line me-1"></i> Open Order Items
+                                                        </td>
+                                                    </tr>
+                                                @endif
                                                 @php
                                                     $brandName = '';
                                                     $itemName = '';
@@ -525,7 +549,14 @@
                                                     <tr>
                                                         <td>{{ $index + 1 }}</td>
                                                         <td>
-                                                            <div class="fw-bold">{{ $brandName ?: '-' }}</div>
+                                                            <div class="d-flex align-items-center gap-2">
+                                                                <span class="fw-bold">{{ $brandName ?: '-' }}</span>
+                                                                @if(!empty($item->is_extra))
+                                                                    <span class="badge bg-label-info" style="font-size: 10px;">Open Order</span>
+                                                                @else
+                                                                    <span class="badge bg-label-primary" style="font-size: 10px;">Picklist</span>
+                                                                @endif
+                                                            </div>
                                                             @if(!empty($itemName) && $itemName !== $brandName)
                                                                 <div class="small text-muted">{{ $itemName }} {{ $sleeveType ? '(' . $sleeveType . ')' : '' }}</div>
                                                             @elseif(!empty($sleeveType))
@@ -534,11 +565,30 @@
                                                             @if(!empty($item->sku))
                                                                 <div class="small text-primary" style="font-size: 11px;">Barcode: {{ $item->sku }}</div>
                                                             @endif
+                                                            @if(!empty($item->picklist_rack) || !empty($item->picked_rack))
+                                                                <div class="small text-muted" style="font-size: 11px;">
+                                                                    Rack: <strong>{{ $item->picked_rack ?: $item->picklist_rack }}</strong>
+                                                                    @if(!empty($item->picklist_rack) && !empty($item->picked_rack) && strcasecmp($item->picklist_rack, $item->picked_rack) !== 0)
+                                                                        <span class="text-warning">(Picklist: {{ $item->picklist_rack }})</span>
+                                                                    @endif
+                                                                </div>
+                                                            @endif
+                                                            @if(!empty($item->rack_mismatch_reason))
+                                                                <div class="small text-danger" style="font-size: 11px;">Rack Reason: {{ $item->rack_mismatch_reason }}</div>
+                                                            @endif
                                                         </td>
                                                         <td>{{ $item->api_color ?: ($item->color ? $item->color->color_name : '-') }}</td>
                                                         <td>{{ $displayArtNo ?? '-' }}</td>
                                                         <td>{{ $uomDisplay }}</td>
-                                                        <td>{{ $item->sizeRatio ? $item->sizeRatio->size : ($item->size ?? '-') }}</td>
+                                                        <td>
+                                                            {{ $item->sizeRatio ? $item->sizeRatio->size : ($item->size ?? '-') }}
+                                                            @if(!empty($item->expected_size) && !empty($item->size) && strcasecmp($item->expected_size, $item->size) !== 0)
+                                                                <div class="small text-warning" style="font-size: 11px;">Picklist: {{ $item->expected_size }}</div>
+                                                            @endif
+                                                            @if(!empty($item->size_mismatch_reason))
+                                                                <div class="small text-danger" style="font-size: 11px;">Reason: {{ $item->size_mismatch_reason }}</div>
+                                                            @endif
+                                                        </td>
                                                         <td class="text-end">{{ number_format($item->quantity, 2) }}</td>
                                                         <td class="text-end">₹{{ number_format($item->mrp ?? 0, 2) }}</td>
                                                         <td class="text-end">₹{{ number_format($item->rate ?? 0, 2) }}</td>

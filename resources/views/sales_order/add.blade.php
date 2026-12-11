@@ -385,7 +385,8 @@
                                         @endforeach
                                     @elseif(!empty($soItemsJson))
                                     @elseif(isset($salesOrder) && $salesOrder->items->count() > 0)
-                                        @foreach($salesOrder->items as $index => $item) 
+                                        @foreach($salesOrder->items as $index => $item)
+                                            @if((float)($item->qty ?? 0) <= 0) @continue @endif
                                             <tr class="item-row">
                                                 <td>
                                                     <div class="form-floating form-floating-outline">

@@ -158,6 +158,176 @@
                 $('#imageModal').modal('show');
             }
         });
+
+        // Global Fixed Table Header on Page Scroll for All Reports & DataTables
+        function getNavbarOffset() {
+            var offset = 0;
+            var $navbar = $('#layout-navbar');
+            var $menu = $('#layout-menu');
+            if ($navbar.length && $navbar.is(':visible')) {
+                offset += $navbar.outerHeight();
+            }
+            if ($menu.length && $menu.is(':visible')) {
+                offset += $menu.outerHeight();
+            }
+            return offset > 0 ? offset : 118;
+        }
+
+        function removeFixedHeader($table) {
+            var $wrap = $table.data('fixedHeaderWrap');
+            if ($wrap && $wrap.length) {
+                $wrap.remove();
+                $table.removeData('fixedHeaderWrap');
+            }
+        }
+
+        function clearAllFixedHeaders() {
+            $('.global-fixed-thead-wrap').remove();
+            $('table').each(function() {
+                $(this).removeData('fixedHeaderWrap');
+            });
+        }
+
+        function syncFixedHeaderWidths($table, $wrap) {
+            var $origThead = $table.find('> thead');
+            var $cloneThead = $wrap.find('thead');
+            var $origCells = $origThead.find('th, td');
+            var $cloneCells = $cloneThead.find('th, td');
+
+            var tableRect = $table[0].getBoundingClientRect();
+            $wrap.find('table').css({
+                'width': tableRect.width + 'px',
+                'min-width': tableRect.width + 'px'
+            });
+
+            $origCells.each(function(idx) {
+                var w = this.getBoundingClientRect().width;
+                $cloneCells.eq(idx).css({
+                    'width': w + 'px',
+                    'min-width': w + 'px',
+                    'max-width': w + 'px',
+                    'box-sizing': 'border-box'
+                });
+            });
+        }
+
+        function handleStickyTableHeaders() {
+            var scrollTop = $(window).scrollTop();
+            var navbarOffset = getNavbarOffset();
+            var $activeTables = $('.tab-pane.active:visible table, .tab-pane.show:visible table, .card-datatable:visible table, table.datatables-products:visible, .table-responsive:visible > table').not('.modal table, .global-fixed-thead-wrap table');
+
+            $activeTables.each(function() {
+                var $table = $(this);
+                if (!$table.is(':visible')) {
+                    removeFixedHeader($table);
+                    return;
+                }
+
+                var $resp = $table.closest('.table-responsive');
+                if ($resp.length && $resp.css('max-height') !== 'none' && ($resp.css('overflow-y') === 'auto' || $resp.css('overflow-y') === 'scroll')) {
+                    removeFixedHeader($table);
+                    return;
+                }
+
+                var $thead = $table.find('> thead');
+                if (!$thead.length) return;
+
+                var tableOffset = $table.offset();
+                if (!tableOffset) return;
+
+                var tableTop = tableOffset.top;
+                var tableHeight = $table.outerHeight();
+                var theadHeight = $thead.outerHeight();
+                var triggerTop = scrollTop + navbarOffset;
+                var shouldFix = (triggerTop > tableTop) && (triggerTop < (tableTop + tableHeight - theadHeight - 30));
+
+                if (!shouldFix) {
+                    removeFixedHeader($table);
+                    return;
+                }
+
+                var containerEl = $resp.length ? $resp[0] : $table[0];
+                var containerRect = containerEl.getBoundingClientRect();
+                var scrollLeft = $resp.length ? $resp.scrollLeft() : 0;
+
+                var $wrap = $table.data('fixedHeaderWrap');
+                if (!$wrap || !$wrap.length) {
+                    var tableClasses = ($table.attr('class') || '').replace(/\bdatatables-products\b/g, '');
+                    var $cloneTable = $('<table>').addClass(tableClasses).css({
+                        'margin': 0,
+                        'table-layout': 'fixed',
+                        'border-collapse': $table.css('border-collapse')
+                    });
+
+                    var $clonedThead = $thead.clone(false);
+                    $clonedThead.find('th, td').css({
+                        'background-color': '#f1f5f9'
+                    });
+
+                    // Forward header clicks (e.g. DataTables sorting) to original header
+                    $clonedThead.on('click', 'th, td', function() {
+                        var idx = $clonedThead.find('th, td').index(this);
+                        $thead.find('th, td').eq(idx).trigger('click');
+                    });
+
+                    $cloneTable.append($clonedThead);
+
+                    $wrap = $('<div class="global-fixed-thead-wrap"></div>').css({
+                        'position': 'fixed',
+                        'top': navbarOffset + 'px',
+                        'left': containerRect.left + 'px',
+                        'width': containerRect.width + 'px',
+                        'overflow': 'hidden',
+                        'z-index': 1030,
+                        'background-color': '#f1f5f9',
+                        'box-shadow': '0 2px 6px rgba(0,0,0,0.1)'
+                    }).append($cloneTable);
+
+                    $('body').append($wrap);
+                    $table.data('fixedHeaderWrap', $wrap);
+                    syncFixedHeaderWidths($table, $wrap);
+
+                    if ($resp.length && !$resp.data('fixedScrollBound')) {
+                        $resp.data('fixedScrollBound', true);
+                        $resp.on('scroll.globalFixedScroll', function() {
+                            var $w = $table.data('fixedHeaderWrap');
+                            if ($w && $w.length) {
+                                $w.find('table').css('transform', 'translateX(-' + $(this).scrollLeft() + 'px)');
+                            }
+                        });
+                    }
+                } else {
+                    $wrap.css({
+                        'top': navbarOffset + 'px',
+                        'left': containerRect.left + 'px',
+                        'width': containerRect.width + 'px'
+                    });
+                }
+
+                $wrap.find('table').css('transform', 'translateX(-' + scrollLeft + 'px)');
+            });
+        }
+
+        var globalStickyTicking = false;
+        $(window).on('scroll.globalStickyHeader', function() {
+            if (!globalStickyTicking) {
+                window.requestAnimationFrame(function() {
+                    handleStickyTableHeaders();
+                    globalStickyTicking = false;
+                });
+                globalStickyTicking = true;
+            }
+        });
+
+        $(window).on('resize.globalStickyHeader', function() {
+            clearAllFixedHeaders();
+            handleStickyTableHeaders();
+        });
+
+        $(document).on('shown.bs.tab change draw.dt', function() {
+            clearAllFixedHeaders();
+            setTimeout(handleStickyTableHeaders, 120);
+        });
     });
 </script>
 <div class="modal fade" id="imageModal" tabindex="-1" aria-hidden="true">

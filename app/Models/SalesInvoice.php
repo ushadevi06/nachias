@@ -398,14 +398,19 @@ class SalesInvoice extends Model
      */
     public function getIsBookedAttribute()
     {
-        if ($this->relationLoaded('transportBookings')) {
-            return $this->transportBookings->contains(function ($tb) {
-                return $tb->status === 'Booked' || !empty($tb->lr_no);
-            }) || !empty($this->lr_no);
+        $bookings = $this->relationLoaded('transportBookings')
+            ? $this->transportBookings
+            : $this->transportBookings()->get();
+
+        if ($bookings->isNotEmpty()) {
+            return $bookings->contains(function ($tb) {
+                $lr = trim((string) ($tb->lr_no ?? ''));
+                return $tb->status === 'Booked' || ($lr !== '' && $lr !== '-');
+            });
         }
-        return $this->transportBookings()->where(function ($q) {
-            $q->where('status', 'Booked')->orWhereNotNull('lr_no');
-        })->exists() || !empty($this->lr_no);
+
+        $invLr = trim((string) ($this->lr_no ?? ''));
+        return $invLr !== '' && $invLr !== '-';
     }
 
     /**

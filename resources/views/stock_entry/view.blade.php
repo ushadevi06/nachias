@@ -72,8 +72,8 @@
                                         </a>
                                     </li>
                                     <li>
-                                        <a href="{{ route('stock_entries.location_assorted_view') }}" class="dropdown-item d-flex align-items-center py-2" id="location-assorted-btn">
-                                            <i class="ri-arrow-left-right-line me-2 text-info"></i> Location to Assorted
+                                        <a href="{{ route('stock_movements.index') }}" class="dropdown-item d-flex align-items-center py-2" id="stock-movement-btn">
+                                            <i class="ri-arrow-left-right-line me-2 text-info"></i> Stock Movement
                                         </a>
                                     </li>
                                 </ul>

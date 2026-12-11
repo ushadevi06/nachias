@@ -751,6 +751,10 @@ class SalesOrderController extends Controller
         $soItemsJson = [];
         if ($id && $salesOrder && $salesOrder->items->count() > 50 && !old('items')) {
             foreach ($salesOrder->items as $soItem) {
+                $qtyVal = (float)($soItem->qty ?? 0);
+                if ($qtyVal <= 0) {
+                    continue;
+                }
                 if ($soItem->stockEntryItem) {
                     $itemFinishedCode = $soItem->stockEntryItem->finished_item_code;
                 } elseif (!empty($soItem->item_name)) {
@@ -765,7 +769,6 @@ class SalesOrderController extends Controller
                 } elseif (!empty($itemFinishedCode)) {
                     $availStock = $itemAvailableStockMap['code:' . $itemFinishedCode . '|' . $szKey] ?? 0;
                 }
-                $qtyVal = (float)($soItem->qty ?? 0);
                 $rateVal = (float)($soItem->rate ?? 0);
                 $soItemsJson[] = [
                     'finished_code' => (string)$itemFinishedCode,
@@ -1201,6 +1204,45 @@ class SalesOrderController extends Controller
             }
         }
 
+        // Check Job Cards started per art_no (if a Job Card exists, production has started -> WIP)
+        $jobCardArtNos = [];
+        if (!empty($artNos)) {
+            $jcArtRows = DB::table('job_card_fabric_details')
+                ->join('job_card_entries', 'job_card_fabric_details.job_card_entry_id', '=', 'job_card_entries.id')
+                ->whereNull('job_card_entries.deleted_at')
+                ->where(function ($q) use ($artNos) {
+                    $q->whereIn('job_card_fabric_details.art_no', $artNos)
+                      ->orWhereIn('job_card_fabric_details.fg_art_no', $artNos);
+                })
+                ->select('job_card_fabric_details.art_no', 'job_card_fabric_details.fg_art_no')
+                ->get();
+            foreach ($jcArtRows as $jr) {
+                if (!empty($jr->art_no)) {
+                    $jobCardArtNos[strtoupper(trim((string) $jr->art_no))] = true;
+                }
+                if (!empty($jr->fg_art_no)) {
+                    $jobCardArtNos[strtoupper(trim((string) $jr->fg_art_no))] = true;
+                }
+            }
+        }
+
+        // Check Raw Material stock per art_no (production not started yet -> Fabric)
+        $rawMaterialArtNos = [];
+        if (!empty($artNos)) {
+            $rmArtRows = DB::table('stock_entry_items')
+                ->where('stock_type', 'raw_material')
+                ->whereNull('deleted_at')
+                ->whereRaw('(qty_in - COALESCE(qty_out, 0)) > 0')
+                ->whereIn('art_no', $artNos)
+                ->distinct()
+                ->pluck('art_no');
+            foreach ($rmArtRows as $rmArt) {
+                if (!empty($rmArt)) {
+                    $rawMaterialArtNos[strtoupper(trim((string) $rmArt))] = true;
+                }
+            }
+        }
+
         $isOrderClosed = in_array($salesOrder->status, ['Closed', 'Cancelled'], true);
         $allSizes = [];
         $brandGroups = [];
@@ -1208,6 +1250,7 @@ class SalesOrderController extends Controller
         $totalOrderQty = 0;
         $totalReadyQty = 0;
         $totalWipQty = 0;
+        $totalFabricQty = 0;
         $totalClosedQty = 0;
         $rackList = [];
 
@@ -1229,6 +1272,7 @@ class SalesOrderController extends Controller
                     'order_qty' => 0,
                     'ready_qty' => 0,
                     'wip_qty' => 0,
+                    'fabric_qty' => 0,
                     'closed_qty' => 0,
                 ];
             }
@@ -1284,22 +1328,40 @@ class SalesOrderController extends Controller
                     $brandSummary[$brandName]['closed_qty'] += $remaining;
                     $totalClosedQty += $remaining;
                 } else {
+                    $upperArt = strtoupper(trim($artNo));
                     $prodWipAvail = $wipPool[$keyArtSize] ?? 0;
-                    if ($prodWipAvail > 0) {
-                        $wipPool[$keyArtSize] = max(0, $prodWipAvail - $remaining);
+                    $hasWipStarted = ($prodWipAvail > 0) || isset($jobCardArtNos[$upperArt]);
+
+                    if (!$hasWipStarted && isset($rawMaterialArtNos[$upperArt])) {
+                        $this->appendPicklistMatrixRow(
+                            $brandGroups,
+                            $brandName,
+                            $artNo,
+                            $description,
+                            'Raw Material',
+                            'Fabric',
+                            $sizeLabel,
+                            $remaining
+                        );
+                        $brandSummary[$brandName]['fabric_qty'] += $remaining;
+                        $totalFabricQty += $remaining;
+                    } else {
+                        if ($prodWipAvail > 0) {
+                            $wipPool[$keyArtSize] = max(0, $prodWipAvail - $remaining);
+                        }
+                        $this->appendPicklistMatrixRow(
+                            $brandGroups,
+                            $brandName,
+                            $artNo,
+                            $description,
+                            'Production',
+                            'WIP',
+                            $sizeLabel,
+                            $remaining
+                        );
+                        $brandSummary[$brandName]['wip_qty'] += $remaining;
+                        $totalWipQty += $remaining;
                     }
-                    $this->appendPicklistMatrixRow(
-                        $brandGroups,
-                        $brandName,
-                        $artNo,
-                        $description,
-                        'Production',
-                        'WIP',
-                        $sizeLabel,
-                        $remaining
-                    );
-                    $brandSummary[$brandName]['wip_qty'] += $remaining;
-                    $totalWipQty += $remaining;
                 }
             }
         }
@@ -1336,6 +1398,7 @@ class SalesOrderController extends Controller
             'totalOrderQty',
             'totalReadyQty',
             'totalWipQty',
+            'totalFabricQty',
             'totalClosedQty',
             'pcsPerBox',
             'boxesNeeded',
@@ -1393,6 +1456,22 @@ class SalesOrderController extends Controller
             }
         }
 
+        $artNoRaw = strtoupper(trim((string) ($item->art_no ?? '')));
+        if (empty($brandName) && !empty($artNoRaw) && $artNoRaw !== '-') {
+            $sortedBrands = $allBrands->filter(fn($b) => !empty(trim((string) $b->code)))
+                ->sortByDesc(fn($b) => strlen(trim((string) $b->code)));
+            foreach ($sortedBrands as $b) {
+                $bCode = strtoupper(trim((string) $b->code));
+                if (str_starts_with($artNoRaw, $bCode)) {
+                    $rest = substr($artNoRaw, strlen($bCode));
+                    if ($rest === '' || preg_match('/^[\d\-\s\/]/', $rest)) {
+                        $brandName = $b->brand_name;
+                        break;
+                    }
+                }
+            }
+        }
+
         if (empty($brandName)) {
             $brandName = $salesOrder->brand->brand_name ?? 'General';
         }
@@ -1431,6 +1510,7 @@ class SalesOrderController extends Controller
                 'total_qty' => 0,
                 'ready_qty' => 0,
                 'wip_qty' => 0,
+                'fabric_qty' => 0,
                 'closed_qty' => 0,
                 'rows' => [],
             ];
@@ -1457,6 +1537,8 @@ class SalesOrderController extends Controller
             $brandGroups[$brandName]['ready_qty'] += $qty;
         } elseif ($status === 'WIP') {
             $brandGroups[$brandName]['wip_qty'] += $qty;
+        } elseif ($status === 'Fabric') {
+            $brandGroups[$brandName]['fabric_qty'] += $qty;
         } else {
             $brandGroups[$brandName]['closed_qty'] += $qty;
         }
@@ -1804,6 +1886,50 @@ class SalesOrderController extends Controller
             );
             $resolvedSku = !empty($masterBarcode) ? $masterBarcode : $target->sku;
 
+            $storeStock = [];
+            $bestStoreId = (int)($target->store_type_id ?? (is_array($storeId) ? ($storeId[0] ?? 3) : ($storeId ?: 3)));
+            if (!empty($storeIds)) {
+                $storeBreakdownQuery = DB::table('stock_entry_items')
+                    ->select(DB::raw('COALESCE(store_type_id, 3) as resolved_store_id'), DB::raw('SUM(qty_in - COALESCE(qty_out, 0)) as bal'))
+                    ->where('stock_type', 'finished_goods')
+                    ->whereNull('deleted_at')
+                    ->where(function ($q) use ($candidateCodes, $target) {
+                        $q->whereIn('sku', $candidateCodes)->orWhereIn('barcode', $candidateCodes);
+                        if (!empty($target->art_no) && !empty($target->size)) {
+                            $q->orWhere(function ($sub) use ($target) {
+                                $sub->where('art_no', $target->art_no)->where('size', $target->size);
+                            });
+                        }
+                    });
+                if (!empty($target->size)) {
+                    $storeBreakdownQuery->where('size', $target->size);
+                }
+                if (!empty($target->art_no)) {
+                    $storeBreakdownQuery->where('art_no', $target->art_no);
+                }
+                if (!empty($target->sleeve_type)) {
+                    $applySleeveFilter($storeBreakdownQuery, $target->sleeve_type, 'sleeve_type');
+                }
+                $this->applyStoreStockFilter($storeBreakdownQuery, $storeId, 'store_type_id');
+                $breakdownRows = $storeBreakdownQuery->groupBy('resolved_store_id')->get();
+                foreach ($storeIds as $sid) {
+                    $storeStock[(string)$sid] = 0;
+                }
+                foreach ($breakdownRows as $br) {
+                    $sidKey = (string)((int)$br->resolved_store_id);
+                    $storeStock[$sidKey] = max(0, round((float)$br->bal, 2));
+                }
+                foreach ($storeIds as $sid) {
+                    if (($storeStock[(string)$sid] ?? 0) > 0) {
+                        $bestStoreId = (int)$sid;
+                        break;
+                    }
+                }
+            }
+            $effectiveBalance = !empty($storeStock) && isset($storeStock[(string)$bestStoreId])
+                ? $storeStock[(string)$bestStoreId]
+                : max(0, (float)($sizeStock[$target->size] ?? $target->balance));
+
             return response()->json([
                 'success' => true,
                 'finished_item_code' => $target->finished_item_code,
@@ -1812,7 +1938,8 @@ class SalesOrderController extends Controller
                 'brand_name' => $brandName,
                 'brand_cat_id' => $item ? $item->brand_category_id : null,
                 'stock_entry_item_id' => $target->stock_entry_item_id ?? $target->id,
-                'store_id' => $target->store_type_id ?? (is_array($storeId) ? ($storeId[0] ?? 3) : ($storeId ?: 3)),
+                'store_id' => $bestStoreId,
+                'store_stock' => $storeStock,
                 'color_id' => $target->color_id,
                 'api_color' => $api_color,
                 'size' => $target->size,
@@ -1825,7 +1952,7 @@ class SalesOrderController extends Controller
                 'uom_id' => $target->uom_id,
                 'sleeve_type' => $target->sleeve_type,
                 'sku' => $resolvedSku,
-                'balance' => max(0, (float)($sizeStock[$target->size] ?? $target->balance)),
+                'balance' => $effectiveBalance,
                 'size_stock' => collect($sizeStock)->map(function ($stock) { return max(0, $stock); })->toArray()
             ]);
         }

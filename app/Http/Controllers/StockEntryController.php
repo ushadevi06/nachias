@@ -2258,9 +2258,6 @@ class StockEntryController extends Controller
         }
     }
 
-    /**
-     * Hidden maintenance page to preview and fix over-converted Location-to-Assorted stock entries.
-     */
     public function fixOverConvertedAssortedView()
     {
         if (auth()->check() && auth()->id() != 1) {
@@ -2317,9 +2314,6 @@ class StockEntryController extends Controller
             ->with('success', 'Restored ' . count($entryIds) . ' Store Location Split entry(ies). Review the updated conversion adjustments below and click Apply Fix.');
     }
 
-    /**
-     * Apply the over-converted Location-to-Assorted stock fix.
-     */
     public function applyFixOverConvertedAssorted(Request $request)
     {
         if (auth()->check() && auth()->id() != 1) {
@@ -2343,28 +2337,134 @@ class StockEntryController extends Controller
     }
 
     /**
-     * Show direct Finished Goods Stock Entry form.
+     * Admin preview page for zeroing negative finished-goods stock at Store + Location level.
      */
+    public function zeroNegativeStockView(Request $request)
+    {
+        if (auth()->check() && auth()->id() != 1) {
+            return unauthorizedRedirect();
+        }
+
+        $warehouseId = $request->filled('warehouse_id') ? (int) $request->input('warehouse_id') : null;
+        $plan = \App\Console\Commands\ZeroNegativeStock::buildPlan($warehouseId);
+        $warehouses = Warehouse::whereNull('deleted_at')->orderBy('warehouse_name')->get(['id', 'warehouse_name']);
+
+        $recentAdjustments = StockEntry::where('stock_entry_no', 'like', 'SE-ZNS-%')
+            ->orderByDesc('id')
+            ->limit(10)
+            ->get(['id', 'stock_entry_no', 'stock_date', 'reference_document', 'remarks', 'created_at']);
+
+        return view('stock_entry.zero_negative_stock', [
+            'rows' => array_slice($plan['rows'], 0, 500),
+            'totalRows' => $plan['total_rows'],
+            'distinctSkus' => $plan['distinct_skus'],
+            'totalQty' => $plan['total_qty'],
+            'warehouses' => $warehouses,
+            'selectedWarehouseId' => $warehouseId,
+            'recentAdjustments' => $recentAdjustments,
+        ]);
+    }
+
+    /**
+     * Stream full negative stock preview as CSV for Excel verification.
+     */
+    public function downloadZeroNegativeStockCsv(Request $request)
+    {
+        if (auth()->check() && auth()->id() != 1) {
+            return unauthorizedRedirect();
+        }
+
+        $warehouseId = $request->filled('warehouse_id') ? (int) $request->input('warehouse_id') : null;
+        $plan = \App\Console\Commands\ZeroNegativeStock::buildPlan($warehouseId);
+
+        $filename = 'negative_stock_preview_' . date('Ymd_His') . '.csv';
+        $headers = [
+            'Content-Type' => 'text/csv',
+            'Content-Disposition' => 'attachment; filename="' . $filename . '"',
+        ];
+
+        return response()->stream(function () use ($plan) {
+            $handle = fopen('php://output', 'w');
+            fputcsv($handle, [
+                'Warehouse',
+                'Store Type',
+                'Store Location',
+                'Brand',
+                'SKU',
+                'Art No',
+                'Finished Item Code',
+                'Size',
+                'Price',
+                'Current Net Qty',
+                'Adjustment IN Qty',
+                'New Net Qty',
+            ]);
+            foreach ($plan['rows'] as $row) {
+                fputcsv($handle, [
+                    $row['warehouse_name'],
+                    $row['store_type_name'],
+                    $row['store_location'],
+                    $row['brand_name'],
+                    $row['sku'],
+                    $row['art_no'],
+                    $row['finished_item_code'],
+                    $row['size'],
+                    number_format((float) $row['price'], 2, '.', ''),
+                    number_format((float) $row['current_net_qty'], 2, '.', ''),
+                    number_format((float) $row['adjust_qty'], 2, '.', ''),
+                    '0.00',
+                ]);
+            }
+            fclose($handle);
+        }, 200, $headers);
+    }
+
+    /**
+     * Apply the Store + Location level zero-negative Stock Adjustment (IN) inside a DB transaction.
+     */
+    public function applyZeroNegativeStock(Request $request)
+    {
+        if (auth()->check() && auth()->id() != 1) {
+            return unauthorizedRedirect();
+        }
+
+        $warehouseId = $request->filled('warehouse_id') ? (int) $request->input('warehouse_id') : null;
+        $plan = \App\Console\Commands\ZeroNegativeStock::buildPlan($warehouseId);
+
+        if (empty($plan['rows'])) {
+            return redirect()
+                ->route('stock_entries.zero_negative_view', $warehouseId ? ['warehouse_id' => $warehouseId] : [])
+                ->with('info', 'No negative finished-goods stock balances found.');
+        }
+
+        $result = \App\Console\Commands\ZeroNegativeStock::applyPlan($plan['rows'], auth()->id());
+
+        return redirect()
+            ->route('stock_entries.zero_negative_view', $warehouseId ? ['warehouse_id' => $warehouseId] : [])
+            ->with('success', sprintf(
+                'Created Stock Entry %s (Ref: %s) — %d row(s) adjusted, total +%.2f qty.',
+                $result['stock_entry_no'],
+                $result['reference_document'],
+                $result['inserted_rows'],
+                $result['total_qty']
+            ));
+    }
+
     public function addFinishedGoods()
     {
         if (auth()->id() != 1 && !auth()->user()->can('create stock-entry-finished-goods')) {
             return unauthorizedRedirect();
         }
 
-        $allBrands = Brand::whereNull('deleted_at')
-            ->where('status', 'Active')
-            ->where('brand_name', 'not like', '%accessor%')
-            ->where('code', 'not like', '%-AS')
-            ->whereNotIn('code', ['DAS', 'CAS', 'COM-AS'])
-            ->orderBy('brand_name', 'asc')
-            ->get();
+        $allBrands = Brand::whereNull('deleted_at')->where('status', 'Active')->where('brand_name', 'not like', '%accessor%')
+            ->where('code', 'not like', '%-AS')->whereNotIn('code', ['DAS', 'CAS', 'COM-AS'])->orderBy('brand_name', 'asc')->get();
 
         $storeTypes = StoreType::whereNull('deleted_at')
             ->where('status', 'Active')
             ->where(function ($q) {
-                $q->where('store_type_name', 'like', '%assorted%')
-                  ->orWhere('store_type_name', 'like', '%damage%')
-                  ->orWhere('store_type_name', 'like', '%return%');
+                $q->where('store_type_name', 'not like', '%fabric%')
+                  ->where('store_type_name', 'not like', '%accessor%')
+                  ->where('store_type_name', 'not like', '%maint%');
             })
             ->orderBy('id', 'desc')
             ->get();
@@ -2405,9 +2505,6 @@ class StockEntryController extends Controller
         ));
     }
 
-    /**
-     * Validate Art No against the expected range for the given Item Name / Item Code.
-     */
     private static function validateFgArtNoForItemCode(string $productName, string $artNo): ?string
     {
         $prodUpper = strtoupper(trim($productName));
@@ -2446,9 +2543,6 @@ class StockEntryController extends Controller
         return null;
     }
 
-    /**
-     * Store direct Finished Goods Stock Entry into stock_entries + stock_entry_items.
-     */
     public function storeFinishedGoods(Request $request)
     {
         if (auth()->id() != 1 && !auth()->user()->can('create stock-entry-finished-goods')) {
