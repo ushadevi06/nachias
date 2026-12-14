@@ -2771,7 +2771,7 @@ class StockEntryController extends Controller
                 ];
             }
 
-            $stockEntry = StockEntry::create([
+            $headerData = [
                 'stock_entry_no' => $stockEntryNo,
                 'price' => round($totalAmount, 2),
                 'stock_date' => $stockDate,
@@ -2781,12 +2781,25 @@ class StockEntryController extends Controller
                 'remarks' => $headerRemarks ?: 'Finished Goods Stock Entry',
                 'status' => 'Posted',
                 'created_by' => auth()->id() ?? 1,
-            ]);
+            ];
+
+            $stockEntry = StockEntry::create($headerData);
 
             foreach ($preparedRows as $row) {
                 $row['stock_entry_id'] = $stockEntry->id;
                 StockEntryItem::create($row);
             }
+
+            $userName = createdByName(auth()->id());
+            addLog(
+                'create',
+                'Stock Entry',
+                'stock_entries',
+                $stockEntry->id,
+                null,
+                array_merge($headerData, ['total_qty' => $totalQty, 'items' => $preparedRows]),
+                "Finished Goods Stock Entry {$stockEntryNo} ({$totalQty} pcs) Created by {$userName}"
+            );
         });
 
         return redirect('stock_entries?tab=finished_goods')

@@ -1,8 +1,6 @@
 @extends('layouts.common')
 @section('title', 'Dashboard - ' . env('WEBSITE_NAME'))
 @section('content')
-
-
     <div class="container-xxl flex-grow-1 container-p-y">
         <!-- TOP HEADER WITH BREADCRUMB & DATE CONTROLS -->
         <div class="d-flex flex-wrap align-items-center justify-content-between mb-3 gap-2">

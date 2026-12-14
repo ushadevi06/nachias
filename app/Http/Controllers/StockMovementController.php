@@ -605,7 +605,7 @@ class StockMovementController extends Controller
                     ]);
                 }
 
-                return [
+                $summaryData = [
                     'empty' => false,
                     'movement_id' => $movement->id,
                     'movement_no' => $movementNo,
@@ -617,6 +617,19 @@ class StockMovementController extends Controller
                     'total_skus' => count($toMove),
                     'total_locations' => count($locationNames),
                 ];
+
+                $userName = createdByName(auth()->id());
+                addLog(
+                    'create',
+                    'Stock Movement',
+                    'stock_movements',
+                    $movement->id,
+                    null,
+                    $summaryData,
+                    "Stock Movement {$movementNo} ({$summaryData['total_qty']} pcs, {$summaryData['total_skus']} SKUs) Created by {$userName}"
+                );
+
+                return $summaryData;
             });
 
             if (!empty($result['error'])) {
@@ -697,10 +710,23 @@ class StockMovementController extends Controller
                 StockEntry::whereIn('id', $entryIds)->delete();
             }
 
-            $movement->update([
+            $oldData = $movement->toArray();
+            $newData = [
                 'status' => 'Cancelled',
                 'updated_by' => auth()->id() ?? 1,
-            ]);
+            ];
+            $movement->update($newData);
+
+            $userName = createdByName(auth()->id());
+            addLog(
+                'cancel',
+                'Stock Movement',
+                'stock_movements',
+                $movement->id,
+                $oldData,
+                $newData,
+                "Stock Movement {$movement->movement_no} Cancelled by {$userName}"
+            );
         });
 
         return response()->json([
@@ -1211,6 +1237,22 @@ class StockMovementController extends Controller
                     'price' => $it->rate ?: ($ref->price ?? 0),
                 ]);
             }
+
+            $userName = createdByName(auth()->id());
+            addLog(
+                'create',
+                'Stock Movement',
+                'stock_entries',
+                $entry->id,
+                null,
+                [
+                    'stock_entry_no' => $nextStockNo,
+                    'session_no' => $session->session_no,
+                    'synced_skus' => count($syncedSkus),
+                    'item_rows' => count($adjustments),
+                ],
+                "Stock Location Audit Sync {$nextStockNo} ({$session->session_no}, " . count($syncedSkus) . " SKUs) Created by {$userName}"
+            );
 
             return $nextStockNo;
         });

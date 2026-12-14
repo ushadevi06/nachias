@@ -20,17 +20,7 @@
             </p>
         </div>
         <div class="d-flex gap-2">
-            @if($movement->outStockEntry)
-                <a href="{{ url('stock_entries/view/' . $movement->outStockEntry->id . '/Finished Goods') }}" target="_blank" class="btn btn-outline-danger btn-sm">
-                    OUT Entry ({{ $movement->outStockEntry->stock_entry_no }})
-                </a>
-            @endif
-            @if($movement->inStockEntry)
-                <a href="{{ url('stock_entries/view/' . $movement->inStockEntry->id . '/Finished Goods') }}" target="_blank" class="btn btn-outline-success btn-sm">
-                    IN Entry ({{ $movement->inStockEntry->stock_entry_no }})
-                </a>
-            @endif
-            <a href="{{ route('stock_movements.index') }}" class="btn btn-outline-secondary btn-sm">
+            <a href="{{ route('stock_movements.index') }}" class="btn btn-outline-secondary">
                 <i class="ri ri-arrow-left-line me-1"></i> Back
             </a>
         </div>

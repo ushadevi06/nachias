@@ -20,6 +20,7 @@ use App\Models\Attendance;
 use App\Models\Payment;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Cache;
 use App\Models\User;
 use App\Models\Setting;
 use Barryvdh\DomPDF\Facade\Pdf;
@@ -38,10 +39,22 @@ class HomeController extends Controller
         $finYearEnd = ($now->month >= 4) ? Carbon::create($now->year + 1, 3, 31)->endOfDay() : Carbon::create($now->year, 3, 31)->endOfDay();
         $yearStart = $finYearStart;
 
+        $authUser = auth()->user();
+        $authId = auth()->id();
+        $canSalesOrders = $authId == 1 || $authUser->can('view-sales-orders dashboard') || $authUser->can('view-sales-order dashboard');
+        $canFinance = $authId == 1 || $authUser->can('view-finance dashboard') || $authUser->can('view-finance-hr dashboard') || $authUser->can('view-accounts-financial dashboard');
+        $canHr = $authId == 1 || $authUser->can('view-hr dashboard') || $authUser->can('view-finance-hr dashboard') || $authUser->can('view-attendance dashboard');
+        $canProduction = $authId == 1 || $authUser->can('view-production dashboard') || ($authUser->department_id == 3);
+        $canStockMaterial = $authId == 1 || $authUser->can('view-stock-material dashboard');
+        $canSuppliersMaint = $authId == 1 || $authUser->can('view-suppliers-maintenance dashboard') || $authUser->can('view-maintenance dashboard');
+
         // Active sales filter: Exclude cancelled invoices
         $activeSalesFilter = function ($q) {
             $q->whereNull('sales_invoices.deleted_at')
-              ->where('sales_invoices.invoice_status', '!=', 'Cancelled')
+              ->where(function ($sq) {
+                  $sq->whereNull('sales_invoices.invoice_status')
+                     ->orWhereRaw('LOWER(sales_invoices.invoice_status) != ?', ['cancelled']);
+              })
               ->where(function ($sq) {
                   $sq->whereNull('sales_invoices.einvoice_status')
                      ->orWhereRaw('LOWER(sales_invoices.einvoice_status) != ?', ['cancelled']);
@@ -49,396 +62,621 @@ class HomeController extends Controller
               ->whereNull('sales_invoices.cancellation_date');
         };
 
+        // Active return filter: Exclude cancelled credit notes
+        $activeReturnFilter = function ($q) {
+            $q->whereNull('credit_notes.deleted_at')
+              ->where(function ($sq) {
+                  $sq->whereNull('credit_notes.status')
+                     ->orWhereRaw('LOWER(credit_notes.status) != ?', ['cancelled']);
+              })
+              ->where(function ($sq) {
+                  $sq->whereNull('credit_notes.einvoice_status')
+                     ->orWhereRaw('LOWER(credit_notes.einvoice_status) != ?', ['cancelled']);
+              });
+        };
+
+        /* Store Filter - Finished Goods + Single Store (Assorted) + Null (matches Brand-wise Sales) */
+        $allowedStoreIds = DB::table('store_types')
+            ->whereIn('store_type_name', ['FINISHED GOODS', 'SINGLE STORE (ASSORTED)'])
+            ->pluck('id')
+            ->toArray();
+        if (empty($allowedStoreIds)) {
+            $allowedStoreIds = [3, 12];
+        }
+
+        $storeFilter = function ($q) use ($allowedStoreIds) {
+            $q->whereIn('sales_invoices.store_id', $allowedStoreIds)
+              ->orWhereNull('sales_invoices.store_id');
+        };
+
         /*  Sales & Order Dashboard */
-        $sales_today = SalesInvoice::whereDate('inv_date', $today)->where($activeSalesFilter)->sum('grand_total');
-        $sales_month = SalesInvoice::whereBetween('inv_date', [$monthStart, $monthEnd])->where($activeSalesFilter)->sum('grand_total');
-        $sales_year = SalesInvoice::whereBetween('inv_date', [$finYearStart, $finYearEnd])->where($activeSalesFilter)->sum('grand_total');
+        $sales_today = 0; $sales_month = 0; $sales_year = 0;
+        $sales_count_today = 0; $sales_count_month = 0; $sales_count_year = 0;
+        $orders_today = 0; $orders_month = 0; $total_stock = 0; $urgent_orders = 0;
+        $today_sales_qty = 0; $today_sales_wot = 0; $today_return_qty = 0; $today_return_wot = 0; $today_net_qty = 0; $today_net_wot = 0;
+        $month_sales_qty = 0; $month_sales_wot = 0; $month_return_qty = 0; $month_return_wot = 0; $month_net_qty = 0; $month_net_wot = 0;
+        $year_sales_qty = 0; $year_sales_wot = 0; $year_return_qty = 0; $year_return_wot = 0; $year_net_qty = 0; $year_net_wot = 0;
+        $today_missed_qty = 0; $today_missed_value = 0; $month_missed_qty = 0; $month_missed_value = 0; $year_missed_qty = 0; $year_missed_value = 0;
+        $kpiCardData = [
+            'pending_orders' => ['total' => 0, 'due_today' => 0, 'display' => '0 Orders (0 Due Today)', 'status' => 'green'],
+            'average_lead_time' => ['days' => 0.0, 'display' => '0 Days', 'status' => 'green'],
+            'warehouse_utilisation' => ['capacity' => 0, 'fg_stock' => 0, 'pct' => 0.0, 'display' => '0%', 'status' => 'green'],
+            'dispatch_accuracy' => ['total' => 0, 'errors' => 0, 'pct' => 100.0, 'display' => '100% (0 Errors)', 'status' => 'green'],
+        ];
 
-        $sales_count_today = SalesInvoice::whereDate('inv_date', $today)->where($activeSalesFilter)->count();
-        $sales_count_month = SalesInvoice::whereBetween('inv_date', [$monthStart, $monthEnd])->where($activeSalesFilter)->count();
-        $sales_count_year = SalesInvoice::whereBetween('inv_date', [$finYearStart, $finYearEnd])->where($activeSalesFilter)->count();
+        if ($canSalesOrders) {
+            $sales_today = SalesInvoice::whereDate('inv_date', $today)->where($storeFilter)->where($activeSalesFilter)->sum('grand_total');
+            $sales_month = SalesInvoice::whereBetween('inv_date', [$monthStart, $monthEnd])->where($storeFilter)->where($activeSalesFilter)->sum('grand_total');
+            $sales_year = SalesInvoice::whereBetween('inv_date', [$finYearStart, $finYearEnd])->where($storeFilter)->where($activeSalesFilter)->sum('grand_total');
 
-        $orders_today = SalesOrder::whereDate('so_date', $today)->whereNull('deleted_at')->where('status', '!=', 'Cancelled')->count();
-        $orders_month = SalesOrder::whereBetween('so_date', [$monthStart, $monthEnd])->whereNull('deleted_at')->where('status', '!=', 'Cancelled')->count();
-        $total_stock = StockEntryItem::where('stock_type', 'finished_goods')->whereNull('deleted_at')->sum(DB::raw('qty_in - COALESCE(qty_out, 0)'));
-        $urgent_orders = SalesOrder::where('status', 'Pending')->whereNull('deleted_at')->count();
+            $sales_count_today = SalesInvoice::whereDate('inv_date', $today)->where($storeFilter)->where($activeSalesFilter)->count();
+            $sales_count_month = SalesInvoice::whereBetween('inv_date', [$monthStart, $monthEnd])->where($storeFilter)->where($activeSalesFilter)->count();
+            $sales_count_year = SalesInvoice::whereBetween('inv_date', [$finYearStart, $finYearEnd])->where($storeFilter)->where($activeSalesFilter)->count();
 
-        /* Sales Report Matrix (Sales, Sales Return, Net Sales) - FINISHED GOODS Store Only */
-        $fgStoreId = DB::table('store_types')->where('store_type_name', 'FINISHED GOODS')->value('id') ?? 3;
+            $orders_today = SalesOrder::whereDate('so_date', $today)->whereNull('deleted_at')->where('status', '!=', 'Cancelled')->count();
+            $orders_month = SalesOrder::whereBetween('so_date', [$monthStart, $monthEnd])->whereNull('deleted_at')->where('status', '!=', 'Cancelled')->count();
+            $total_stock = StockEntryItem::where('stock_type', 'finished_goods')->whereNull('deleted_at')->sum(DB::raw('qty_in - COALESCE(qty_out, 0)'));
+            $urgent_orders = SalesOrder::where('status', 'Pending')->whereNull('deleted_at')->count();
 
-        // Today Sales
-        $today_sales_qty = DB::table('sales_invoice_items')
-            ->join('sales_invoices', 'sales_invoice_items.sales_invoice_id', '=', 'sales_invoices.id')
-            ->whereDate('sales_invoices.inv_date', $today)
-            ->where(function ($q) use ($fgStoreId) {
-                $q->where('sales_invoices.store_id', $fgStoreId)->orWhereNull('sales_invoices.store_id');
-            })
-            ->where($activeSalesFilter)
-            ->whereNull('sales_invoice_items.deleted_at')
-            ->sum('sales_invoice_items.quantity');
-        $today_sales_wot = DB::table('sales_invoices')
-            ->whereDate('inv_date', $today)
-            ->where(function ($q) use ($fgStoreId) {
-                $q->where('store_id', $fgStoreId)->orWhereNull('store_id');
-            })
-            ->where($activeSalesFilter)
-            ->sum(DB::raw('COALESCE(sub_total, grand_total)'));
+            $computeSalesSummary = function (string $startDate, string $endDate) use ($storeFilter, $activeSalesFilter, $activeReturnFilter): array {
+                $salesQty = DB::table('sales_invoice_items')
+                    ->join('sales_invoices', 'sales_invoice_items.sales_invoice_id', '=', 'sales_invoices.id')
+                    ->whereBetween('sales_invoices.inv_date', [$startDate, $endDate])
+                    ->where($storeFilter)
+                    ->where($activeSalesFilter)
+                    ->whereNull('sales_invoice_items.deleted_at')
+                    ->sum('sales_invoice_items.quantity');
 
-        // Today Sales Return (Credit Notes)
-        $today_return_qty = DB::table('credit_note_items')->join('credit_notes', 'credit_note_items.credit_note_id', '=', 'credit_notes.id')->whereDate('credit_notes.note_date', $today)->whereNull('credit_notes.deleted_at')->whereNull('credit_note_items.deleted_at')->sum('credit_note_items.quantity');
-        $today_return_wot = DB::table('credit_notes')->whereDate('note_date', $today)->whereNull('deleted_at')->sum(DB::raw('COALESCE(sub_total, grand_total)'));
+                $salesWot = DB::table('sales_invoices')
+                    ->whereBetween('sales_invoices.inv_date', [$startDate, $endDate])
+                    ->where($storeFilter)
+                    ->where($activeSalesFilter)
+                    ->sum(DB::raw('COALESCE(sub_total, grand_total)'));
 
-        $today_net_qty = max(0, $today_sales_qty - $today_return_qty);
-        $today_net_wot = max(0, $today_sales_wot - $today_return_wot);
+                $returnQty = DB::table('credit_note_items')
+                    ->join('credit_notes', 'credit_note_items.credit_note_id', '=', 'credit_notes.id')
+                    ->whereBetween('credit_notes.note_date', [$startDate, $endDate])
+                    ->where($activeReturnFilter)
+                    ->whereNull('credit_note_items.deleted_at')
+                    ->sum('credit_note_items.quantity');
 
-        // Monthly Sales
-        $month_sales_qty = DB::table('sales_invoice_items')
-            ->join('sales_invoices', 'sales_invoice_items.sales_invoice_id', '=', 'sales_invoices.id')
-            ->whereBetween('sales_invoices.inv_date', [$monthStart, $monthEnd])
-            ->where(function ($q) use ($fgStoreId) {
-                $q->where('sales_invoices.store_id', $fgStoreId)->orWhereNull('sales_invoices.store_id');
-            })
-            ->where($activeSalesFilter)
-            ->whereNull('sales_invoice_items.deleted_at')
-            ->sum('sales_invoice_items.quantity');
-        $month_sales_wot = DB::table('sales_invoices')
-            ->whereBetween('inv_date', [$monthStart, $monthEnd])
-            ->where(function ($q) use ($fgStoreId) {
-                $q->where('store_id', $fgStoreId)->orWhereNull('store_id');
-            })
-            ->where($activeSalesFilter)
-            ->sum(DB::raw('COALESCE(sub_total, grand_total)'));
+                $returnWot = DB::table('credit_notes')
+                    ->whereBetween('credit_notes.note_date', [$startDate, $endDate])
+                    ->where($activeReturnFilter)
+                    ->sum(DB::raw('COALESCE(sub_total, grand_total)'));
 
-        // Monthly Sales Return
-        $month_return_qty = DB::table('credit_note_items')->join('credit_notes', 'credit_note_items.credit_note_id', '=', 'credit_notes.id')->whereBetween('credit_notes.note_date', [$monthStart, $monthEnd])->whereNull('credit_notes.deleted_at')->whereNull('credit_note_items.deleted_at')->sum('credit_note_items.quantity');
-        $month_return_wot = DB::table('credit_notes')->whereBetween('note_date', [$monthStart, $monthEnd])->whereNull('deleted_at')->sum(DB::raw('COALESCE(sub_total, grand_total)'));
+                return [
+                    'sales_qty' => $salesQty,
+                    'sales_wot' => $salesWot,
+                    'return_qty' => $returnQty,
+                    'return_wot' => $returnWot,
+                    'net_qty' => max(0, $salesQty - $returnQty),
+                    'net_wot' => max(0, $salesWot - $returnWot),
+                ];
+            };
 
-        $month_net_qty = max(0, $month_sales_qty - $month_return_qty);
-        $month_net_wot = max(0, $month_sales_wot - $month_return_wot);
+            $todaySummary = $computeSalesSummary($today->toDateString(), $today->toDateString());
+            $today_sales_qty = $todaySummary['sales_qty'];
+            $today_sales_wot = $todaySummary['sales_wot'];
+            $today_return_qty = $todaySummary['return_qty'];
+            $today_return_wot = $todaySummary['return_wot'];
+            $today_net_qty = $todaySummary['net_qty'];
+            $today_net_wot = $todaySummary['net_wot'];
 
-        // Yearly Sales
-        $year_sales_qty = DB::table('sales_invoice_items')
-            ->join('sales_invoices', 'sales_invoice_items.sales_invoice_id', '=', 'sales_invoices.id')
-            ->whereBetween('sales_invoices.inv_date', [$finYearStart, $finYearEnd])
-            ->where(function ($q) use ($fgStoreId) {
-                $q->where('sales_invoices.store_id', $fgStoreId)->orWhereNull('sales_invoices.store_id');
-            })
-            ->where($activeSalesFilter)
-            ->whereNull('sales_invoice_items.deleted_at')
-            ->sum('sales_invoice_items.quantity');
-        $year_sales_wot = DB::table('sales_invoices')
-            ->whereBetween('inv_date', [$finYearStart, $finYearEnd])
-            ->where(function ($q) use ($fgStoreId) {
-                $q->where('store_id', $fgStoreId)->orWhereNull('store_id');
-            })
-            ->where($activeSalesFilter)
-            ->sum(DB::raw('COALESCE(sub_total, grand_total)'));
+            $monthSummary = $computeSalesSummary($monthStart->toDateString(), $monthEnd->toDateString());
+            $month_sales_qty = $monthSummary['sales_qty'];
+            $month_sales_wot = $monthSummary['sales_wot'];
+            $month_return_qty = $monthSummary['return_qty'];
+            $month_return_wot = $monthSummary['return_wot'];
+            $month_net_qty = $monthSummary['net_qty'];
+            $month_net_wot = $monthSummary['net_wot'];
 
-        // Yearly Sales Return
-        $year_return_qty = DB::table('credit_note_items')->join('credit_notes', 'credit_note_items.credit_note_id', '=', 'credit_notes.id')->whereBetween('credit_notes.note_date', [$finYearStart, $finYearEnd])->whereNull('credit_notes.deleted_at')->whereNull('credit_note_items.deleted_at')->sum('credit_note_items.quantity');
-        $year_return_wot = DB::table('credit_notes')->whereBetween('note_date', [$finYearStart, $finYearEnd])->whereNull('deleted_at')->sum(DB::raw('COALESCE(sub_total, grand_total)'));
+            $yearSummary = $computeSalesSummary($finYearStart->toDateString(), $finYearEnd->toDateString());
+            $year_sales_qty = $yearSummary['sales_qty'];
+            $year_sales_wot = $yearSummary['sales_wot'];
+            $year_return_qty = $yearSummary['return_qty'];
+            $year_return_wot = $yearSummary['return_wot'];
+            $year_net_qty = $yearSummary['net_qty'];
+            $year_net_wot = $yearSummary['net_wot'];
 
-        $year_net_qty = max(0, $year_sales_qty - $year_return_qty);
-        $year_net_wot = max(0, $year_sales_wot - $year_return_wot);
+            /* Missed Sales (Lost Sales Revenue) Computation - cached 5 mins */
+            $missedSales = Cache::remember('dashboard_missed_sales_' . $today->toDateString(), 300, function () use ($activeSalesFilter, $monthStart, $yearStart) {
+                $soTotals = DB::table('sales_order_items')
+                    ->join('sales_orders', 'sales_order_items.sale_order_id', '=', 'sales_orders.id')
+                    ->whereNull('sales_orders.deleted_at')
+                    ->whereNull('sales_order_items.deleted_at')
+                    ->select(
+                        'sales_orders.id as so_id',
+                        'sales_orders.so_date',
+                        DB::raw('SUM(sales_order_items.qty) as ordered_qty'),
+                        DB::raw('SUM(sales_order_items.amount) as ordered_value')
+                    )
+                    ->groupBy('sales_orders.id', 'sales_orders.so_date')
+                    ->get();
 
-        /* Missed Sales (Lost Sales Revenue) Computation */
-        $soTotals = DB::table('sales_order_items')
-            ->join('sales_orders', 'sales_order_items.sale_order_id', '=', 'sales_orders.id')
-            ->whereNull('sales_orders.deleted_at')
-            ->whereNull('sales_order_items.deleted_at')
-            ->select(
-                'sales_orders.id as so_id',
-                'sales_orders.so_date',
-                DB::raw('SUM(sales_order_items.qty) as ordered_qty'),
-                DB::raw('SUM(sales_order_items.amount) as ordered_value')
-            )
-            ->groupBy('sales_orders.id', 'sales_orders.so_date')
-            ->get();
+                $soInvoiceTotals = DB::table('sales_invoice_items')
+                    ->join('sales_invoices', 'sales_invoice_items.sales_invoice_id', '=', 'sales_invoices.id')
+                    ->whereNull('sales_invoices.deleted_at')
+                    ->whereNull('sales_invoice_items.deleted_at')
+                    ->where($activeSalesFilter)
+                    ->select(
+                        'sales_invoices.so_id',
+                        DB::raw('SUM(sales_invoice_items.quantity) as invoiced_qty'),
+                        DB::raw('SUM(sales_invoice_items.amount) as invoiced_value')
+                    )
+                    ->groupBy('sales_invoices.so_id')
+                    ->get();
 
-        $soInvoiceTotals = DB::table('sales_invoice_items')
-            ->join('sales_invoices', 'sales_invoice_items.sales_invoice_id', '=', 'sales_invoices.id')
-            ->whereNull('sales_invoices.deleted_at')
-            ->whereNull('sales_invoice_items.deleted_at')
-            ->where($activeSalesFilter)
-            ->select(
-                'sales_invoices.so_id',
-                DB::raw('SUM(sales_invoice_items.quantity) as invoiced_qty'),
-                DB::raw('SUM(sales_invoice_items.amount) as invoiced_value')
-            )
-            ->groupBy('sales_invoices.so_id')
-            ->get();
+                $soInvoiceQtyTotals = $soInvoiceTotals->pluck('invoiced_qty', 'so_id');
+                $soInvoiceValTotals = $soInvoiceTotals->pluck('invoiced_value', 'so_id');
 
-        $soInvoiceQtyTotals = $soInvoiceTotals->pluck('invoiced_qty', 'so_id');
-        $soInvoiceValTotals = $soInvoiceTotals->pluck('invoiced_value', 'so_id');
+                $res = [
+                    'today_qty' => 0, 'today_val' => 0,
+                    'month_qty' => 0, 'month_val' => 0,
+                    'year_qty' => 0, 'year_val' => 0,
+                ];
 
-        $today_missed_qty = 0;
-        $today_missed_value = 0;
-        $month_missed_qty = 0;
-        $month_missed_value = 0;
-        $year_missed_qty = 0;
-        $year_missed_value = 0;
+                foreach ($soTotals as $so) {
+                    $invQty = floatval($soInvoiceQtyTotals[$so->so_id] ?? 0);
+                    $invVal = floatval($soInvoiceValTotals[$so->so_id] ?? 0);
+                    $ordQty = floatval($so->ordered_qty ?? 0);
+                    $ordVal = floatval($so->ordered_value ?? 0);
+                    $lostQty = max(0, $ordQty - $invQty);
+                    $lostVal = max(0, $ordVal - $invVal);
 
-        foreach ($soTotals as $so) {
-            $invQty = floatval($soInvoiceQtyTotals[$so->so_id] ?? 0);
-            $invVal = floatval($soInvoiceValTotals[$so->so_id] ?? 0);
-
-            $ordQty = floatval($so->ordered_qty ?? 0);
-            $ordVal = floatval($so->ordered_value ?? 0);
-
-            $lostQty = max(0, $ordQty - $invQty);
-            $lostVal = max(0, $ordVal - $invVal);
-
-            if ($lostQty > 0 || $ordQty > $invQty) {
-                $soDate = Carbon::parse($so->so_date);
-
-                if ($soDate->isToday()) {
-                    $today_missed_qty += $lostQty;
-                    $today_missed_value += $lostVal;
+                    if ($lostQty > 0 || $ordQty > $invQty) {
+                        $soDate = Carbon::parse($so->so_date);
+                        if ($soDate->isToday()) {
+                            $res['today_qty'] += $lostQty;
+                            $res['today_val'] += $lostVal;
+                        }
+                        if ($soDate->gte($monthStart)) {
+                            $res['month_qty'] += $lostQty;
+                            $res['month_val'] += $lostVal;
+                        }
+                        if ($soDate->gte($yearStart)) {
+                            $res['year_qty'] += $lostQty;
+                            $res['year_val'] += $lostVal;
+                        }
+                    }
                 }
-                if ($soDate->gte($monthStart)) {
-                    $month_missed_qty += $lostQty;
-                    $month_missed_value += $lostVal;
-                }
-                if ($soDate->gte($yearStart)) {
-                    $year_missed_qty += $lostQty;
-                    $year_missed_value += $lostVal;
-                }
-            }
+                return $res;
+            });
+
+            $today_missed_qty = $missedSales['today_qty'];
+            $today_missed_value = $missedSales['today_val'];
+            $month_missed_qty = $missedSales['month_qty'];
+            $month_missed_value = $missedSales['month_val'];
+            $year_missed_qty = $missedSales['year_qty'];
+            $year_missed_value = $missedSales['year_val'];
+
+            $kpiCardData = Cache::remember('dashboard_ops_kpi_card', 300, function () {
+                return $this->computeOperationsKpiCard();
+            });
         }
 
         /*  Employee Attendance Dashboard */
-        $total_emp = User::where('status', 'Active')->where('id', '!=', 1)->count();
-        $present_emp_today = Attendance::whereDate('date', $today)->where('status', 'Present')->count();
-        $absent_emp_today = Attendance::whereDate('date', $today)->where('status', 'Absent')->count();
-        $late_emp_today = Attendance::whereDate('date', $today)->where('status', 'Late')->count();
-        $overtime_today = Attendance::whereDate('date', $today)->where('status', 'Overtime')->count();
-
-        $device_stats = Attendance::whereDate('date', $today)->select('device_serial_number', 'status', DB::raw('count(*) as count'))->groupBy('device_serial_number', 'status')->get();
-
-        $attendance_chart_data = [];
-        $attendance_chart_data['All'] = [
-            'Present' => $present_emp_today,
-            'Absent' => $absent_emp_today,
-            'Late' => $late_emp_today,
-            'Overtime' => $overtime_today
+        $total_emp = 0; $present_emp_today = 0; $absent_emp_today = 0; $late_emp_today = 0; $overtime_today = 0;
+        $dbDevices = collect();
+        $attendance_chart_data = ['All' => ['Present' => 0, 'Absent' => 0, 'Late' => 0, 'Overtime' => 0]];
+        $payroll_unit_summary = [
+            'units' => [],
+            'totals' => ['employees' => 0, 'gross' => 0, 'formatted_gross' => '₹0.00', 'pf' => 0, 'formatted_pf' => '₹0.00', 'esi' => 0, 'formatted_esi' => '₹0.00', 'deductions' => 0, 'formatted_deductions' => '₹0.00', 'net' => 0, 'formatted_net' => '₹0.00'],
+            'processed_units' => 0, 'total_units' => 0, 'month_name' => date('F'), 'year' => intval(date('Y')), 'status' => 'Not started'
         ];
 
-        $dbDevices = DB::table('devices')->select('device_name', 'serial_number')->get();
-        $deviceMap = [];
-        foreach ($dbDevices as $d) {
-            $dName = $d->device_name ?: $d->serial_number;
-            $deviceMap[$d->serial_number] = $dName;
-            $attendance_chart_data[$dName] = ['Present' => 0, 'Absent' => 0, 'Late' => 0, 'Overtime' => 0];
-        }
+        if ($canHr) {
+            $total_emp = User::where('status', 'Active')->where('id', '!=', 1)->count();
+            $present_emp_today = Attendance::whereDate('date', $today)->where('status', 'Present')->count();
+            $absent_emp_today = Attendance::whereDate('date', $today)->where('status', 'Absent')->count();
+            $late_emp_today = Attendance::whereDate('date', $today)->where('status', 'Late')->count();
+            $overtime_today = Attendance::whereDate('date', $today)->where('status', 'Overtime')->count();
 
-        foreach ($device_stats as $stat) {
-            $sn = $stat->device_serial_number;
-            $status = $stat->status;
-            if (isset($deviceMap[$sn])) {
-                $dName = $deviceMap[$sn];
-                if (isset($attendance_chart_data[$dName][$status])) {
-                    $attendance_chart_data[$dName][$status] = $stat->count;
+            $device_stats = Attendance::whereDate('date', $today)->select('device_serial_number', 'status', DB::raw('count(*) as count'))->groupBy('device_serial_number', 'status')->get();
+
+            $attendance_chart_data['All'] = [
+                'Present' => $present_emp_today,
+                'Absent' => $absent_emp_today,
+                'Late' => $late_emp_today,
+                'Overtime' => $overtime_today
+            ];
+
+            $dbDevices = DB::table('devices')->select('device_name', 'serial_number')->get();
+            $deviceMap = [];
+            foreach ($dbDevices as $d) {
+                $dName = $d->device_name ?: $d->serial_number;
+                $deviceMap[$d->serial_number] = $dName;
+                $attendance_chart_data[$dName] = ['Present' => 0, 'Absent' => 0, 'Late' => 0, 'Overtime' => 0];
+            }
+
+            foreach ($device_stats as $stat) {
+                $sn = $stat->device_serial_number;
+                $status = $stat->status;
+                if (isset($deviceMap[$sn])) {
+                    $dName = $deviceMap[$sn];
+                    if (isset($attendance_chart_data[$dName][$status])) {
+                        $attendance_chart_data[$dName][$status] = $stat->count;
+                    }
                 }
             }
+
+            $payroll_unit_summary = Cache::remember('dashboard_payroll_unit_' . date('n_Y'), 300, function () {
+                return $this->getPayrollUnitSummaryData(intval(date('n')), intval(date('Y')));
+            });
         }
+
         /* Accounts & Financial Dashboard */
-        $total_sales_value = SalesInvoice::whereNull('deleted_at')->sum('grand_total');
-        $sales_return = CreditNote::whereNull('deleted_at')->sum('grand_total');
-        $bill_discount = SalesInvoice::whereNull('deleted_at')->sum('discount');
-        $total_sub_total = SalesInvoice::whereNull('deleted_at')->sum('sub_total');
-        $bill_discount_percent = $total_sub_total > 0 ? round(($bill_discount / $total_sub_total) * 100, 2) : 0;
-        $cash_discount = SalesInvoice::whereNull('deleted_at')->where('payment_mode', 'Cash')->sum('discount');
-        $cash_sub_total = SalesInvoice::whereNull('deleted_at')->where('payment_mode', 'Cash')->sum('sub_total');
-        $cash_discount_percent = $cash_sub_total > 0 ? round(($cash_discount / $cash_sub_total) * 100, 2) : 0;
+        $total_sales_value = 0; $sales_return = 0; $bill_discount = 0; $bill_discount_percent = 0;
+        $cash_discount = 0; $cash_discount_percent = 0; $total_debtors = 0; $total_purchase = 0;
+        $purchase_return = 0; $total_creditors = 0; $collection_performance = 0;
+        $debtors_aging = collect(); $creditors_aging = collect(); $creditors_total_count = 0;
+        $months_labels = []; $sales_chart_data = []; $collection_chart_data = []; $purchase_chart_data = []; $payment_chart_data = [];
 
-        $total_customer_collections = Payment::where('payment_type', 'Customer Collection')->whereNull('deleted_at')->sum('amount');
-        $total_debtors = max(0, $total_sales_value - $total_customer_collections);
+        if ($canFinance) {
+            $total_sales_value = SalesInvoice::whereNull('deleted_at')->sum('grand_total');
+            $sales_return = CreditNote::whereNull('deleted_at')->sum('grand_total');
+            $bill_discount = SalesInvoice::whereNull('deleted_at')->sum('discount');
+            $total_sub_total = SalesInvoice::whereNull('deleted_at')->sum('sub_total');
+            $bill_discount_percent = $total_sub_total > 0 ? round(($bill_discount / $total_sub_total) * 100, 2) : 0;
+            $cash_discount = SalesInvoice::whereNull('deleted_at')->where('payment_mode', 'Cash')->sum('discount');
+            $cash_sub_total = SalesInvoice::whereNull('deleted_at')->where('payment_mode', 'Cash')->sum('sub_total');
+            $cash_discount_percent = $cash_sub_total > 0 ? round(($cash_discount / $cash_sub_total) * 100, 2) : 0;
 
-        $total_purchase = PurchaseInvoice::whereNull('deleted_at')->sum('grand_total');
-        $purchase_return = DebitNote::whereNull('deleted_at')->sum('grand_total');
+            $total_customer_collections = Payment::where('payment_type', 'Customer Collection')->whereNull('deleted_at')->sum('amount');
+            $total_debtors = max(0, $total_sales_value - $total_customer_collections);
 
-        $total_supplier_payments = Payment::where('payment_type', 'Supplier Payment')->whereNull('deleted_at')->sum('amount');
-        $total_creditors = max(0, $total_purchase - $total_supplier_payments);
+            $total_purchase = PurchaseInvoice::whereNull('deleted_at')->sum('grand_total');
+            $purchase_return = DebitNote::whereNull('deleted_at')->sum('grand_total');
 
-        /* Debtors Outstanding & Aging Report */
-        $debtors_aging = DB::table('sales_invoices')
-            ->join('customers', 'sales_invoices.customer_id', '=', 'customers.id')
-            ->leftJoin('zones', 'customers.zone_id', '=', 'zones.id')
-            ->leftJoinSub(
-                DB::table('payments')
-                    ->whereNull('deleted_at')
-                    ->where('payment_type', 'Customer Collection')
-                    ->select('reference_id', DB::raw('SUM(amount) as paid_amount'))
-                    ->groupBy('reference_id'),
-                'p',
-                'p.reference_id',
-                '=',
-                'sales_invoices.id'
-            )
-            ->leftJoin('sales_orders as so_direct', 'so_direct.id', '=', 'sales_invoices.so_id')
-            ->leftJoin('sales_orders as so_json', function ($join) {
-                $join->whereRaw('JSON_LENGTH(sales_invoices.so_ids) > 0')
-                    ->whereRaw('so_json.id = JSON_UNQUOTE(JSON_EXTRACT(sales_invoices.so_ids, "$[0]"))');
-            })
-            ->whereNull('sales_invoices.deleted_at')
-            ->whereNull('customers.deleted_at')
-            ->whereIn('sales_invoices.invoice_status', ['Unpaid/Credit', 'Partially Paid'])
-            ->whereRaw('(sales_invoices.grand_total - COALESCE(p.paid_amount, 0)) > 0')
-            ->where(function ($query) {
-                $query->whereNotNull('sales_invoices.so_id')
-                    ->orWhereRaw('JSON_LENGTH(sales_invoices.so_ids) > 0');
-            })
-            ->select(
-                DB::raw('COALESCE(zones.zone_name, "No Zone") as zone_name'),
-                DB::raw('SUM(sales_invoices.grand_total - COALESCE(p.paid_amount, 0)) as total_due'),
-                DB::raw('SUM(CASE WHEN DATEDIFF(CURDATE(), sales_invoices.inv_date) <= 30 
-                            THEN (sales_invoices.grand_total - COALESCE(p.paid_amount, 0)) 
-                            ELSE 0 END) as bucket_30'),
-                DB::raw('SUM(CASE WHEN DATEDIFF(CURDATE(), sales_invoices.inv_date) BETWEEN 31 AND 60 
-                            THEN (sales_invoices.grand_total - COALESCE(p.paid_amount, 0)) 
-                            ELSE 0 END) as bucket_60'),
-                DB::raw('SUM(CASE WHEN DATEDIFF(CURDATE(), sales_invoices.inv_date) BETWEEN 61 AND 90 
-                            THEN (sales_invoices.grand_total - COALESCE(p.paid_amount, 0)) 
-                            ELSE 0 END) as bucket_90'),
-                DB::raw('SUM(CASE WHEN DATEDIFF(CURDATE(), sales_invoices.inv_date) > 90 
-                            THEN (sales_invoices.grand_total - COALESCE(p.paid_amount, 0)) 
-                            ELSE 0 END) as bucket_above_90')
-            )
-            ->groupBy('zones.id', 'zones.zone_name')
-            ->get();
+            $total_supplier_payments = Payment::where('payment_type', 'Supplier Payment')->whereNull('deleted_at')->sum('amount');
+            $total_creditors = max(0, $total_purchase - $total_supplier_payments);
 
-        /* Creditors Outstanding & Aging Report */
-        $creditors_aging_query = DB::table('purchase_invoices')
-            ->join('suppliers', 'purchase_invoices.supplier_id', '=', 'suppliers.id')
-            ->leftJoinSub(
-                DB::table('payments')
-                    ->whereNull('deleted_at')
-                    ->where('payment_type', 'Supplier Payment')
-                    ->select('reference_id', DB::raw('SUM(amount) as paid_amount'))
-                    ->groupBy('reference_id'),
-                'p',
-                'p.reference_id',
-                '=',
-                'purchase_invoices.id'
-            )
-            ->whereNull('purchase_invoices.deleted_at')
-            ->whereNull('suppliers.deleted_at')
-            ->whereRaw('(purchase_invoices.grand_total - COALESCE(p.paid_amount, 0)) > 0')
-            ->select(
-                'suppliers.id as supplier_id',
-                'suppliers.name as supplier_name',
-                DB::raw('SUM(purchase_invoices.grand_total - COALESCE(p.paid_amount, 0)) as total_due'),
-                DB::raw('SUM(CASE WHEN DATEDIFF(CURDATE(), purchase_invoices.invoice_date) <= 30 THEN (purchase_invoices.grand_total - COALESCE(p.paid_amount, 0)) ELSE 0 END) as bucket_30'),
-                DB::raw('SUM(CASE WHEN DATEDIFF(CURDATE(), purchase_invoices.invoice_date) BETWEEN 31 AND 60 THEN (purchase_invoices.grand_total - COALESCE(p.paid_amount, 0)) ELSE 0 END) as bucket_60'),
-                DB::raw('SUM(CASE WHEN DATEDIFF(CURDATE(), purchase_invoices.invoice_date) BETWEEN 61 AND 90 THEN (purchase_invoices.grand_total - COALESCE(p.paid_amount, 0)) ELSE 0 END) as bucket_90'),
-                DB::raw('SUM(CASE WHEN DATEDIFF(CURDATE(), purchase_invoices.invoice_date) > 90 THEN (purchase_invoices.grand_total - COALESCE(p.paid_amount, 0)) ELSE 0 END) as bucket_above_90')
-            )->groupBy('suppliers.id', 'suppliers.name')
-            ->orderBy('suppliers.id', 'asc');
+            /* Debtors Outstanding & Aging Report - cached 5 mins */
+            $debtors_aging = Cache::remember('dashboard_debtors_aging', 300, function () {
+                return DB::table('sales_invoices')
+                    ->join('customers', 'sales_invoices.customer_id', '=', 'customers.id')
+                    ->leftJoin('zones', 'customers.zone_id', '=', 'zones.id')
+                    ->leftJoinSub(
+                        DB::table('payments')
+                            ->whereNull('deleted_at')
+                            ->where('payment_type', 'Customer Collection')
+                            ->select('reference_id', DB::raw('SUM(amount) as paid_amount'))
+                            ->groupBy('reference_id'),
+                        'p',
+                        'p.reference_id',
+                        '=',
+                        'sales_invoices.id'
+                    )
+                    ->leftJoin('sales_orders as so_direct', 'so_direct.id', '=', 'sales_invoices.so_id')
+                    ->leftJoin('sales_orders as so_json', function ($join) {
+                        $join->whereRaw('JSON_LENGTH(sales_invoices.so_ids) > 0')
+                            ->whereRaw('so_json.id = JSON_UNQUOTE(JSON_EXTRACT(sales_invoices.so_ids, "$[0]"))');
+                    })
+                    ->whereNull('sales_invoices.deleted_at')
+                    ->whereNull('customers.deleted_at')
+                    ->whereIn('sales_invoices.invoice_status', ['Unpaid/Credit', 'Partially Paid'])
+                    ->whereRaw('(sales_invoices.grand_total - COALESCE(p.paid_amount, 0)) > 0')
+                    ->where(function ($query) {
+                        $query->whereNotNull('sales_invoices.so_id')
+                            ->orWhereRaw('JSON_LENGTH(sales_invoices.so_ids) > 0');
+                    })
+                    ->select(
+                        DB::raw('COALESCE(zones.zone_name, "No Zone") as zone_name'),
+                        DB::raw('SUM(sales_invoices.grand_total - COALESCE(p.paid_amount, 0)) as total_due'),
+                        DB::raw('SUM(CASE WHEN DATEDIFF(CURDATE(), sales_invoices.inv_date) <= 30 
+                                    THEN (sales_invoices.grand_total - COALESCE(p.paid_amount, 0)) 
+                                    ELSE 0 END) as bucket_30'),
+                        DB::raw('SUM(CASE WHEN DATEDIFF(CURDATE(), sales_invoices.inv_date) BETWEEN 31 AND 60 
+                                    THEN (sales_invoices.grand_total - COALESCE(p.paid_amount, 0)) 
+                                    ELSE 0 END) as bucket_60'),
+                        DB::raw('SUM(CASE WHEN DATEDIFF(CURDATE(), sales_invoices.inv_date) BETWEEN 61 AND 90 
+                                    THEN (sales_invoices.grand_total - COALESCE(p.paid_amount, 0)) 
+                                    ELSE 0 END) as bucket_90'),
+                        DB::raw('SUM(CASE WHEN DATEDIFF(CURDATE(), sales_invoices.inv_date) > 90 
+                                    THEN (sales_invoices.grand_total - COALESCE(p.paid_amount, 0)) 
+                                    ELSE 0 END) as bucket_above_90')
+                    )
+                    ->groupBy('zones.id', 'zones.zone_name')
+                    ->get();
+            });
 
-        $all_creditors_list = $creditors_aging_query->get();
-        $creditors_total_count = $all_creditors_list->count();
-        $creditors_aging = $all_creditors_list->slice(0, 10)->values();
+            /* Creditors Outstanding & Aging Report - cached 5 mins + SQL LIMIT 10 */
+            $creditorsData = Cache::remember('dashboard_creditors_aging', 300, function () {
+                $creditors_aging_query = DB::table('purchase_invoices')
+                    ->join('suppliers', 'purchase_invoices.supplier_id', '=', 'suppliers.id')
+                    ->leftJoinSub(
+                        DB::table('payments')
+                            ->whereNull('deleted_at')
+                            ->where('payment_type', 'Supplier Payment')
+                            ->select('reference_id', DB::raw('SUM(amount) as paid_amount'))
+                            ->groupBy('reference_id'),
+                        'p',
+                        'p.reference_id',
+                        '=',
+                        'purchase_invoices.id'
+                    )
+                    ->whereNull('purchase_invoices.deleted_at')
+                    ->whereNull('suppliers.deleted_at')
+                    ->whereRaw('(purchase_invoices.grand_total - COALESCE(p.paid_amount, 0)) > 0')
+                    ->select(
+                        'suppliers.id as supplier_id',
+                        'suppliers.name as supplier_name',
+                        DB::raw('SUM(purchase_invoices.grand_total - COALESCE(p.paid_amount, 0)) as total_due'),
+                        DB::raw('SUM(CASE WHEN DATEDIFF(CURDATE(), purchase_invoices.invoice_date) <= 30 THEN (purchase_invoices.grand_total - COALESCE(p.paid_amount, 0)) ELSE 0 END) as bucket_30'),
+                        DB::raw('SUM(CASE WHEN DATEDIFF(CURDATE(), purchase_invoices.invoice_date) BETWEEN 31 AND 60 THEN (purchase_invoices.grand_total - COALESCE(p.paid_amount, 0)) ELSE 0 END) as bucket_60'),
+                        DB::raw('SUM(CASE WHEN DATEDIFF(CURDATE(), purchase_invoices.invoice_date) BETWEEN 61 AND 90 THEN (purchase_invoices.grand_total - COALESCE(p.paid_amount, 0)) ELSE 0 END) as bucket_90'),
+                        DB::raw('SUM(CASE WHEN DATEDIFF(CURDATE(), purchase_invoices.invoice_date) > 90 THEN (purchase_invoices.grand_total - COALESCE(p.paid_amount, 0)) ELSE 0 END) as bucket_above_90')
+                    )->groupBy('suppliers.id', 'suppliers.name')
+                    ->orderBy('suppliers.id', 'asc');
 
-        $collection_performance = $total_sales_value > 0 ? round((($total_sales_value - $total_debtors) / $total_sales_value) * 100) : 0;
+                return [
+                    'count' => DB::query()->fromSub($creditors_aging_query, 'c_sub')->count(),
+                    'rows' => (clone $creditors_aging_query)->limit(10)->get(),
+                ];
+            });
+            $creditors_total_count = $creditorsData['count'];
+            $creditors_aging = $creditorsData['rows'];
 
-        /* Item-wise Stock Value */
-        $fabric_value = StockEntryItem::where('store_category_id', 1)->whereNull('deleted_at')->sum(DB::raw('(qty_in - COALESCE(qty_out, 0)) * price'));
+            $collection_performance = $total_sales_value > 0 ? round((($total_sales_value - $total_debtors) / $total_sales_value) * 100) : 0;
 
-        $accessories_value = StockEntryItem::where('store_category_id', 2)->whereNull('deleted_at')->sum(DB::raw('(qty_in - COALESCE(qty_out, 0)) * price'));
+            /* 12-Month Chart Data (2 grouped queries instead of 48 queries) */
+            $chartStart = Carbon::today()->startOfMonth()->subMonths(11);
+            $chartEnd = Carbon::today()->endOfMonth();
 
-        $activeJobCardIds = JobCardEntry::whereNotIn('status', ['Production Completed', 'Closed'])->pluck('id');
-        $wip_material_cost = JobCardIssueItem::whereIn('job_card_entry_id', $activeJobCardIds)->join('stock_entry_items', 'job_card_issue_items.stock_entry_item_id', '=', 'stock_entry_items.id')->whereNull('job_card_issue_items.deleted_at')->sum(DB::raw('job_card_issue_items.qty_issue * stock_entry_items.price'));
-        $wip_process_cost = JobCardOperation::whereIn('job_card_entry_id', $activeJobCardIds)->sum('total_cost');
-        $wip_value = $wip_material_cost + $wip_process_cost;
+            $salesByMonth = SalesInvoice::whereBetween('inv_date', [$chartStart, $chartEnd])
+                ->where($activeSalesFilter)
+                ->selectRaw("DATE_FORMAT(inv_date, '%Y-%m') as ym, SUM(grand_total) as total_sales, SUM(received_amount) as total_collection")
+                ->groupBy('ym')
+                ->get()
+                ->keyBy('ym');
 
-        $wip_cost_breakdown = collect();
+            $purchaseByMonth = PurchaseInvoice::whereBetween('invoice_date', [$chartStart, $chartEnd])
+                ->whereNull('deleted_at')
+                ->selectRaw("DATE_FORMAT(invoice_date, '%Y-%m') as ym, SUM(grand_total) as total_purchase, SUM(received_amount) as total_payment")
+                ->groupBy('ym')
+                ->get()
+                ->keyBy('ym');
 
-        $finished_goods_value = StockEntryItem::where('stock_type', 'finished_goods')->whereNull('deleted_at')->sum(DB::raw('(qty_in - COALESCE(qty_out, 0)) * price'));
+            for ($i = 11; $i >= 0; $i--) {
+                $date = Carbon::today()->startOfMonth()->subMonths($i);
+                $ym = $date->format('Y-m');
+                $months_labels[] = $date->format('M');
 
-        $maintenance_raised = Ticket::count();
-        $maintenance_attended = Ticket::whereNotNull('resolved_date')->count();
-        $maintenance_pending = Ticket::where('status', 'Active')->whereNull('resolved_date')->count();
+                $sRow = $salesByMonth[$ym] ?? null;
+                $pRow = $purchaseByMonth[$ym] ?? null;
 
-        $expiring_documents = DocumentRepository::where('validity_date', '>=', Carbon::now())->where('validity_date', '<=', Carbon::now()->addDays(90))->whereNull('deleted_at')->get();
-
-        $months_labels = [];
-        $sales_chart_data = [];
-        $collection_chart_data = [];
-        $purchase_chart_data = [];
-        $payment_chart_data = [];
-
-        for ($i = 11; $i >= 0; $i--) {
-            $date = Carbon::today()->startOfMonth()->subMonths($i);
-            $monthStart = $date->copy()->startOfMonth();
-            $monthEnd = $date->copy()->endOfMonth();
-            $months_labels[] = $date->format('M');
-
-            $sales_chart_data[] = round(SalesInvoice::whereBetween('inv_date', [$monthStart, $monthEnd])->where($activeSalesFilter)->sum('grand_total'), 2);
-            $collection_chart_data[] = round(SalesInvoice::whereBetween('inv_date', [$monthStart, $monthEnd])->where($activeSalesFilter)->sum('received_amount'), 2);
-
-            $purchase_chart_data[] = round(PurchaseInvoice::whereBetween('invoice_date', [$monthStart, $monthEnd])->whereNull('deleted_at')->sum('grand_total'), 2);
-            $payment_chart_data[] = round(PurchaseInvoice::whereBetween('invoice_date', [$monthStart, $monthEnd])->whereNull('deleted_at')->sum('received_amount'), 2);
+                $sales_chart_data[] = $sRow ? round(floatval($sRow->total_sales), 2) : 0;
+                $collection_chart_data[] = $sRow ? round(floatval($sRow->total_collection), 2) : 0;
+                $purchase_chart_data[] = $pRow ? round(floatval($pRow->total_purchase), 2) : 0;
+                $payment_chart_data[] = $pRow ? round(floatval($pRow->total_payment), 2) : 0;
+            }
         }
 
-        $wipQuery = JobCardEntry::with([
-            'processGroup',
-            'tasks.assignee.serviceProvider'
-        ])->where('grand_total_qty', '>', 0)
-            ->whereNotIn('status', ['Production Completed', 'Closed']);
+        /* Item-wise Stock Value & Stock/Material Dashboard */
+        $fabric_value = 0; $accessories_value = 0; $finished_goods_value = 0;
+        $fabric_stock_summary = []; $total_fabric_stock_qty = 0; $total_fabric_stock_val = 0;
+        $fabric_shortage_count = 0; $fabric_excess_count = 0;
+        $fabric_utilisation_summary = []; $total_util_issued = 0; $total_util_consumed = 0; $total_util_wastage = 0; $total_util_pct = 0;
+        $core_total_stock = 0; $core_total_wip = 0; $core_total_fg = 0; $core_total_pipeline = 0;
 
-        $jobCards = $wipQuery->get();
-        $groupedRows = [];
+        if ($canStockMaterial) {
+            $fabric_value = StockEntryItem::where('store_category_id', 1)->whereNull('deleted_at')->sum(DB::raw('(qty_in - COALESCE(qty_out, 0)) * price'));
+            $accessories_value = StockEntryItem::where('store_category_id', 2)->whereNull('deleted_at')->sum(DB::raw('(qty_in - COALESCE(qty_out, 0)) * price'));
+            $finished_goods_value = StockEntryItem::where('stock_type', 'finished_goods')->whereNull('deleted_at')->sum(DB::raw('(qty_in - COALESCE(qty_out, 0)) * price'));
 
-        $userSpId = auth()->user()->service_provider_id;
-        $isAdmin = auth()->id() == 1 || auth()->user()->hasRole('Super Admin');
+            /* Fabric & Store Stock Dashboard */
+            $minStocksByBrand = DB::table('stock_entry_items as sei')
+                ->join('raw_materials as rm', 'sei.raw_material_id', '=', 'rm.id')
+                ->where('sei.store_category_id', 1)
+                ->whereNull('sei.deleted_at')
+                ->select('sei.brand_id', 'rm.id as rm_id', DB::raw('COALESCE(rm.min_stock, 0) as min_stock'))
+                ->distinct()
+                ->get()
+                ->groupBy('brand_id')
+                ->map(function ($items) {
+                    return $items->sum('min_stock');
+                });
 
-        $userUnitStageId = null;
-        if (!$isAdmin && $userSpId && auth()->user()->serviceProvider) {
-            $userUnitStageId = auth()->user()->serviceProvider->operation_stage_id;
+            $fabricStockRaw = DB::table('stock_entry_items as sei')
+                ->leftJoin('brands as b', 'sei.brand_id', '=', 'b.id')
+                ->where('sei.store_category_id', 1)
+                ->whereNull('sei.deleted_at')
+                ->select(
+                    'sei.brand_id',
+                    DB::raw('COALESCE(b.brand_name, "Unknown Brand") as brand_name'),
+                    DB::raw('SUM(sei.qty_in - COALESCE(sei.qty_out, 0)) as stock'),
+                    DB::raw('SUM((sei.qty_in - COALESCE(sei.qty_out, 0)) * COALESCE(sei.price, 0)) as stock_value'),
+                    DB::raw('ROUND(AVG(DATEDIFF(CURDATE(), sei.created_at))) as avg_days')
+                )
+                ->groupBy('sei.brand_id', 'b.brand_name')
+                ->having('stock', '>', 0)
+                ->orderByDesc('stock')
+                ->get();
+
+            foreach ($fabricStockRaw as $row) {
+                $brandId = $row->brand_id;
+                $stock = floatval($row->stock);
+                $stockValue = floatval($row->stock_value);
+                $avgDays = intval($row->avg_days);
+                $minStock = floatval($minStocksByBrand[$brandId] ?? 0);
+
+                $shortage = max(0, $minStock - $stock);
+                $excess = max(0, $stock - $minStock);
+
+                if ($shortage > 0)
+                    $fabric_shortage_count++;
+                if ($excess > 0)
+                    $fabric_excess_count++;
+
+                $total_fabric_stock_qty += $stock;
+                $total_fabric_stock_val += $stockValue;
+
+                $fabric_stock_summary[] = [
+                    'brand_id' => $brandId,
+                    'brand_name' => $row->brand_name,
+                    'stock' => $stock,
+                    'stock_value' => $stockValue,
+                    'days_in_warehouse' => $avgDays,
+                    'min_stock' => $minStock,
+                    'shortage' => $shortage,
+                    'excess' => $excess,
+                ];
+            }
+
+            /* Fabric Utilisation Dashboard - cached 5 mins */
+            $fabricUtilData = Cache::remember('dashboard_fabric_utilisation', 300, function () {
+                return $this->computeFabricUtilisationSummary();
+            });
+            $fabric_utilisation_summary = $fabricUtilData['summary'];
+            $total_util_issued = $fabricUtilData['total_issued'];
+            $total_util_consumed = $fabricUtilData['total_consumed'];
+            $total_util_wastage = $fabricUtilData['total_wastage'];
+            $total_util_pct = $fabricUtilData['total_util_pct'];
+
+            /* Core Material Planner Dashboard - cached 5 mins */
+            $corePlannerTotals = Cache::remember('dashboard_core_planner_totals', 300, function () {
+                return $this->getCoreMaterialPlannerTotals();
+            });
+            $core_total_stock = $corePlannerTotals['total_stock'];
+            $core_total_wip = $corePlannerTotals['total_wip'];
+            $core_total_fg = $corePlannerTotals['total_fg'];
+            $core_total_pipeline = $corePlannerTotals['total_pipeline'];
         }
 
-        $allMovements = DB::table('production_movements')
-            ->select(
-                'job_card_id',
-                'operation_stage_id',
-                DB::raw('SUM(inward_qty) as total_inward'),
-                DB::raw('SUM(outward_qty) as total_outward')
-            )
-            ->groupBy('job_card_id', 'operation_stage_id')
-            ->get();
+        /* Production Dashboard */
+        $wip_value = 0; $wip_cost_breakdown = collect();
+        $production_wip = collect(); $production_plan_qty = 0; $production_achieved_qty = 0; $production_efficiency = 0;
+        $delivery_overdue = collect(); $process_wise_status = collect();
+        $cutting_emp_present = 0; $cutting_emp_total = 0; $cutting_pieces_cut = 0;
+        $cutting_active_job_cards = 0; $cutting_completed_job_cards = 0; $cutting_total_job_cards = 0;
+        $cutting_target = 0; $cutting_completed = 0; $cutting_pending = 0; $cutting_efficiency = 0;
+        $cutting_job_cards_list = collect();
 
-        foreach ($jobCards as $jc) {
-            $schedules = ProcessSchedule::with('operationStage')->where('job_card_entry_id', $jc->id)->orderBy('id', 'asc')->get();
+        if ($canProduction) {
+            $activeJobCardIds = JobCardEntry::whereNotIn('status', ['Production Completed', 'Closed'])->pluck('id');
+            $wip_material_cost = JobCardIssueItem::whereIn('job_card_entry_id', $activeJobCardIds)->join('stock_entry_items', 'job_card_issue_items.stock_entry_item_id', '=', 'stock_entry_items.id')->whereNull('job_card_issue_items.deleted_at')->sum(DB::raw('job_card_issue_items.qty_issue * stock_entry_items.price'));
+            $wip_process_cost = JobCardOperation::whereIn('job_card_entry_id', $activeJobCardIds)->sum('total_cost');
+            $wip_value = $wip_material_cost + $wip_process_cost;
 
-            if ($schedules->isEmpty()) {
-                $processName = $jc->processGroup ? $jc->processGroup->name : 'N/A';
+            $wipQuery = JobCardEntry::with([
+                'processGroup',
+                'tasks.assignee.serviceProvider'
+            ])->where('grand_total_qty', '>', 0)
+                ->whereNotIn('status', ['Production Completed', 'Closed']);
 
-                $totalProduced = DB::table('production_receipt_items')->join('production_receipts', 'production_receipt_items.production_receipt_id', '=', 'production_receipts.id')->where('production_receipts.job_card_id', $jc->id)->where('production_receipts.status', 'Posted')->sum('qty_to_receive');
+            $jobCards = $wipQuery->get();
+            $jobCardIds = $jobCards->pluck('id');
+            $groupedRows = [];
 
-                $periodInward = $jc->grand_total_qty;
-                $periodOutward = $totalProduced ?? 0;
-                $currentWip = max(0, $periodInward - $periodOutward);
+            $userSpId = $authUser->service_provider_id;
+            $isAdmin = $authId == 1 || $authUser->hasRole('Super Admin');
 
-                if ($currentWip > 0) {
+            $userUnitStageId = null;
+            if (!$isAdmin && $userSpId && $authUser->serviceProvider) {
+                $userUnitStageId = $authUser->serviceProvider->operation_stage_id;
+            }
+
+            $allMovements = DB::table('production_movements')
+                ->select(
+                    'job_card_id',
+                    'operation_stage_id',
+                    DB::raw('SUM(inward_qty) as total_inward'),
+                    DB::raw('SUM(outward_qty) as total_outward')
+                )
+                ->groupBy('job_card_id', 'operation_stage_id')
+                ->get()
+                ->groupBy('job_card_id');
+
+            $schedulesByJc = ProcessSchedule::with('operationStage')
+                ->whereIn('job_card_entry_id', $jobCardIds)
+                ->orderBy('id', 'asc')
+                ->get()
+                ->groupBy('job_card_entry_id');
+
+            $producedByJc = DB::table('production_receipt_items')
+                ->join('production_receipts', 'production_receipt_items.production_receipt_id', '=', 'production_receipts.id')
+                ->where('production_receipts.status', 'Posted')
+                ->whereIn('production_receipts.job_card_id', $jobCardIds)
+                ->select('production_receipts.job_card_id', DB::raw('SUM(qty_to_receive) as total_produced'))
+                ->groupBy('production_receipts.job_card_id')
+                ->pluck('total_produced', 'job_card_id');
+
+            foreach ($jobCards as $jc) {
+                $schedules = $schedulesByJc->get($jc->id, collect());
+                $jcMovements = $allMovements->get($jc->id, collect());
+
+                if ($schedules->isEmpty()) {
+                    $processName = $jc->processGroup ? $jc->processGroup->name : 'N/A';
+                    $totalProduced = $producedByJc[$jc->id] ?? 0;
+
+                    $periodInward = $jc->grand_total_qty;
+                    $periodOutward = $totalProduced ?? 0;
+                    $currentWip = max(0, $periodInward - $periodOutward);
+
+                    if ($currentWip > 0) {
+                        $hasSpTask = false;
+                        $unitName = 'Unassigned';
+
+                        if (!$isAdmin && $userSpId) {
+                            $hasSpTask = $jc->tasks->filter(function ($t) use ($userSpId) {
+                                return $t->assignee && $t->assignee->service_provider_id == $userSpId;
+                            })->isNotEmpty();
+
+                            $isProcessResponsible = ($userUnitStageId && $jc->process_group_id == $userUnitStageId);
+
+                            if (!$hasSpTask && !$isProcessResponsible)
+                                continue;
+                            $unitName = $authUser->serviceProvider->name ?? 'Unknown Unit';
+                        } else {
+                            $firstTask = $jc->tasks->first();
+                            $unitName = ($firstTask && $firstTask->assignee && $firstTask->assignee->serviceProvider) ? $firstTask->assignee->serviceProvider->name : 'Unassigned';
+                        }
+
+                        $stageName = $processName;
+                        $key = $stageName;
+
+                        if (!isset($groupedRows[$key])) {
+                            $groupedRows[$key] = (object) [
+                                'operation_stage_name' => $stageName,
+                                'opening' => 0,
+                                'inward' => 0,
+                                'outward' => 0,
+                                'wip' => 0,
+                            ];
+                        }
+                        $groupedRows[$key]->inward += $periodInward;
+                        $groupedRows[$key]->outward += $periodOutward;
+                        $groupedRows[$key]->wip += $currentWip;
+                    }
+                    continue;
+                }
+
+                foreach ($schedules as $index => $schedule) {
+                    $stageMovement = $jcMovements->where('operation_stage_id', $schedule->operation_stage_id)->first();
+
+                    $inward = $stageMovement ? $stageMovement->total_inward : 0;
+                    $outward = $stageMovement ? $stageMovement->total_outward : 0;
+
+                    if ($index === 0 && $inward == 0) {
+                        $inward = $jc->grand_total_qty;
+                    }
+
+                    $wip = max(0, $inward - $outward);
+
                     $hasSpTask = false;
-                    $unitName = 'Unassigned';
 
                     if (!$isAdmin && $userSpId) {
-                        $hasSpTask = $jc->tasks->filter(function ($t) use ($userSpId) {
+                        $hasSpTask = $jc->tasks->where('stage_id', $schedule->id)->filter(function ($t) use ($userSpId) {
                             return $t->assignee && $t->assignee->service_provider_id == $userSpId;
                         })->isNotEmpty();
 
-                        $isProcessResponsible = ($userUnitStageId && $jc->process_group_id == $userUnitStageId);
+                        $isStageResponsible = ($userUnitStageId && $schedule->operation_stage_id == $userUnitStageId);
 
-                        if (!$hasSpTask && !$isProcessResponsible)
+                        if (!$hasSpTask && !$isStageResponsible)
                             continue;
-                        $unitName = auth()->user()->serviceProvider->name ?? 'Unknown Unit';
-                    } else {
-                        $firstTask = $jc->tasks->first();
-                        $unitName = ($firstTask && $firstTask->assignee && $firstTask->assignee->serviceProvider) ? $firstTask->assignee->serviceProvider->name : 'Unassigned';
                     }
 
-                    $stageName = $processName;
+                    $stageName = $schedule->operationStage->operation_stage_name ?? 'N/A';
                     $key = $stageName;
 
                     if (!isset($groupedRows[$key])) {
@@ -450,189 +688,76 @@ class HomeController extends Controller
                             'wip' => 0,
                         ];
                     }
-                    $groupedRows[$key]->inward += $periodInward;
-                    $groupedRows[$key]->outward += $periodOutward;
-                    $groupedRows[$key]->wip += $currentWip;
+                    $groupedRows[$key]->inward += $inward;
+                    $groupedRows[$key]->outward += $outward;
+                    $groupedRows[$key]->wip += $wip;
                 }
-                continue;
             }
 
-            foreach ($schedules as $index => $schedule) {
-                $stageMovement = $allMovements->where('job_card_id', $jc->id)->where('operation_stage_id', $schedule->operation_stage_id)->first();
+            /* Production WIP (Unit Wise) */
+            $production_wip = collect(array_values($groupedRows))->filter(function ($row) {
+                return $row->inward > 0 || $row->outward > 0 || $row->wip > 0;
+            })->values();
 
-                $inward = $stageMovement ? $stageMovement->total_inward : 0;
-                $outward = $stageMovement ? $stageMovement->total_outward : 0;
+            $production_plan_qty = JobCardEntry::whereMonth('job_card_date', Carbon::now()->month)->whereYear('job_card_date', Carbon::now()->year)->whereNull('deleted_at')->sum('grand_total_qty');
+            $production_achieved_qty = DB::table('production_receipt_items')->join('production_receipts', 'production_receipt_items.production_receipt_id', '=', 'production_receipts.id')->whereMonth('production_receipts.receipt_date', Carbon::now()->month)->whereYear('production_receipts.receipt_date', Carbon::now()->year)->sum('production_receipt_items.scan_qty');
+            $production_efficiency = $production_plan_qty > 0 ? round(($production_achieved_qty / $production_plan_qty) * 100) : 0;
 
-                if ($index === 0 && $inward == 0) {
-                    $inward = $jc->grand_total_qty;
-                }
+            $delivery_overdue = JobCardEntry::whereNotIn('status', ['Production Completed', 'Closed'])->whereNotNull('delivery_date')->where('delivery_date', '<', Carbon::today())->whereNull('deleted_at')->select('job_card_no', 'delivery_date', 'grand_total_qty', DB::raw('DATEDIFF(CURDATE(), delivery_date) as overdue_days'))->orderByDesc('overdue_days')->take(5)->get();
 
-                $wip = max(0, $inward - $outward);
+            $process_wise_status = DB::table('tasks')
+                ->join('process_schedules', 'tasks.stage_id', '=', 'process_schedules.id')
+                ->join('operation_stages', 'process_schedules.operation_stage_id', '=', 'operation_stages.id')
+                ->whereNull('tasks.deleted_at')
+                ->whereNull('process_schedules.deleted_at')
+                ->select(
+                    'operation_stages.operation_stage_name',
+                    DB::raw("SUM(CASE WHEN tasks.status = 'Planned'    THEN 1 ELSE 0 END) as planned"),
+                    DB::raw("SUM(CASE WHEN tasks.status = 'In Progress' THEN 1 ELSE 0 END) as in_progress"),
+                    DB::raw("SUM(CASE WHEN tasks.status = 'Completed'  THEN 1 ELSE 0 END) as completed"),
+                    DB::raw("SUM(CASE WHEN tasks.status = 'Hold'       THEN 1 ELSE 0 END) as hold")
+                )
+                ->groupBy('operation_stages.id', 'operation_stages.operation_stage_name')
+                ->get();
 
-                $hasSpTask = false;
-
-                if (!$isAdmin && $userSpId) {
-                    $hasSpTask = $jc->tasks->where('stage_id', $schedule->id)->filter(function ($t) use ($userSpId) {
-                        return $t->assignee && $t->assignee->service_provider_id == $userSpId;
-                    })->isNotEmpty();
-
-                    $isStageResponsible = ($userUnitStageId && $schedule->operation_stage_id == $userUnitStageId);
-
-                    if (!$hasSpTask && !$isStageResponsible)
-                        continue;
-                }
-
-                $stageName = $schedule->operationStage->operation_stage_name ?? 'N/A';
-                $key = $stageName;
-
-                if (!isset($groupedRows[$key])) {
-                    $groupedRows[$key] = (object) [
-                        'operation_stage_name' => $stageName,
-                        'opening' => 0,
-                        'inward' => 0,
-                        'outward' => 0,
-                        'wip' => 0,
-                    ];
-                }
-                $groupedRows[$key]->inward += $inward;
-                $groupedRows[$key]->outward += $outward;
-                $groupedRows[$key]->wip += $wip;
-            }
-        }
-
-        /* Production WIP (Unit Wise) */
-        $production_wip = collect(array_values($groupedRows))->filter(function ($row) {
-            return $row->inward > 0 || $row->outward > 0 || $row->wip > 0;
-        })->values();
-
-        $production_plan_qty = JobCardEntry::whereMonth('job_card_date', Carbon::now()->month)->whereYear('job_card_date', Carbon::now()->year)->whereNull('deleted_at')->sum('grand_total_qty');
-
-        $production_achieved_qty = DB::table('production_receipt_items')->join('production_receipts', 'production_receipt_items.production_receipt_id', '=', 'production_receipts.id')->whereMonth('production_receipts.receipt_date', Carbon::now()->month)->whereYear('production_receipts.receipt_date', Carbon::now()->year)->sum('production_receipt_items.scan_qty');
-
-        $production_efficiency = $production_plan_qty > 0 ? round(($production_achieved_qty / $production_plan_qty) * 100) : 0;
-
-        $delivery_overdue = JobCardEntry::whereNotIn('status', ['Production Completed', 'Closed'])->whereNotNull('delivery_date')->where('delivery_date', '<', Carbon::today())->whereNull('deleted_at')->select('job_card_no', 'delivery_date', 'grand_total_qty', DB::raw('DATEDIFF(CURDATE(), delivery_date) as overdue_days'))->orderByDesc('overdue_days')->take(5)->get();
-
-        $process_wise_status = DB::table('tasks')
-            ->join('process_schedules', 'tasks.stage_id', '=', 'process_schedules.id')
-            ->join('operation_stages', 'process_schedules.operation_stage_id', '=', 'operation_stages.id')
-            ->whereNull('tasks.deleted_at')
-            ->whereNull('process_schedules.deleted_at')
-            ->select(
-                'operation_stages.operation_stage_name',
-                DB::raw("SUM(CASE WHEN tasks.status = 'Planned'    THEN 1 ELSE 0 END) as planned"),
-                DB::raw("SUM(CASE WHEN tasks.status = 'In Progress' THEN 1 ELSE 0 END) as in_progress"),
-                DB::raw("SUM(CASE WHEN tasks.status = 'Completed'  THEN 1 ELSE 0 END) as completed"),
-                DB::raw("SUM(CASE WHEN tasks.status = 'Hold'       THEN 1 ELSE 0 END) as hold")
-            )
-            ->groupBy('operation_stages.id', 'operation_stages.operation_stage_name')
-            ->get();
-
-        /* Fabric & Store Stock Dashboard */
-        $minStocksByBrand = DB::table('stock_entry_items as sei')
-            ->join('raw_materials as rm', 'sei.raw_material_id', '=', 'rm.id')
-            ->where('sei.store_category_id', 1)
-            ->whereNull('sei.deleted_at')
-            ->select('sei.brand_id', 'rm.id as rm_id', DB::raw('COALESCE(rm.min_stock, 0) as min_stock'))
-            ->distinct()
-            ->get()
-            ->groupBy('brand_id')
-            ->map(function ($items) {
-                return $items->sum('min_stock');
+            /* Cutting Department Dashboard (Today's Operations) - cached 5 mins */
+            $cuttingData = Cache::remember('dashboard_cutting_' . $today->toDateString(), 300, function () use ($today) {
+                return $this->computeCuttingDashboardData($today);
             });
-
-        $fabricStockRaw = DB::table('stock_entry_items as sei')
-            ->leftJoin('brands as b', 'sei.brand_id', '=', 'b.id')
-            ->where('sei.store_category_id', 1)
-            ->whereNull('sei.deleted_at')
-            ->select(
-                'sei.brand_id',
-                DB::raw('COALESCE(b.brand_name, "Unknown Brand") as brand_name'),
-                DB::raw('SUM(sei.qty_in - COALESCE(sei.qty_out, 0)) as stock'),
-                DB::raw('SUM((sei.qty_in - COALESCE(sei.qty_out, 0)) * COALESCE(sei.price, 0)) as stock_value'),
-                DB::raw('ROUND(AVG(DATEDIFF(CURDATE(), sei.created_at))) as avg_days')
-            )
-            ->groupBy('sei.brand_id', 'b.brand_name')
-            ->having('stock', '>', 0)
-            ->orderByDesc('stock')
-            ->get();
-
-        $fabric_stock_summary = [];
-        $total_fabric_stock_qty = 0;
-        $total_fabric_stock_val = 0;
-        $fabric_shortage_count = 0;
-        $fabric_excess_count = 0;
-
-        foreach ($fabricStockRaw as $row) {
-            $brandId = $row->brand_id;
-            $stock = floatval($row->stock);
-            $stockValue = floatval($row->stock_value);
-            $avgDays = intval($row->avg_days);
-            $minStock = floatval($minStocksByBrand[$brandId] ?? 0);
-
-            $shortage = max(0, $minStock - $stock);
-            $excess = max(0, $stock - $minStock);
-
-            if ($shortage > 0)
-                $fabric_shortage_count++;
-            if ($excess > 0)
-                $fabric_excess_count++;
-
-            $total_fabric_stock_qty += $stock;
-            $total_fabric_stock_val += $stockValue;
-
-            $fabric_stock_summary[] = [
-                'brand_id' => $brandId,
-                'brand_name' => $row->brand_name,
-                'stock' => $stock,
-                'stock_value' => $stockValue,
-                'days_in_warehouse' => $avgDays,
-                'min_stock' => $minStock,
-                'shortage' => $shortage,
-                'excess' => $excess,
-            ];
+            $cutting_emp_present = $cuttingData['emp_present'];
+            $cutting_emp_total = $cuttingData['emp_total'];
+            $cutting_pieces_cut = $cuttingData['pieces_cut_today'];
+            $cutting_active_job_cards = $cuttingData['active_job_cards_count'];
+            $cutting_completed_job_cards = $cuttingData['completed_job_cards_count'];
+            $cutting_total_job_cards = $cuttingData['total_job_cards_count'];
+            $cutting_target = $cuttingData['target'];
+            $cutting_completed = $cuttingData['completed'];
+            $cutting_pending = $cuttingData['pending'];
+            $cutting_efficiency = $cuttingData['efficiency'];
+            $cutting_job_cards_list = $cuttingData['job_cards_list'];
         }
 
-        /* Fabric Utilisation Dashboard */
-        $fabricUtilData = $this->computeFabricUtilisationSummary();
-        $fabric_utilisation_summary = $fabricUtilData['summary'];
-        $total_util_issued = $fabricUtilData['total_issued'];
-        $total_util_consumed = $fabricUtilData['total_consumed'];
-        $total_util_wastage = $fabricUtilData['total_wastage'];
-        $total_util_pct = $fabricUtilData['total_util_pct'];
+        /* Suppliers & Maintenance Dashboard */
+        $maintenance_raised = 0; $maintenance_attended = 0; $maintenance_pending = 0;
+        $expiring_documents = collect();
+        $supplier_perf_count = 0; $supplier_perf_spend = 0; $supplier_perf_ontime = 100; $supplier_perf_returns = 0;
 
-        /* Core Material Planner Dashboard */
-        $corePlannerTotals = $this->getCoreMaterialPlannerTotals();
-        $core_total_stock = $corePlannerTotals['total_stock'];
-        $core_total_wip = $corePlannerTotals['total_wip'];
-        $core_total_fg = $corePlannerTotals['total_fg'];
-        $core_total_pipeline = $corePlannerTotals['total_pipeline'];
+        if ($canSuppliersMaint) {
+            $maintenance_raised = Ticket::count();
+            $maintenance_attended = Ticket::whereNotNull('resolved_date')->count();
+            $maintenance_pending = Ticket::where('status', 'Active')->whereNull('resolved_date')->count();
 
-        /* Supplier Performance Dashboard */
-        $supplierPerfData = $this->computeSupplierPerformanceData();
-        $supplier_perf_count = $supplierPerfData['kpis']['total_suppliers'];
-        $supplier_perf_spend = $supplierPerfData['kpis']['total_spend'];
-        $supplier_perf_ontime = $supplierPerfData['kpis']['overall_ontime'];
-        $supplier_perf_returns = $supplierPerfData['kpis']['total_returns'];
+            $expiring_documents = DocumentRepository::where('validity_date', '>=', Carbon::now())->where('validity_date', '<=', Carbon::now()->addDays(90))->whereNull('deleted_at')->get();
 
-        /* Executive Fulfillment & Warehouse Operations KPI Card */
-        $kpiCardData = $this->computeOperationsKpiCard();
-
-        /* Cutting Department Dashboard (Today's Operations) */
-        $cuttingData = $this->computeCuttingDashboardData($today);
-        $cutting_emp_present = $cuttingData['emp_present'];
-        $cutting_emp_total = $cuttingData['emp_total'];
-        $cutting_pieces_cut = $cuttingData['pieces_cut_today'];
-        $cutting_active_job_cards = $cuttingData['active_job_cards_count'];
-        $cutting_completed_job_cards = $cuttingData['completed_job_cards_count'];
-        $cutting_total_job_cards = $cuttingData['total_job_cards_count'];
-        $cutting_target = $cuttingData['target'];
-        $cutting_completed = $cuttingData['completed'];
-        $cutting_pending = $cuttingData['pending'];
-        $cutting_efficiency = $cuttingData['efficiency'];
-        $cutting_job_cards_list = $cuttingData['job_cards_list'];
-
-        $payroll_unit_summary = $this->getPayrollUnitSummaryData(intval(date('n')), intval(date('Y')));
+            /* Supplier Performance Dashboard - cached 5 mins */
+            $supplierPerfData = Cache::remember('dashboard_supplier_perf', 300, function () {
+                return $this->computeSupplierPerformanceData();
+            });
+            $supplier_perf_count = $supplierPerfData['kpis']['total_suppliers'];
+            $supplier_perf_spend = $supplierPerfData['kpis']['total_spend'];
+            $supplier_perf_ontime = $supplierPerfData['kpis']['overall_ontime'];
+            $supplier_perf_returns = $supplierPerfData['kpis']['total_returns'];
+        }
 
         return view('dashboard', compact(
             'sales_today',

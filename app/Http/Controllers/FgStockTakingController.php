@@ -1649,7 +1649,7 @@ class FgStockTakingController extends Controller
     protected function buildSummaryStats(StockTakingSession $session): array
     {
         $state = self::computeSessionItemsState($session);
-        if ($session->status === 'Completed' && ($state['stats']['total_barcode_scanned_qty'] ?? 0) <= 0.0001 && ($state['stats']['total_open_qty'] ?? 0) > 0.0001) {
+        if ($session->status === 'Completed' && ($state['stats']['total_open_qty'] ?? 0) > 0.0001) {
             $state = self::computeSessionItemsState($session, true);
             $state = self::applyManualDiffEntryToState($session, $state);
         }
@@ -3648,6 +3648,27 @@ class FgStockTakingController extends Controller
             $msg = "Stock taking session {$session->session_no} has been finalized. Adjustment Stock Entry {$adjustmentEntryNo} created with {$discCount} discrepancy items (Stock ledger updated).";
         } else {
             $msg = "Stock taking session {$session->session_no} has been finalized. Perfect match! No discrepancies found.";
+        }
+
+        if (!$alreadyFinalized) {
+            \App\Models\Log::create([
+                'user_id' => auth()->id(),
+                'action_type' => 'finalize',
+                'module' => 'fg_stock_taking',
+                'table_name' => 'stock_taking_sessions',
+                'record_id' => $session->id,
+                'old_values' => json_encode(['status' => 'In Progress']),
+                'new_values' => json_encode([
+                    'status' => $session->status,
+                    'session_no' => $session->session_no,
+                    'adjustment_entry_no' => $adjustmentEntryNo,
+                    'discrepancy_count' => $discCount,
+                ]),
+                'ip_address' => $request->ip(),
+                'user_agent' => $request->userAgent(),
+                'description' => $msg,
+                'created_at' => now(),
+            ]);
         }
 
         return response()->json([

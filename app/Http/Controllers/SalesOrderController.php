@@ -1148,12 +1148,11 @@ class SalesOrderController extends Controller
                     'stock_entry_items.size',
                     'stock_entry_items.color_id',
                     'stock_entry_items.store_location_id',
-                    DB::raw("COALESCE(store_locations.store_location, 'Unassigned') as rack_no"),
+                    DB::raw("COALESCE(NULLIF(TRIM(store_locations.store_location), ''), 'Unassigned') as rack_no"),
                     DB::raw('(stock_entry_items.qty_in - COALESCE(stock_entry_items.qty_out, 0)) as avail_qty')
                 )
                 ->where('stock_entry_items.stock_type', 'finished_goods')
                 ->whereNull('stock_entry_items.deleted_at')
-                ->whereRaw('(stock_entry_items.qty_in - COALESCE(stock_entry_items.qty_out, 0)) > 0')
                 ->where(function ($q) use ($artNos, $skus) {
                     if (!empty($artNos)) {
                         $q->whereIn('stock_entry_items.art_no', $artNos);
@@ -1172,15 +1171,39 @@ class SalesOrderController extends Controller
                 ->orderBy('store_locations.store_location', 'asc')
                 ->orderBy('stock_entry_items.id', 'asc')
                 ->get();
-
+            
+            $rackGrouped = [];
             foreach ($stockRows as $sr) {
                 $keyArtSize = strtoupper(trim((string) $sr->art_no)) . '|' . strtoupper(trim((string) $sr->size));
-                $stockPool[$keyArtSize][] = [
-                    'rack_no' => $sr->rack_no,
-                    'avail_qty' => (float) $sr->avail_qty,
-                    'color_id' => $sr->color_id,
-                    'sku' => $sr->sku,
-                ];
+                $rk = (string) $sr->rack_no;
+                if (!isset($rackGrouped[$keyArtSize][$rk])) {
+                    $rackGrouped[$keyArtSize][$rk] = [
+                        'rack_no' => $rk,
+                        'avail_qty' => 0.0,
+                        'color_id' => $sr->color_id,
+                        'sku' => $sr->sku,
+                    ];
+                }
+                $rackGrouped[$keyArtSize][$rk]['avail_qty'] += (float) $sr->avail_qty;
+            }
+            foreach ($rackGrouped as $k => $slots) {
+                $slotList = array_values(array_filter($slots, fn($s) => ($s['avail_qty'] ?? 0) > 0));
+                if (empty($slotList)) {
+                    continue;
+                }
+                usort($slotList, function ($a, $b) {
+                    $aUn = ($a['rack_no'] === 'Unassigned') ? 1 : 0;
+                    $bUn = ($b['rack_no'] === 'Unassigned') ? 1 : 0;
+                    if ($aUn !== $bUn) {
+                        return $aUn <=> $bUn;
+                    }
+                    $qtyCmp = $b['avail_qty'] <=> $a['avail_qty'];
+                    if ($qtyCmp !== 0) {
+                        return $qtyCmp;
+                    }
+                    return strnatcasecmp($a['rack_no'], $b['rack_no']);
+                });
+                $stockPool[$k] = $slotList;
             }
         }
 
@@ -1204,7 +1227,7 @@ class SalesOrderController extends Controller
             }
         }
 
-        // Check Job Cards started per art_no (if a Job Card exists, production has started -> WIP)
+
         $jobCardArtNos = [];
         if (!empty($artNos)) {
             $jcArtRows = DB::table('job_card_fabric_details')
@@ -2030,11 +2053,28 @@ class SalesOrderController extends Controller
         }
 
         $searchTerms = [$term];
+        $aliasArtSizes = [];
         if (\Illuminate\Support\Facades\Schema::hasTable('barcode_aliases')) {
-            $alias = DB::table('barcode_aliases')->where('old_barcode', $term)->first();
-            if ($alias && !empty($alias->new_barcode)) {
-                $searchTerms[] = $alias->new_barcode;
+            $aliases = DB::table('barcode_aliases')
+                ->where('old_barcode', $term)
+                ->orWhere('new_barcode', $term)
+                ->get();
+            foreach ($aliases as $alias) {
+                if (!empty($alias->new_barcode)) {
+                    $searchTerms[] = $alias->new_barcode;
+                }
+                if (!empty($alias->old_barcode)) {
+                    $searchTerms[] = $alias->old_barcode;
+                }
+                if (!empty($alias->art_no) && !empty($alias->size)) {
+                    $aliasArtSizes[] = [
+                        'art_no' => $alias->art_no,
+                        'size' => $alias->size,
+                        'sleeve_type' => $alias->sleeve_type ?? '',
+                    ];
+                }
             }
+            $searchTerms = array_values(array_unique(array_filter($searchTerms)));
         }
 
         $query = DB::table('stock_entry_items')
@@ -2062,12 +2102,28 @@ class SalesOrderController extends Controller
             $this->applyBrandPrefixFilter($query, $brandId, $includeMerged);
         }
 
-        $results = $query->where(function ($query) use ($term, $searchTerms) {
+        $results = $query->where(function ($query) use ($term, $searchTerms, $aliasArtSizes) {
                 $query->where('stock_entry_items.finished_item_code', 'LIKE', "%{$term}%")
-                      ->orWhere('stock_entry_items.barcode', 'LIKE', "%{$term}%")
                       ->orWhere('stock_entry_items.art_no', 'LIKE', "%{$term}%");
                 foreach ($searchTerms as $st) {
-                    $query->orWhere('stock_entry_items.sku', 'LIKE', "%{$st}%");
+                    $query->orWhere('stock_entry_items.sku', 'LIKE', "%{$st}%")
+                          ->orWhere('stock_entry_items.barcode', 'LIKE', "%{$st}%");
+                }
+                foreach ($aliasArtSizes as $as) {
+                    $query->orWhere(function ($sub) use ($as) {
+                        $sub->where('stock_entry_items.art_no', $as['art_no'])
+                            ->where('stock_entry_items.size', $as['size']);
+                        if (!empty($as['sleeve_type'])) {
+                            $slvUpper = strtoupper(trim((string) $as['sleeve_type']));
+                            if (in_array($slvUpper, ['FULL', 'F/S', 'FS', 'FULL SLEEVE'], true)) {
+                                $sub->whereIn('stock_entry_items.sleeve_type', ['FULL', 'Full', 'F/S', 'Fs', 'Full Sleeve', 'F/S Sleeve', 'FS']);
+                            } elseif (in_array($slvUpper, ['HALF', 'H/S', 'HS', 'HALF SLEEVE'], true)) {
+                                $sub->whereIn('stock_entry_items.sleeve_type', ['HALF', 'Half', 'H/S', 'Hs', 'Half Sleeve', 'H/S Sleeve', 'HS']);
+                            } else {
+                                $sub->where('stock_entry_items.sleeve_type', $as['sleeve_type']);
+                            }
+                        }
+                    });
                 }
             })
             ->select(

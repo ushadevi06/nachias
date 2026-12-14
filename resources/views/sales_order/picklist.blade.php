@@ -598,7 +598,7 @@
                                             <td>{{ $sno++ }}</td>
                                             <td class="text-left art-cell">{{ $row['art_no'] }}</td>
                                             <td class="text-left">{{ $row['description'] }}</td>
-                                            <td class="rack-cell">{{ $row['rack_no'] }}</td>
+                                            <td class="rack-cell">{{ (!empty($row['rack_no']) && !in_array($row['rack_no'], ['Production', 'Raw Material', 'Unassigned'], true)) ? $row['rack_no'] : '-' }}</td>
                                             @foreach($sizes as $sz)
                                                 <td>
                                                     @if(!empty($row['sizes'][$sz]))
@@ -613,7 +613,7 @@
                                                 @if($row['status'] === 'Ready')
                                                     <span class="status-badge st-ready">Ready</span>
                                                 @elseif($row['status'] === 'WIP')
-                                                    <span class="status-badge st-wip">WIP ({{ number_format($row['qty'], 0) }})</span>
+                                                    <span class="status-badge st-wip">WIP</span>
                                                 @elseif($row['status'] === 'Fabric')
                                                     <span class="status-badge st-fabric">Fabric</span>
                                                 @endif

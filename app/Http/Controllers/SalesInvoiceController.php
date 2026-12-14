@@ -359,6 +359,10 @@ class SalesInvoiceController extends Controller
                     $badges = [];
                     $rawNames = [];
                     foreach ($effectiveStoreIds as $sid) {
+                        $storeQty = $storeQtyMap[(int) $inv->id][(int) $sid] ?? 0.0;
+                        if ($storeQty <= 0) {
+                            continue;
+                        }
                         $sName = $allStoreNamesMap[$sid] ?? 'Store #' . $sid;
                         $rawNames[] = $sName;
                         $badgeCls = 'bg-label-primary';
@@ -371,10 +375,11 @@ class SalesInvoiceController extends Controller
                         } elseif (stripos($sName, 'assort') !== false) {
                             $badgeCls = 'bg-label-success';
                         }
-                        $storeQty = $storeQtyMap[(int) $inv->id][(int) $sid] ?? 0.0;
                         $badges[] = '<span class="badge ' . $badgeCls . '">' . e($sName) . ' - ' . $formatQtyLabel($storeQty) . '</span>';
                     }
-                    $storeBadgeHtml = '<div class="d-flex flex-column align-items-start gap-1">' . implode('', $badges) . '</div>';
+                    $storeBadgeHtml = !empty($badges)
+                        ? '<div class="d-flex flex-column align-items-start gap-1">' . implode('', $badges) . '</div>'
+                        : '<span class="text-muted">-</span>';
                     $storeName = implode(', ', $rawNames);
                 } else {
                     $storeName = 'Finished Goods';
@@ -390,7 +395,9 @@ class SalesInvoiceController extends Controller
                     }
                     $singleSid = (int) ($effectiveStoreIds[0] ?? $inv->store_id ?? 3);
                     $singleQty = $storeQtyMap[(int) $inv->id][$singleSid] ?? (float) ($inv->total_qty ?? 0);
-                    $storeBadgeHtml = '<span class="badge ' . $storeBadgeClass . '">' . e($storeName) . ' - ' . $formatQtyLabel($singleQty) . '</span>';
+                    $storeBadgeHtml = $singleQty > 0
+                        ? '<span class="badge ' . $storeBadgeClass . '">' . e($storeName) . ' - ' . $formatQtyLabel($singleQty) . '</span>'
+                        : '<span class="badge ' . $storeBadgeClass . '">' . e($storeName) . '</span>';
                 }
 
                 $soInfo = '';
@@ -842,10 +849,15 @@ class SalesInvoiceController extends Controller
                             $validator->errors()->add("items.{$index}.mrp", "MRP and Price cannot be the same (Art No: {$artNo}).");
                         }
                         $picklistRack = trim((string)($item['picklist_rack'] ?? ''));
-                        $pickedRack = trim((string)($item['picked_rack'] ?? ''));
+                        $rawPickedRack = $item['picked_rack'] ?? '';
+                        $pickedRackList = is_array($rawPickedRack)
+                            ? array_values(array_filter(array_map('trim', $rawPickedRack)))
+                            : array_values(array_filter(array_map('trim', explode(',', (string)$rawPickedRack))));
+                        $pickedRack = implode(', ', $pickedRackList);
                         $rackReason = trim((string)($item['rack_mismatch_reason'] ?? ''));
-                        if ($picklistRack !== '' && $pickedRack !== '' && strcasecmp($picklistRack, $pickedRack) !== 0 && $rackReason === '') {
-                            $validator->errors()->add("items.{$index}.rack_mismatch_reason", "Reason is required when picking from a different rack ({$pickedRack} instead of {$picklistRack}) for Art No: {$artNo}.");
+                        $hasExtraOrDiffRack = $picklistRack !== '' && !empty($pickedRackList) && collect($pickedRackList)->contains(fn($rk) => strcasecmp($rk, $picklistRack) !== 0);
+                        if ($hasExtraOrDiffRack && $rackReason === '') {
+                            $validator->errors()->add("items.{$index}.rack_mismatch_reason", 'Please Enter a reason');
                         }
                         $expectedSize = trim((string)($item['expected_size'] ?? ''));
                         $pickedSize = trim((string)($item['size_name'] ?? $item['size'] ?? ''));
@@ -1069,7 +1081,13 @@ class SalesInvoiceController extends Controller
                 }
                 $invoiceId = $invoice->id;
                 foreach ($submittedItems as $item) {
-                    $isExtra = !empty($item['is_extra']);
+                    $rawPickedRack = $item['picked_rack'] ?? '';
+                    $pickedRackList = is_array($rawPickedRack)
+                        ? array_values(array_filter(array_map('trim', $rawPickedRack)))
+                        : array_values(array_filter(array_map('trim', explode(',', (string)$rawPickedRack))));
+                    $pickedRackStr = implode(', ', $pickedRackList);
+                    $hasPicklistRack = !empty($item['picklist_rack']) || $pickedRackStr !== '';
+                    $isExtra = !$hasPicklistRack && !empty($item['is_extra']) && (string)$item['is_extra'] !== '0';
 
                     $apiColor = $item['api_color'] ?? null;
                     if (empty($apiColor)) {
@@ -1204,7 +1222,7 @@ class SalesInvoiceController extends Controller
                             'stock_entry_item_id' => $stockEntryItemId,
                             'is_extra' => $isExtra,
                             'picklist_rack' => !empty($item['picklist_rack']) ? trim((string)$item['picklist_rack']) : null,
-                            'picked_rack' => !empty($item['picked_rack']) ? trim((string)$item['picked_rack']) : null,
+                            'picked_rack' => $pickedRackStr !== '' ? $pickedRackStr : null,
                             'rack_mismatch_reason' => !empty($item['rack_mismatch_reason']) ? trim((string)$item['rack_mismatch_reason']) : null,
                             'size_mismatch_reason' => !empty($item['size_mismatch_reason']) ? trim((string)$item['size_mismatch_reason']) : null,
                         ]
@@ -1712,6 +1730,7 @@ class SalesInvoiceController extends Controller
                         $artNo = $stockEntryItem->art_no;
                     }
 
+                    $sizeMatchVal = trim((string)($item->size ? $item->size->size : ($item->size_id ?: '')));
                     $stockQty = 0;
                     if ($item->sku) {
                         $itemMatchingSkus = [$item->sku];
@@ -1723,24 +1742,22 @@ class SalesInvoiceController extends Controller
                         }
                         $itemMatchingSkus = array_values(array_unique(array_filter($itemMatchingSkus)));
 
-                        $stockQtyQuery = DB::table('stock_entry_items')
+                        $baseStockQtyQuery = DB::table('stock_entry_items')
                             ->where('stock_entry_items.stock_type', 'finished_goods')
                             ->whereNull('stock_entry_items.deleted_at');
                         $targetStoreIds = $this->normalizeStoreIds(request()->input('store_ids'), request()->input('store_id') ?: ($so->store_id ?: 3));
-                        $this->applyFgStoreStockFilter($stockQtyQuery, $targetStoreIds);
 
-                        $stockQtyQuery->where(function($q) use ($itemMatchingSkus, $artNo, $item, $sleeveType) {
+                        $baseStockQtyQuery->where(function($q) use ($itemMatchingSkus, $artNo, $sizeMatchVal, $sleeveType) {
                             $q->whereIn('sku', $itemMatchingSkus)
                               ->orWhereIn('barcode', $itemMatchingSkus);
 
-                            if (!empty($artNo) && !empty($item->size_id)) {
-                                $q->orWhere(function($sub) use ($artNo, $item, $sleeveType) {
+                            if (!empty($artNo) && $sizeMatchVal !== '') {
+                                $q->orWhere(function($sub) use ($artNo, $sizeMatchVal, $sleeveType) {
                                     $artNoNorm = trim(preg_replace('/\s+/', ' ', $artNo));
                                     $sub->where(function($aq) use ($artNo, $artNoNorm) {
                                         $aq->where('art_no', $artNo)
-                                           ->orWhere('art_no', 'LIKE', "%{$artNo}%")
-                                           ->orWhere('art_no', 'LIKE', "%{$artNoNorm}%");
-                                    })->where('size', $item->size_id);
+                                           ->orWhereRaw('TRIM(art_no) = ?', [$artNoNorm]);
+                                    })->where('size', $sizeMatchVal);
 
                                     if (!empty($sleeveType)) {
                                         $sleeveUpper = strtoupper(trim($sleeveType));
@@ -1756,27 +1773,65 @@ class SalesInvoiceController extends Controller
                             }
                         });
 
+                        $stockQtyQuery = clone $baseStockQtyQuery;
+                        $this->applyFgStoreStockFilter($stockQtyQuery, $targetStoreIds);
+
                         $stockQty = $stockQtyQuery->sum(DB::raw('qty_in - COALESCE(qty_out, 0)')) ?? 0;
 
+                        $storeStockMap = [];
+                        foreach ($targetStoreIds as $sid) {
+                            $storeStockMap[(string)$sid] = 0.0;
+                        }
+                        $storeRows = (clone $baseStockQtyQuery)
+                            ->select('store_type_id', DB::raw('SUM(qty_in - COALESCE(qty_out, 0)) as bal'))
+                            ->groupBy('store_type_id')
+                            ->get();
+                        foreach ($storeRows as $sr) {
+                            $sidKey = $sr->store_type_id ? (string)$sr->store_type_id : '3';
+                            $storeStockMap[$sidKey] = ($storeStockMap[$sidKey] ?? 0.0) + (float)$sr->bal;
+                        }
+
                         $rackQuery = clone $stockQtyQuery;
-                        $availableRacks = $rackQuery
+                        $rackRows = $rackQuery
                             ->leftJoin('store_locations', 'stock_entry_items.store_location_id', '=', 'store_locations.id')
-                            ->whereRaw('(stock_entry_items.qty_in - COALESCE(stock_entry_items.qty_out, 0)) > 0')
                             ->orderByRaw("CASE WHEN store_locations.store_location IS NULL OR store_locations.store_location = '' THEN 1 ELSE 0 END")
                             ->orderBy('store_locations.store_location', 'asc')
                             ->orderBy('stock_entry_items.id', 'asc')
-                            ->selectRaw("COALESCE(store_locations.store_location, 'Unassigned') as rack_name")
-                            ->pluck('rack_name')
-                            ->unique()
-                            ->values()
-                            ->toArray();
+                            ->selectRaw("COALESCE(NULLIF(TRIM(store_locations.store_location), ''), 'Unassigned') as rack_name, (stock_entry_items.qty_in - COALESCE(stock_entry_items.qty_out, 0)) as bal")
+                            ->get();
+
+                        $rackStockMap = [];
+                        foreach ($rackRows as $rr) {
+                            $rk = (string) $rr->rack_name;
+                            $rackStockMap[$rk] = ($rackStockMap[$rk] ?? 0.0) + (float) $rr->bal;
+                        }
+                        $rackStockMap = array_filter($rackStockMap, fn($bal) => $bal > 0);
+                        uksort($rackStockMap, function ($rkA, $rkB) use ($rackStockMap) {
+                            $aUn = ($rkA === 'Unassigned') ? 1 : 0;
+                            $bUn = ($rkB === 'Unassigned') ? 1 : 0;
+                            if ($aUn !== $bUn) {
+                                return $aUn <=> $bUn;
+                            }
+                            $qtyCmp = ($rackStockMap[$rkB] ?? 0.0) <=> ($rackStockMap[$rkA] ?? 0.0);
+                            if ($qtyCmp !== 0) {
+                                return $qtyCmp;
+                            }
+                            return strnatcasecmp($rkA, $rkB);
+                        });
+                        $availableRacks = array_keys($rackStockMap);
                     } elseif ($item->stock_entry_item_id) {
                         $stockQty = DB::table('stock_entry_items')->where('id', $item->stock_entry_item_id)->whereNull('deleted_at')->value(DB::raw('qty_in - COALESCE(qty_out, 0)')) ?? 0;
+                        $storeStockMap = [];
+                        $rackStockMap = [];
                         $availableRacks = [];
                     } elseif ($stockEntryItem) {
                         $stockQty = DB::table('stock_entry_items')->where('id', $stockEntryItem->id)->whereNull('deleted_at')->value(DB::raw('qty_in - COALESCE(qty_out, 0)')) ?? 0;
+                        $storeStockMap = [];
+                        $rackStockMap = [];
                         $availableRacks = [];
                     } else {
+                        $storeStockMap = [];
+                        $rackStockMap = [];
                         $availableRacks = [];
                     }
                     $picklistRack = $availableRacks[0] ?? '';
@@ -1848,6 +1903,7 @@ class SalesInvoiceController extends Controller
                         'uom_code' => $item->uom_id ?: '',
                         'qty' => $pendingQty, 
                         'stock_qty' => (float)$stockQty,
+                        'store_stock' => $storeStockMap,
                         'rate' => $finalRate,
                         'mrp' => $finalMrp,
                         'amount' => (float)$finalRate * $pendingQty,
@@ -1868,6 +1924,7 @@ class SalesInvoiceController extends Controller
                         'stock_entry_item_id' => $item->stock_entry_item_id ?: ($stockEntryItem ? $stockEntryItem->id : null),
                         'picklist_rack' => $picklistRack,
                         'available_racks' => $availableRacks,
+                        'rack_stock' => $rackStockMap ?? [],
                     ];
 
                     $existingItemKey = $allItems->search(function($i) use ($itemData) {
@@ -4107,8 +4164,8 @@ class SalesInvoiceController extends Controller
         if (!empty($priorityCases)) {
             $stockQuery->orderByRaw('CASE ' . implode(' ', $priorityCases) . ' ELSE 999 END');
         }
-        if (!empty($item->picked_rack) && !in_array($item->picked_rack, ['Other Rack', 'Unassigned'], true)) {
-            $pickedLocIds = DB::table('store_locations')->where('store_location', $item->picked_rack)->pluck('id')->toArray();
+        if (!empty($item->picked_rack)) {
+            $pickedLocIds = $this->getPickedRackLocationIds($item->picked_rack);
             if (!empty($pickedLocIds)) {
                 $locIdsCsv = implode(',', array_map('intval', $pickedLocIds));
                 $stockQuery->orderByRaw("CASE WHEN store_location_id IN ({$locIdsCsv}) THEN 0 ELSE 1 END");
@@ -4269,8 +4326,8 @@ class SalesInvoiceController extends Controller
                     $stockQuery->whereIn('sleeve_type', $sleeveDbValues);
                 }
 
-                if (!empty($item->picked_rack) && !in_array($item->picked_rack, ['Other Rack', 'Unassigned'], true)) {
-            $pickedLocIds = DB::table('store_locations')->where('store_location', $item->picked_rack)->pluck('id')->toArray();
+                if (!empty($item->picked_rack)) {
+            $pickedLocIds = $this->getPickedRackLocationIds($item->picked_rack);
             if (!empty($pickedLocIds)) {
                 $locIdsCsv = implode(',', array_map('intval', $pickedLocIds));
                 $stockQuery->orderByRaw("CASE WHEN store_location_id IN ({$locIdsCsv}) THEN 0 ELSE 1 END");
@@ -4737,5 +4794,17 @@ class SalesInvoiceController extends Controller
         $pdf = Pdf::loadView('sales_invoice.delivery_order_landscape', compact('invoice', 'setting', 'totalPcs'));
         $pdf->setPaper('A4', 'landscape');
         return $pdf->stream('Delivery_Order_' . $safeInvoiceNo . '.pdf');
+    }
+
+    private function getPickedRackLocationIds(?string $pickedRack): array
+    {
+        $racks = array_values(array_filter(
+            array_map('trim', explode(',', (string) $pickedRack)),
+            fn($rk) => $rk !== '' && !in_array($rk, ['Other Rack', 'Unassigned'], true)
+        ));
+        if (empty($racks)) {
+            return [];
+        }
+        return DB::table('store_locations')->whereIn('store_location', $racks)->pluck('id')->toArray();
     }
 }

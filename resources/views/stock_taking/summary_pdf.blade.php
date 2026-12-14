@@ -57,6 +57,7 @@
         $finalStockQty = $scannedQty;
         $finalStockVal = $scannedVal;
         $finalStockSkus = $touchedSkus;
+        $pureScannedQty = max(0, round($scannedQty - $openQty, 0));
 
         $countAccuracy = $targetSysQty > 0 ? round(($scannedQty / $targetSysQty) * 100, 1) : 100.0;
         if ($countAccuracy > 100.0) {
@@ -345,17 +346,21 @@
                 <td style="text-align: center; font-weight: 700; font-size: 10.5px; padding: 7.5px 4px; border: 1px solid #d1e1ee;">{{ !empty($isOpenStockAsScanned) ? '' : '+ ' }}{{ number_format($openQty, 0) }} pcs</td>
                 <td style="text-align: right; font-weight: 700; font-size: 10.5px; padding: 7.5px 6px; border: 1px solid #d1e1ee;">{{ !empty($isOpenStockAsScanned) ? '' : '+ ' }}Rs. {{ number_format($openVal, 2) }}</td>
                 <td style="font-size: 8.5px; color: #1e3a8a; padding: 7.5px 6px; border: 1px solid #d1e1ee; line-height: 1.25;">
-                    {{ !empty($isOpenStockAsScanned) ? 'No barcode scans; full physical count entered via Open Stock and compared against System Stock.' : 'Found during stock taking (physical stock not updated in system). Potential inward issue.' }}
+                    @if(!empty($isOpenStockAsScanned))
+                        {{ $pureScannedQty > 0.0001 ? 'Entered via Open Stock (without barcode scan); included in Physical Scanned Stock below.' : 'No barcode scans; full physical count entered via Open Stock and compared against System Stock.' }}
+                    @else
+                        Found during stock taking (physical stock not updated in system). Potential inward issue.
+                    @endif
                 </td>
             </tr>
             <tr style="background-color: #fafbff;">
                 <td style="text-align: center; font-weight: 700; font-size: 10px; padding: 7.5px 2px; border: 1px solid #d1e1ee;">3.</td>
                 <td style="padding: 7.5px 6px; border: 1px solid #d1e1ee;">
                     <strong style="font-size: 10.5px; color: #0f172a;">(=) Total Expected Stock</strong><br>
-                    @if(!empty($isOpenStockAsScanned))
+                    @if(abs($movementQty) > 0.0001)
+                        <span style="font-size: 8px; color: #64748b;">(System {{ number_format($initialSysQty, 0) }} {{ $movementQty > 0 ? '+' : '-' }} {{ number_format(abs($movementQty), 0) }} pcs movement during audit)</span>
+                    @elseif(!empty($isOpenStockAsScanned))
                         <span style="font-size: 8px; color: #64748b;">(System stock before count)</span>
-                    @elseif(abs($movementQty) > 0.0001)
-                        <span style="font-size: 8px; color: #64748b;">(System {{ number_format($initialSysQty, 0) }} {{ $movementQty > 0 ? '+' : '-' }} {{ number_format(abs($movementQty), 0) }} pcs inward/movement during audit)</span>
                     @else
                         <span style="font-size: 8px; color: #64748b;">(System stock + Open stock)</span>
                     @endif
@@ -363,7 +368,7 @@
                 <td style="text-align: center; font-weight: 700; font-size: 10.5px; padding: 7.5px 4px; border: 1px solid #d1e1ee;">{{ number_format($totalSkus) }} SKUs</td>
                 <td style="text-align: center; font-weight: 700; font-size: 10.5px; padding: 7.5px 4px; border: 1px solid #d1e1ee;">{{ number_format($targetSysQty, 0) }} pcs</td>
                 <td style="text-align: right; font-weight: 700; font-size: 10.5px; padding: 7.5px 6px; border: 1px solid #d1e1ee;">Rs. {{ number_format($targetSysVal, 2) }}</td>
-                <td style="font-size: 8.5px; color: #475569; padding: 7.5px 6px; border: 1px solid #d1e1ee; line-height: 1.25;">Theoretical stock as per system + open stock.</td>
+                <td style="font-size: 8.5px; color: #475569; padding: 7.5px 6px; border: 1px solid #d1e1ee; line-height: 1.25;">{{ !empty($isOpenStockAsScanned) ? 'System stock before count (excluding Open Stock).' : 'Theoretical stock as per system + open stock.' }}</td>
             </tr>
             <tr style="background-color: #f0fdf4; color: #15803d;">
                 <td style="text-align: center; font-weight: 700; font-size: 10px; padding: 7.5px 2px; border: 1px solid #d1e1ee;">4.</td>
@@ -372,7 +377,12 @@
                     <span style="font-size: 8px; color: #64748b;">(Actual stock counted on racks)</span>
                 </td>
                 <td style="text-align: center; font-weight: 700; font-size: 10.5px; padding: 7.5px 4px; border: 1px solid #d1e1ee;">{{ number_format($touchedSkus) }} SKUs</td>
-                <td style="text-align: center; font-weight: 700; font-size: 10.5px; padding: 7.5px 4px; border: 1px solid #d1e1ee;">{{ number_format($scannedQty, 0) }} pcs</td>
+                <td style="text-align: center; font-weight: 700; font-size: 10.5px; padding: 7.5px 4px; border: 1px solid #d1e1ee;">
+                    {{ number_format($scannedQty, 0) }} pcs
+                    @if(!empty($isOpenStockAsScanned) && $openQty > 0.0001 && $pureScannedQty > 0.0001)
+                        <br><span style="font-size: 9px; font-weight: 600; color: #166534;">({{ number_format($pureScannedQty, 0) }} Scanned + {{ number_format($openQty, 0) }} Open)</span>
+                    @endif
+                </td>
                 <td style="text-align: right; font-weight: 700; font-size: 10.5px; padding: 7.5px 6px; border: 1px solid #d1e1ee;">Rs. {{ number_format($scannedVal, 2) }}</td>
                 <td style="font-size: 8.5px; color: #166534; padding: 7.5px 6px; border: 1px solid #d1e1ee; line-height: 1.25;">Items physically scanned and verified on racks.</td>
             </tr>
@@ -441,7 +451,7 @@
                         <td style="vertical-align: middle; text-align: left;">
                             <div style="font-size: 7px; font-weight: 800; color: #002d72; text-transform: uppercase; line-height: 1.1;">TOTAL SCANNED</div>
                             <div style="font-size: 14.5px; font-weight: 800; color: #0284c7; line-height: 1.1; margin: 2px 0;">{{ number_format($scannedQty, 0) }}</div>
-                            <div style="font-size: 6.8px; color: #64748b; font-weight: 500; line-height: 1.1;">@if(!empty($isOpenStockAsScanned))({{ $touchedSkus }} SKUs - Open Stock)@else(Total SKUs: {{ $touchedSkus }})@endif</div>
+                            <div style="font-size: 6.8px; color: #64748b; font-weight: 500; line-height: 1.1;">@if(!empty($isOpenStockAsScanned) && $pureScannedQty > 0.0001)({{ number_format($pureScannedQty, 0) }} + {{ number_format($openQty, 0) }} Open)@elseif(!empty($isOpenStockAsScanned))({{ $touchedSkus }} SKUs | Open Stock)@else(Total SKUs: {{ $touchedSkus }})@endif</div>
                         </td>
                     </tr>
                 </table>

@@ -29,6 +29,11 @@ class SalesInvoiceItem extends Model
         'stock_allocations',
         'scanned_qty',
         'is_extra',
+        'picklist_rack',
+        'picked_rack',
+        'rack_mismatch_reason',
+        'expected_size',
+        'size_mismatch_reason',
     ];
 
     protected $casts = [

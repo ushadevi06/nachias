@@ -2,6 +2,7 @@
 @section('title', 'Add Stock Movement - ' . env('WEBSITE_NAME'))
 
 @section('content')
+
 <div class="container-xxl section-padding">
     <div class="row mb-3">
         <div class="col-12">
@@ -16,8 +17,8 @@
                     </p>
                 </div>
                 <div class="d-flex gap-2">
-                    <a href="{{ route('stock_movements.index') }}" class="btn btn-outline-secondary btn-sm">
-                        <i class="ri ri-arrow-left-line me-1"></i> Back to Stock Movements
+                    <a href="{{ route('stock_movements.index') }}" class="btn btn-outline-secondary btn">
+                        <i class="ri ri-arrow-left-line me-1"></i> Back
                     </a>
                 </div>
             </div>
@@ -235,6 +236,17 @@
         </div>
     </div>
 </div>
+<style>
+    .move-qty-input::-webkit-outer-spin-button,
+    .move-qty-input::-webkit-inner-spin-button {
+        -webkit-appearance: none;
+        margin: 0;
+    }
+    .move-qty-input {
+        -moz-appearance: textfield;
+        appearance: textfield;
+    }
+</style>
 @endsection
 
 @section('scripts')
@@ -399,10 +411,10 @@ $(document).ready(function() {
                     <td><code>${item.sku}</code></td>
                     <td class="text-end fw-bold text-primary">${item.available_qty}</td>
                     <td class="text-end">
-                        <input type="number" step="0.01" min="0.01" max="${item.available_qty}"
+                        <input type="number" step="1" min="1" max="${Math.floor(item.available_qty)}" inputmode="numeric"
                             class="form-control form-control-sm text-end move-qty-input"
                             data-row-key="${item.row_key}"
-                            value="${state.move_qty}">
+                            value="${Math.floor(state.move_qty)}">
                     </td>
                 </tr>`;
             });
@@ -496,16 +508,36 @@ $(document).ready(function() {
         recalcSelectedSummary();
     });
 
-    $(document).on('input change', '.move-qty-input', function() {
-        let max = parseFloat($(this).attr('max')) || 0;
-        let val = parseFloat($(this).val());
-        if (val > max) {
-            val = max;
-            $(this).val(max);
-        } else if (val < 0) {
-            val = 0;
-            $(this).val(0);
+    $(document).on('wheel', '.move-qty-input', function(e) {
+        e.preventDefault();
+        $(this).blur();
+    });
+
+    $(document).on('keydown', '.move-qty-input', function(e) {
+        if (['.', ',', 'e', 'E', '+', '-', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
+            e.preventDefault();
         }
+    });
+
+    $(document).on('input change', '.move-qty-input', function() {
+        let raw = String($(this).val() || '');
+        if (raw.includes('.')) {
+            raw = raw.split('.')[0];
+        }
+        raw = raw.replace(/[^0-9]/g, '');
+
+        let max = Math.floor(parseFloat($(this).attr('max')) || 0);
+        let val = raw === '' ? 0 : parseInt(raw, 10);
+
+        if (raw !== '' && val > max) {
+            val = max;
+            raw = String(max);
+        }
+
+        if ($(this).val() !== raw) {
+            $(this).val(raw);
+        }
+
         let key = $(this).data('row-key');
         if (selectionMap[key]) {
             selectionMap[key].move_qty = isNaN(val) ? 0 : val;
