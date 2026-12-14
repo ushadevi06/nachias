@@ -6843,9 +6843,11 @@ class WarehouseReportController extends Controller
                 ->select(
                     'stock_entry_items.brand_id',
                     'stock_entry_items.art_no',
-                    DB::raw('SUM(stock_entry_items.qty_in - stock_entry_items.qty_out) as current_qty'),
-                    DB::raw('SUM((stock_entry_items.qty_in - stock_entry_items.qty_out) * stock_entry_items.price) as current_value'),
-                    DB::raw('DATEDIFF(NOW(), MIN(COALESCE(stock_entries.stock_date, stock_entry_items.created_at))) as oldest_days'),
+                    DB::raw('SUM(stock_entry_items.qty_in - COALESCE(stock_entry_items.qty_out, 0)) as current_qty'),
+                    DB::raw('SUM((stock_entry_items.qty_in - COALESCE(stock_entry_items.qty_out, 0)) * stock_entry_items.price) as current_value'),
+                    DB::raw('SUM(CASE WHEN (stock_entry_items.qty_in - COALESCE(stock_entry_items.qty_out, 0)) > 0 AND DATEDIFF(NOW(), COALESCE(stock_entries.stock_date, stock_entry_items.created_at)) >= 90 THEN (stock_entry_items.qty_in - COALESCE(stock_entry_items.qty_out, 0)) ELSE 0 END) as old_90_qty'),
+                    DB::raw('SUM(CASE WHEN (stock_entry_items.qty_in - COALESCE(stock_entry_items.qty_out, 0)) > 0 AND DATEDIFF(NOW(), COALESCE(stock_entries.stock_date, stock_entry_items.created_at)) >= 90 THEN (stock_entry_items.qty_in - COALESCE(stock_entry_items.qty_out, 0)) * stock_entry_items.price ELSE 0 END) as old_90_value'),
+                    DB::raw('MAX(CASE WHEN (stock_entry_items.qty_in - COALESCE(stock_entry_items.qty_out, 0)) > 0 THEN DATEDIFF(NOW(), COALESCE(stock_entries.stock_date, stock_entry_items.created_at)) ELSE 0 END) as oldest_days'),
                     DB::raw('DATEDIFF(NOW(), MAX(CASE WHEN stock_entry_items.qty_out > 0 THEN COALESCE(stock_entries.stock_date, stock_entry_items.created_at) ELSE NULL END)) as last_out_days')
                 )
                 ->where('stock_entry_items.stock_type', 'finished_goods')
@@ -6883,6 +6885,8 @@ class WarehouseReportController extends Controller
                 }
                 $qty = (float) $ar->current_qty;
                 $val = max(0.0, (float) $ar->current_value);
+                $artOld90Qty = max(0.0, (float) ($ar->old_90_qty ?? 0));
+                $artOld90Val = max(0.0, (float) ($ar->old_90_value ?? 0));
                 $age = max(0, (int) $ar->oldest_days);
                 $lastOut = $ar->last_out_days !== null ? (int) $ar->last_out_days : null;
 
@@ -6890,14 +6894,14 @@ class WarehouseReportController extends Controller
                 if ($age > $agingByBrand[$bId]['max_age_days']) {
                     $agingByBrand[$bId]['max_age_days'] = $age;
                 }
-                if ($age >= 90) {
-                    $agingByBrand[$bId]['old_90_qty'] += $qty;
-                    $agingByBrand[$bId]['old_90_value'] += $val;
+                if ($artOld90Qty > 0) {
+                    $agingByBrand[$bId]['old_90_qty'] += $artOld90Qty;
+                    $agingByBrand[$bId]['old_90_value'] += $artOld90Val;
                     $agingByBrand[$bId]['old_art_count'] += 1;
                     $agingByBrand[$bId]['old_articles'][] = [
                         'art_no' => $ar->art_no ?: '-',
-                        'qty' => round($qty, 2),
-                        'value' => round($val, 2),
+                        'qty' => round($artOld90Qty, 2),
+                        'value' => round($artOld90Val, 2),
                         'age_days' => $age,
                         'last_out_days' => $lastOut,
                     ];
@@ -6936,14 +6940,14 @@ class WarehouseReportController extends Controller
             $acc = $sys > 0 ? round(max(0, (1 - (abs($diff) / $sys)) * 100), 1) : ($scan > 0 ? 100.0 : 0.0);
 
             $ab = $agingByBrand[$row['brand_id']] ?? null;
-            $old90Qty = $ab ? (float) $ab['old_90_qty'] : 0.0;
+            $rawOld90Qty = $ab ? (float) $ab['old_90_qty'] : 0.0;
+            $old90Qty = $final > 0 ? min($final, $rawOld90Qty) : $rawOld90Qty;
             $old90Val = $ab ? (float) $ab['old_90_value'] : 0.0;
             $oldArtCount = $ab ? (int) $ab['old_art_count'] : 0;
             $deadQty = $ab ? (float) $ab['dead_stock_qty'] : 0.0;
             $deadVal = $ab ? (float) $ab['dead_stock_value'] : 0.0;
             $maxAgeDays = $ab ? (int) $ab['max_age_days'] : 0;
-            $agingDenom = ($ab && $ab['current_qty'] > 0) ? $ab['current_qty'] : $final;
-            $old90Pct = $agingDenom > 0 ? min(100.0, round(($old90Qty / $agingDenom) * 100, 1)) : 0.0;
+            $old90Pct = $final > 0 ? min(100.0, round(($old90Qty / $final) * 100, 1)) : 0.0;
 
             $totSystem += $sys;
             $totScanned += $scan;
@@ -7130,6 +7134,7 @@ class WarehouseReportController extends Controller
         $pdf = Pdf::loadView('reports.warehouse_report.brandwise_finalized_stock_pdf', [
             'rows' => $result['data'],
             'summary' => $result['summary'],
+            'chart' => $result['chart'],
             'insights' => $result['insights'],
             'managementDecision' => $result['management_decision'] ?? '',
             'filters' => [

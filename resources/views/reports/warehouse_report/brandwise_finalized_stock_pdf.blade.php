@@ -105,8 +105,105 @@
         .text-danger { color: #dc2626; }
         .text-primary { color: #4f46e5; }
         .text-info { color: #0284c7; }
+        .text-warning { color: #d97706; }
         .text-muted { color: #64748b; }
         .fw-bold { font-weight: bold; }
+        .badge {
+            display: inline-block;
+            padding: 1px 5px;
+            font-size: 8px;
+            font-weight: bold;
+            border-radius: 3px;
+        }
+        .bg-label-warning {
+            background-color: #fef3c7;
+            color: #b45309;
+        }
+        .bg-label-danger {
+            background-color: #fee2e2;
+            color: #b91c1c;
+        }
+        .me-1 { margin-right: 4px; }
+        .bottom-grid {
+            width: 100%;
+            border-collapse: collapse;
+            page-break-inside: avoid;
+        }
+        .bottom-col-chart {
+            width: 56%;
+            vertical-align: top;
+            padding-right: 8px;
+        }
+        .bottom-col-insights {
+            width: 44%;
+            vertical-align: top;
+            padding-left: 4px;
+        }
+        .chart-box {
+            border: 1px solid #cbd5e1;
+            background: #ffffff;
+            border-radius: 4px;
+            padding: 8px 10px;
+            page-break-inside: avoid;
+        }
+        .chart-header-table {
+            width: 100%;
+            border-collapse: collapse;
+            border-bottom: 1px solid #e2e8f0;
+            padding-bottom: 5px;
+            margin-bottom: 8px;
+        }
+        .chart-title {
+            font-size: 10.5px;
+            font-weight: bold;
+            color: #1e293b;
+        }
+        .chart-subtitle {
+            font-size: 8px;
+            color: #64748b;
+        }
+        .chart-legend {
+            text-align: right;
+            font-size: 8px;
+            color: #334155;
+        }
+        .legend-dot {
+            display: inline-block;
+            width: 8px;
+            height: 8px;
+            border-radius: 2px;
+            margin-right: 3px;
+            vertical-align: middle;
+        }
+        .bar-row {
+            margin-bottom: 7px;
+        }
+        .bar-label-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 2px;
+        }
+        .bar-label-left {
+            font-size: 8.5px;
+            font-weight: bold;
+            color: #1e293b;
+        }
+        .bar-label-right {
+            text-align: right;
+            font-size: 8px;
+            color: #64748b;
+        }
+        .bar-track-table {
+            width: 100%;
+            border-collapse: collapse;
+            table-layout: fixed;
+            background-color: #f1f5f9;
+        }
+        .bar-track-table td {
+            height: 11px;
+            padding: 0;
+            border: none;
+        }
         .insights-box {
             border: 1px solid #cbd5e1;
             border-left: 4px solid #5a5fe0;
@@ -209,6 +306,7 @@
                 <th class="text-end">Difference</th>
                 <th class="text-end text-primary">Final</th>
                 <th class="text-center">Accuracy %</th>
+                <th class="text-end text-warning">Old Stock (90+D)</th>
                 <th class="text-end">Final Value</th>
             </tr>
         </thead>
@@ -218,6 +316,9 @@
                     $rDiff = (float) $r['difference_qty'];
                     $rDiffSign = $rDiff > 0 ? '+' : '';
                     $rDiffCls = $rDiff > 0 ? 'text-success' : ($rDiff < 0 ? 'text-danger' : 'text-muted');
+                    $rOld90 = (float) ($r['old_90_qty'] ?? 0);
+                    $rOld90Pct = (float) ($r['old_90_pct'] ?? 0);
+                    $rOld90Badge = $rOld90Pct >= 50 ? 'bg-label-danger' : 'bg-label-warning';
                 @endphp
                 <tr>
                     <td>
@@ -231,15 +332,26 @@
                     <td class="text-end fw-bold {{ $rDiffCls }}">{{ $rDiffSign }}{{ number_format($rDiff) }}</td>
                     <td class="text-end fw-bold text-primary">{{ number_format($r['final_qty']) }}</td>
                     <td class="text-center fw-bold">{{ $r['accuracy_pct'] }}%</td>
+                    <td class="text-end">
+                        @if($rOld90 > 0)
+                            <span class="badge {{ $rOld90Badge }}">{{ number_format($rOld90) }} ({{ $rOld90Pct }}%)</span>
+                        @else
+                            <span class="text-muted">0</span>
+                        @endif
+                    </td>
                     <td class="text-end">&#8377;{{ number_format($r['final_value'], 2) }}</td>
                 </tr>
             @empty
                 <tr>
-                    <td colspan="9" class="text-center text-muted">No finalized stock data found.</td>
+                    <td colspan="10" class="text-center text-muted">No finalized stock data found.</td>
                 </tr>
             @endforelse
         </tbody>
         <tfoot>
+            @php
+                $totOld90 = (float) ($summary['old_90_qty'] ?? 0);
+                $totOld90Pct = (float) ($summary['old_90_pct'] ?? 0);
+            @endphp
             <tr>
                 <th class="text-start">TOTAL</th>
                 <th class="text-end">{{ number_format($summary['system_qty'] ?? 0) }}</th>
@@ -249,25 +361,106 @@
                 <th class="text-end {{ $diffClass }}">{{ $diffSign }}{{ number_format($diff) }}</th>
                 <th class="text-end text-primary">{{ number_format($summary['final_qty'] ?? 0) }}</th>
                 <th class="text-center">{{ $summary['accuracy_pct'] ?? 0 }}%</th>
+                <th class="text-end text-warning">
+                    @if($totOld90 > 0)
+                        {{ number_format($totOld90) }} <span class="text-muted">({{ $totOld90Pct }}%)</span>
+                    @else
+                        0
+                    @endif
+                </th>
                 <th class="text-end">&#8377;{{ number_format($summary['final_value'] ?? 0, 2) }}</th>
             </tr>
         </tfoot>
     </table>
 
-    <div class="insights-box">
-        <div class="insights-title">Key findings – management attention required</div>
-        <ul class="insights-list">
-            @forelse($insights as $line)
-                <li>{!! $line !!}</li>
-            @empty
-                <li class="text-muted">No key findings available for the selected filters.</li>
-            @endforelse
-        </ul>
-        @if(!empty($managementDecision))
-            <div class="management-decision">
-                <strong>Management decision:</strong> {!! $managementDecision !!}
-            </div>
-        @endif
-    </div>
+    @php
+        $chartItems = $chart ?? [];
+        $maxChartVal = 1;
+        foreach ($chartItems as $ci) {
+            $maxChartVal = max($maxChartVal, (float) ($ci['final_qty'] ?? 0), (float) ($ci['system_qty'] ?? 0));
+        }
+    @endphp
+
+    <table class="bottom-grid">
+        <tr>
+            <td class="bottom-col-chart">
+                <div class="chart-box">
+                    <table class="chart-header-table">
+                        <tr>
+                            <td style="padding-bottom: 4px;">
+                                <div class="chart-title">Finalized Stock by Brand</div>
+                                <div class="chart-subtitle">Final (Physical) vs System Stock</div>
+                            </td>
+                            <td class="chart-legend" style="padding-bottom: 4px;">
+                                <span style="margin-right: 8px;"><span class="legend-dot" style="background-color: #696cff;"></span>Fresh Stock</span>
+                                <span><span class="legend-dot" style="background-color: #ff9f43;"></span>Old Stock (90+ Days)</span>
+                            </td>
+                        </tr>
+                    </table>
+
+                    @forelse($chartItems as $item)
+                        @php
+                            $cFinal = (float) ($item['final_qty'] ?? 0);
+                            $cSys = (float) ($item['system_qty'] ?? 0);
+                            $cOld90 = min($cFinal, (float) ($item['old_90_qty'] ?? 0));
+                            $cFresh = max(0, $cFinal - $cOld90);
+                            $cOld90PctLabel = (float) ($item['old_90_pct'] ?? 0);
+
+                            $freshBarPct = round(min(100, ($cFresh / $maxChartVal) * 100), 2);
+                            $oldBarPct = round(min(100 - $freshBarPct, ($cOld90 / $maxChartVal) * 100), 2);
+                            $remBarPct = round(max(0, 100 - $freshBarPct - $oldBarPct), 2);
+                        @endphp
+                        <div class="bar-row">
+                            <table class="bar-label-table">
+                                <tr>
+                                    <td class="bar-label-left">
+                                        {{ $item['brand'] }}
+                                        @if($cOld90 > 0)
+                                            <span class="badge bg-label-warning" style="margin-left: 4px;">Old 90+d: {{ number_format($cOld90) }} ({{ $cOld90PctLabel }}%)</span>
+                                        @endif
+                                    </td>
+                                    <td class="bar-label-right">
+                                        Final: <strong class="text-primary">{{ number_format($cFinal) }}</strong> (Sys: {{ number_format($cSys) }})
+                                    </td>
+                                </tr>
+                            </table>
+                            <table class="bar-track-table">
+                                <tr>
+                                    @if($freshBarPct > 0)
+                                        <td style="width: {{ $freshBarPct }}%; background-color: #696cff;"></td>
+                                    @endif
+                                    @if($oldBarPct > 0)
+                                        <td style="width: {{ $oldBarPct }}%; background-color: #ff9f43;"></td>
+                                    @endif
+                                    @if($remBarPct > 0)
+                                        <td style="width: {{ $remBarPct }}%; background-color: #f1f5f9;"></td>
+                                    @endif
+                                </tr>
+                            </table>
+                        </div>
+                    @empty
+                        <div class="text-center text-muted" style="padding: 12px 0;">No finalized brand stock data found.</div>
+                    @endforelse
+                </div>
+            </td>
+            <td class="bottom-col-insights">
+                <div class="insights-box">
+                    <div class="insights-title">Key findings – management attention required</div>
+                    <ul class="insights-list">
+                        @forelse($insights as $line)
+                            <li>{!! $line !!}</li>
+                        @empty
+                            <li class="text-muted">No key findings available for the selected filters.</li>
+                        @endforelse
+                    </ul>
+                    @if(!empty($managementDecision))
+                        <div class="management-decision">
+                            <strong>Management decision:</strong> {!! $managementDecision !!}
+                        </div>
+                    @endif
+                </div>
+            </td>
+        </tr>
+    </table>
 </body>
 </html>

@@ -136,6 +136,7 @@ Route::middleware(['auth.admin', 'auth.session', 'role.active', 'employee.active
     Route::get('/dashboard/production-cost', [HomeController::class, 'getProductionCostAjax']);
     Route::get('/dashboard/payroll-unit-summary', [HomeController::class, 'getPayrollUnitSummaryAjax']);
     Route::get('/dashboard/payroll-summary-pdf', [HomeController::class, 'downloadPayrollSummaryPdf'])->name('dashboard.payroll-summary-pdf');
+    Route::get('/dashboard/export-sales-mis-pdf', [HomeController::class, 'exportDailySalesMisPdf'])->name('dashboard.export-sales-mis-pdf');
     Route::get('/core-material-settings', [CoreMaterialPlannerSettingController::class, 'index']);
     Route::match(['get', 'post'], '/core-material-settings/add/{id?}', [CoreMaterialPlannerSettingController::class, 'add']);
     Route::get('/core-material-settings/delete/{id}', [CoreMaterialPlannerSettingController::class, 'delete']);

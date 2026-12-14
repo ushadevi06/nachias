@@ -48,46 +48,7 @@ class HomeController extends Controller
         $canStockMaterial = $authId == 1 || $authUser->can('view-stock-material dashboard');
         $canSuppliersMaint = $authId == 1 || $authUser->can('view-suppliers-maintenance dashboard') || $authUser->can('view-maintenance dashboard');
 
-        // Active sales filter: Exclude cancelled invoices
-        $activeSalesFilter = function ($q) {
-            $q->whereNull('sales_invoices.deleted_at')
-              ->where(function ($sq) {
-                  $sq->whereNull('sales_invoices.invoice_status')
-                     ->orWhereRaw('LOWER(sales_invoices.invoice_status) != ?', ['cancelled']);
-              })
-              ->where(function ($sq) {
-                  $sq->whereNull('sales_invoices.einvoice_status')
-                     ->orWhereRaw('LOWER(sales_invoices.einvoice_status) != ?', ['cancelled']);
-              })
-              ->whereNull('sales_invoices.cancellation_date');
-        };
-
-        // Active return filter: Exclude cancelled credit notes
-        $activeReturnFilter = function ($q) {
-            $q->whereNull('credit_notes.deleted_at')
-              ->where(function ($sq) {
-                  $sq->whereNull('credit_notes.status')
-                     ->orWhereRaw('LOWER(credit_notes.status) != ?', ['cancelled']);
-              })
-              ->where(function ($sq) {
-                  $sq->whereNull('credit_notes.einvoice_status')
-                     ->orWhereRaw('LOWER(credit_notes.einvoice_status) != ?', ['cancelled']);
-              });
-        };
-
-        /* Store Filter - Finished Goods + Single Store (Assorted) + Null (matches Brand-wise Sales) */
-        $allowedStoreIds = DB::table('store_types')
-            ->whereIn('store_type_name', ['FINISHED GOODS', 'SINGLE STORE (ASSORTED)'])
-            ->pluck('id')
-            ->toArray();
-        if (empty($allowedStoreIds)) {
-            $allowedStoreIds = [3, 12];
-        }
-
-        $storeFilter = function ($q) use ($allowedStoreIds) {
-            $q->whereIn('sales_invoices.store_id', $allowedStoreIds)
-              ->orWhereNull('sales_invoices.store_id');
-        };
+        [$activeSalesFilter, $activeReturnFilter, $storeFilter] = $this->getSalesMisFilters();
 
         /*  Sales & Order Dashboard */
         $sales_today = 0; $sales_month = 0; $sales_year = 0;
@@ -127,11 +88,13 @@ class HomeController extends Controller
                     ->whereNull('sales_invoice_items.deleted_at')
                     ->sum('sales_invoice_items.quantity');
 
-                $salesWot = DB::table('sales_invoices')
+                $salesWot = DB::table('sales_invoice_items')
+                    ->join('sales_invoices', 'sales_invoice_items.sales_invoice_id', '=', 'sales_invoices.id')
                     ->whereBetween('sales_invoices.inv_date', [$startDate, $endDate])
                     ->where($storeFilter)
                     ->where($activeSalesFilter)
-                    ->sum(DB::raw('COALESCE(sub_total, grand_total)'));
+                    ->whereNull('sales_invoice_items.deleted_at')
+                    ->sum('sales_invoice_items.amount');
 
                 $returnQty = DB::table('credit_note_items')
                     ->join('credit_notes', 'credit_note_items.credit_note_id', '=', 'credit_notes.id')
@@ -3339,5 +3302,295 @@ class HomeController extends Controller
         $pdf->setPaper('a4', 'landscape');
 
         return $pdf->stream($filename, ['Attachment' => false]);
+    }
+
+    /**
+     * Shared active sales, return, and store filters for Daily Sales MIS.
+     */
+    private function getSalesMisFilters(): array
+    {
+        $activeSalesFilter = function ($q) {
+            $q->whereNull('sales_invoices.deleted_at')
+              ->where(function ($sq) {
+                  $sq->whereNull('sales_invoices.invoice_status')
+                     ->orWhereRaw('LOWER(sales_invoices.invoice_status) != ?', ['cancelled']);
+              })
+              ->where(function ($sq) {
+                  $sq->whereNull('sales_invoices.einvoice_status')
+                     ->orWhereRaw('LOWER(sales_invoices.einvoice_status) != ?', ['cancelled']);
+              })
+              ->whereNull('sales_invoices.cancellation_date');
+        };
+
+        $activeReturnFilter = function ($q) {
+            $q->whereNull('credit_notes.deleted_at')
+              ->where(function ($sq) {
+                  $sq->whereNull('credit_notes.status')
+                     ->orWhereRaw('LOWER(credit_notes.status) != ?', ['cancelled']);
+              })
+              ->where(function ($sq) {
+                  $sq->whereNull('credit_notes.einvoice_status')
+                     ->orWhereRaw('LOWER(credit_notes.einvoice_status) != ?', ['cancelled']);
+              });
+        };
+
+        $allowedStoreIds = DB::table('store_types')
+            ->whereIn('store_type_name', ['FINISHED GOODS', 'SINGLE STORE (ASSORTED)'])
+            ->pluck('id')
+            ->toArray();
+        if (empty($allowedStoreIds)) {
+            $allowedStoreIds = [3, 12];
+        }
+
+        $storeFilter = function ($q) use ($allowedStoreIds) {
+            $q->whereIn('sales_invoices.store_id', $allowedStoreIds)
+              ->orWhereNull('sales_invoices.store_id');
+        };
+
+        return [$activeSalesFilter, $activeReturnFilter, $storeFilter];
+    }
+
+    /**
+     * Build Daily Sales MIS summary, comparisons, 14-day trend, top brands, and insights.
+     */
+    private function buildDailySalesMisData(?string $asOnDate = null): array
+    {
+        $asOn = $asOnDate ? Carbon::parse($asOnDate)->startOfDay() : Carbon::today();
+        $monthStart = $asOn->copy()->startOfMonth();
+        $monthEnd = $asOn->copy();
+        $finYearStart = ($asOn->month >= 4)
+            ? Carbon::create($asOn->year, 4, 1)->startOfDay()
+            : Carbon::create($asOn->year - 1, 4, 1)->startOfDay();
+        $finYearEnd = $asOn->copy();
+
+        $fyStartYear = $finYearStart->year;
+        $fyLabel = 'FY ' . $fyStartYear . '-' . substr((string) ($fyStartYear + 1), -2);
+
+        [$activeSalesFilter, $activeReturnFilter, $storeFilter] = $this->getSalesMisFilters();
+
+        $computePeriod = function (string $startDate, string $endDate) use ($storeFilter, $activeSalesFilter, $activeReturnFilter): array {
+            $salesAgg = DB::table('sales_invoice_items')
+                ->join('sales_invoices', 'sales_invoice_items.sales_invoice_id', '=', 'sales_invoices.id')
+                ->whereBetween('sales_invoices.inv_date', [$startDate, $endDate])
+                ->where($storeFilter)
+                ->where($activeSalesFilter)
+                ->whereNull('sales_invoice_items.deleted_at')
+                ->selectRaw('COALESCE(SUM(sales_invoice_items.quantity), 0) as qty, COALESCE(SUM(sales_invoice_items.amount), 0) as wot')
+                ->first();
+
+            $returnQty = (float) DB::table('credit_note_items')
+                ->join('credit_notes', 'credit_note_items.credit_note_id', '=', 'credit_notes.id')
+                ->whereBetween('credit_notes.note_date', [$startDate, $endDate])
+                ->where($activeReturnFilter)
+                ->whereNull('credit_note_items.deleted_at')
+                ->sum('credit_note_items.quantity');
+
+            $returnWot = (float) DB::table('credit_notes')
+                ->whereBetween('credit_notes.note_date', [$startDate, $endDate])
+                ->where($activeReturnFilter)
+                ->sum(DB::raw('COALESCE(sub_total, grand_total)'));
+
+            $salesQty = (float) ($salesAgg->qty ?? 0);
+            $salesWot = (float) ($salesAgg->wot ?? 0);
+            $netQty = max(0, $salesQty - $returnQty);
+            $netWot = max(0, $salesWot - $returnWot);
+            $returnPct = $salesWot > 0 ? round(($returnWot / $salesWot) * 100, 1) : 0.0;
+            $avgRate = $netQty > 0 ? round($netWot / $netQty, 2) : 0.0;
+
+            return [
+                'sales_qty' => $salesQty,
+                'sales_wot' => $salesWot,
+                'return_qty' => $returnQty,
+                'return_wot' => $returnWot,
+                'net_qty' => $netQty,
+                'net_wot' => $netWot,
+                'return_pct' => $returnPct,
+                'avg_rate' => $avgRate,
+            ];
+        };
+
+        $todayData = $computePeriod($asOn->toDateString(), $asOn->toDateString());
+        $monthData = $computePeriod($monthStart->toDateString(), $monthEnd->toDateString());
+        $yearData = $computePeriod($finYearStart->toDateString(), $finYearEnd->toDateString());
+
+        $yesterday = $asOn->copy()->subDay();
+        $yesterdayData = $computePeriod($yesterday->toDateString(), $yesterday->toDateString());
+
+        $prevMonthStart = $asOn->copy()->subMonthNoOverflow()->startOfMonth();
+        $prevMonthMaxDay = $prevMonthStart->daysInMonth;
+        $prevMonthEnd = $prevMonthStart->copy()->day(min($asOn->day, $prevMonthMaxDay));
+        $prevMtdData = $computePeriod($prevMonthStart->toDateString(), $prevMonthEnd->toDateString());
+
+        $todayVsYesterdayPct = $yesterdayData['net_wot'] > 0
+            ? round((($todayData['net_wot'] - $yesterdayData['net_wot']) / $yesterdayData['net_wot']) * 100, 1)
+            : null;
+        $mtdVsPrevMtdPct = $prevMtdData['net_wot'] > 0
+            ? round((($monthData['net_wot'] - $prevMtdData['net_wot']) / $prevMtdData['net_wot']) * 100, 1)
+            : null;
+
+        // 14-day daily sales vs return trend
+        $trendStart = $asOn->copy()->subDays(13);
+        $dailySalesRows = DB::table('sales_invoice_items')
+            ->join('sales_invoices', 'sales_invoice_items.sales_invoice_id', '=', 'sales_invoices.id')
+            ->whereBetween('sales_invoices.inv_date', [$trendStart->toDateString(), $asOn->toDateString()])
+            ->where($storeFilter)
+            ->where($activeSalesFilter)
+            ->whereNull('sales_invoice_items.deleted_at')
+            ->groupBy(DB::raw('DATE(sales_invoices.inv_date)'))
+            ->selectRaw('DATE(sales_invoices.inv_date) as dt, COALESCE(SUM(sales_invoice_items.amount), 0) as wot, COALESCE(SUM(sales_invoice_items.quantity), 0) as qty')
+            ->get()
+            ->keyBy('dt');
+
+        $dailyReturnRows = DB::table('credit_notes')
+            ->whereBetween('credit_notes.note_date', [$trendStart->toDateString(), $asOn->toDateString()])
+            ->where($activeReturnFilter)
+            ->groupBy(DB::raw('DATE(credit_notes.note_date)'))
+            ->selectRaw('DATE(credit_notes.note_date) as dt, COALESCE(SUM(COALESCE(sub_total, grand_total)), 0) as wot')
+            ->get()
+            ->keyBy('dt');
+
+        $dailyTrend = [];
+        for ($i = 0; $i < 14; $i++) {
+            $d = $trendStart->copy()->addDays($i);
+            $ds = $d->toDateString();
+            $sWot = (float) ($dailySalesRows[$ds]->wot ?? 0);
+            $sQty = (float) ($dailySalesRows[$ds]->qty ?? 0);
+            $rWot = (float) ($dailyReturnRows[$ds]->wot ?? 0);
+            $dailyTrend[] = [
+                'date' => $ds,
+                'label' => $d->format('d/m'),
+                'is_as_on' => $ds === $asOn->toDateString(),
+                'sales_wot' => $sWot,
+                'return_wot' => $rWot,
+                'net_wot' => max(0, $sWot - $rWot),
+                'sales_qty' => $sQty,
+            ];
+        }
+
+        // Top brands contribution for the current month (MTD) + today's sales
+        $brandRows = DB::table('sales_invoice_items as sii')
+            ->join('sales_invoices as si', 'sii.sales_invoice_id', '=', 'si.id')
+            ->leftJoin('stock_entry_items as sei', 'sii.stock_entry_item_id', '=', 'sei.id')
+            ->leftJoin('brands as b', DB::raw('COALESCE(sei.brand_id, si.brand_id)'), '=', 'b.id')
+            ->whereBetween('si.inv_date', [$monthStart->toDateString(), $monthEnd->toDateString()])
+            ->where(function ($q) {
+                $ids = DB::table('store_types')
+                    ->whereIn('store_type_name', ['FINISHED GOODS', 'SINGLE STORE (ASSORTED)'])
+                    ->pluck('id')
+                    ->toArray();
+                if (empty($ids)) {
+                    $ids = [3, 12];
+                }
+                $q->whereIn('si.store_id', $ids)->orWhereNull('si.store_id');
+            })
+            ->whereNull('si.deleted_at')
+            ->where(function ($sq) {
+                $sq->whereNull('si.invoice_status')->orWhereRaw('LOWER(si.invoice_status) != ?', ['cancelled']);
+            })
+            ->where(function ($sq) {
+                $sq->whereNull('si.einvoice_status')->orWhereRaw('LOWER(si.einvoice_status) != ?', ['cancelled']);
+            })
+            ->whereNull('si.cancellation_date')
+            ->whereNull('sii.deleted_at')
+            ->groupBy('b.id', 'b.brand_name')
+            ->selectRaw("
+                COALESCE(b.brand_name, 'Unassigned') as brand_name,
+                COALESCE(SUM(sii.quantity), 0) as mtd_qty,
+                COALESCE(SUM(sii.amount), 0) as mtd_wot,
+                COALESCE(SUM(CASE WHEN DATE(si.inv_date) = ? THEN sii.quantity ELSE 0 END), 0) as today_qty,
+                COALESCE(SUM(CASE WHEN DATE(si.inv_date) = ? THEN sii.amount ELSE 0 END), 0) as today_wot
+            ", [$asOn->toDateString(), $asOn->toDateString()])
+            ->orderByDesc('mtd_wot')
+            ->get();
+
+        $totalBrandMtdWot = max(1.0, (float) $brandRows->sum('mtd_wot'));
+        $topBrands = [];
+        $othersWot = 0.0;
+        $othersQty = 0.0;
+        foreach ($brandRows as $idx => $br) {
+            if ($idx < 7) {
+                $wot = (float) $br->mtd_wot;
+                $topBrands[] = [
+                    'brand' => $br->brand_name,
+                    'mtd_qty' => (float) $br->mtd_qty,
+                    'mtd_wot' => $wot,
+                    'today_qty' => (float) $br->today_qty,
+                    'today_wot' => (float) $br->today_wot,
+                    'share_pct' => round(($wot / $totalBrandMtdWot) * 100, 1),
+                ];
+            } else {
+                $othersWot += (float) $br->mtd_wot;
+                $othersQty += (float) $br->mtd_qty;
+            }
+        }
+        if ($othersWot > 0) {
+            $topBrands[] = [
+                'brand' => 'Other Brands',
+                'mtd_qty' => $othersQty,
+                'mtd_wot' => $othersWot,
+                'today_qty' => 0,
+                'today_wot' => 0,
+                'share_pct' => round(($othersWot / $totalBrandMtdWot) * 100, 1),
+            ];
+        }
+
+        // Insights & Monthly Run-Rate
+        $daysElapsed = max(1, $asOn->day);
+        $daysInMonth = $asOn->daysInMonth;
+        $dailyAvgMtdWot = $monthData['net_wot'] / $daysElapsed;
+        $projectedMonthWot = $dailyAvgMtdWot * $daysInMonth;
+
+        $insights = [];
+        if (!empty($topBrands)) {
+            $b1 = $topBrands[0];
+            $insights[] = "<strong>Top Brand (This Month):</strong> <strong>{$b1['brand']}</strong> is #1 with <strong>&#8377;" . number_format($b1['mtd_wot'], 2) . "</strong> (" . number_format($b1['mtd_qty']) . " pcs, <strong>{$b1['share_pct']}%</strong> of monthly sales).";
+        }
+        if ($mtdVsPrevMtdPct !== null) {
+            $dirWord = $mtdVsPrevMtdPct >= 0 ? 'higher' : 'lower';
+            $curRange = $monthStart->format('M j') . '-' . $asOn->day;
+            $prevRange = $prevMonthStart->format('M j') . '-' . $prevMonthEnd->day;
+            $insights[] = "<strong>This Month vs Last Month:</strong> {$curRange} sales: <strong>&#8377;" . number_format($monthData['net_wot'], 2) . "</strong> | {$prevRange} sales: <strong>&#8377;" . number_format($prevMtdData['net_wot'], 2) . "</strong> (<strong>" . abs($mtdVsPrevMtdPct) . "% {$dirWord}</strong>).";
+        } else {
+            $insights[] = "<strong>This Month Sales:</strong> <strong>&#8377;" . number_format($monthData['net_wot'], 2) . "</strong> so far (" . number_format($monthData['net_qty']) . " pcs).";
+        }
+        $insights[] = "<strong>Return Rate:</strong> Today: <strong>{$todayData['return_pct']}%</strong> | This Month: <strong>{$monthData['return_pct']}%</strong> | This Year: <strong>{$yearData['return_pct']}%</strong>.";
+
+        return [
+            'as_on_date' => $asOn->toDateString(),
+            'as_on_label' => $asOn->format('d M Y'),
+            'month_label' => $asOn->format('M Y'),
+            'fin_year_label' => $fyLabel,
+            'generated_at' => now()->format('d-m-Y h:i A'),
+            'today' => $todayData,
+            'month' => $monthData,
+            'year' => $yearData,
+            'yesterday' => $yesterdayData,
+            'prev_mtd' => $prevMtdData,
+            'today_vs_yesterday_pct' => $todayVsYesterdayPct,
+            'mtd_vs_prev_mtd_pct' => $mtdVsPrevMtdPct,
+            'daily_trend' => $dailyTrend,
+            'top_brands' => $topBrands,
+            'insights' => $insights,
+            'daily_avg_mtd_wot' => $dailyAvgMtdWot,
+            'projected_month_wot' => $projectedMonthWot,
+        ];
+    }
+
+    /**
+     * Export Daily Sales MIS Report as a 1-page Executive PDF.
+     */
+    public function exportDailySalesMisPdf(Request $request)
+    {
+        $asOnDate = $request->input('date');
+        $mis = $this->buildDailySalesMisData($asOnDate);
+        $filename = 'Nachias_Daily_Sales_MIS_' . str_replace('-', '', $mis['as_on_date']) . '.pdf';
+
+        $pdf = Pdf::loadView('reports.daily_sales_mis_pdf', compact('mis'));
+        $pdf->setPaper('a4', 'landscape');
+
+        if ($request->boolean('stream')) {
+            return $pdf->stream($filename);
+        }
+        return $pdf->download($filename);
     }
 }

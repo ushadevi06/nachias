@@ -6,20 +6,28 @@
             </h5>
         </div>
         
-        <!-- Interactive Period Selector Pills -->
-        <div class="btn-group mt-2 mt-sm-0" role="group" aria-label="Sales Period Filter">
-            <button type="button" class="btn btn-sm btn-outline-primary active sales-period-btn" data-target="period-all">
-                <i class="ri ri-layout-grid-line me-1"></i> ALL CARDS
-            </button>
-            <button type="button" class="btn btn-sm btn-outline-success sales-period-btn" data-target="period-today">
-                <i class="ri ri-sun-line me-1"></i> TODAY
-            </button>
-            <button type="button" class="btn btn-sm btn-outline-info sales-period-btn" data-target="period-monthly">
-                <i class="ri ri-calendar-line me-1"></i> MONTHLY
-            </button>
-            <button type="button" class="btn btn-sm btn-outline-warning sales-period-btn" data-target="period-yearly">
-                <i class="ri ri-calendar-2-line me-1"></i> YEARLY
-            </button>
+        <!-- Interactive Period Selector Pills + MIS PDF Export -->
+        <div class="d-flex flex-wrap align-items-center gap-2 mt-2 mt-sm-0">
+            <div class="btn-group" role="group" aria-label="Sales Period Filter">
+                <button type="button" class="btn btn-sm btn-outline-primary active sales-period-btn" data-target="period-all">
+                    <i class="ri ri-layout-grid-line me-1"></i> ALL CARDS
+                </button>
+                <button type="button" class="btn btn-sm btn-outline-success sales-period-btn" data-target="period-today">
+                    <i class="ri ri-sun-line me-1"></i> TODAY
+                </button>
+                <button type="button" class="btn btn-sm btn-outline-info sales-period-btn" data-target="period-monthly">
+                    <i class="ri ri-calendar-line me-1"></i> MONTHLY
+                </button>
+                <button type="button" class="btn btn-sm btn-outline-warning sales-period-btn" data-target="period-yearly">
+                    <i class="ri ri-calendar-2-line me-1"></i> YEARLY
+                </button>
+            </div>
+            <div class="d-flex align-items-center gap-1">
+                <input type="date" id="dailySalesMisDate" class="form-control form-control-sm" value="{{ date('Y-m-d') }}" title="As On Date for MIS Report" style="width: 132px;">
+                <button type="button" id="btnExportDailySalesMisPdf" class="btn btn-sm btn-danger" title="Preview Daily Sales MIS PDF">
+                    <i class="ri ri-file-pdf-2-line me-1"></i> Preview MIS PDF
+                </button>
+            </div>
         </div>
     </div>
     
@@ -50,16 +58,16 @@
                         <div class="row g-2">
                             <div class="col-6">
                                 <div class="p-2 bg-white rounded-3 border text-start">
-                                    <span class="text-muted small d-block" style="font-size:11px;">Gross Sales</span>
-                                    <strong class="text-dark d-block">₹{{ number_format($today_sales_wot, 2) }}</strong>
-                                    <small class="text-muted" style="font-size:10px;">{{ number_format($today_sales_qty) }} Items</small>
+                                    <span class="text-muted d-block fw-semibold" style="font-size:13px;">Gross Sales</span>
+                                    <strong class="text-dark d-block" style="font-size:16px;">₹{{ number_format($today_sales_wot, 2) }}</strong>
+                                    <small class="text-muted fw-medium" style="font-size:12px;">{{ number_format($today_sales_qty) }} Items</small>
                                 </div>
                             </div>
                             <div class="col-6">
                                 <div class="p-2 bg-white rounded-3 border text-start">
-                                    <span class="text-muted small d-block" style="font-size:11px;">Sales Return</span>
-                                    <strong class="text-danger d-block">₹{{ number_format($today_return_wot, 2) }}</strong>
-                                    <small class="text-danger" style="font-size:10px;">{{ number_format($today_return_qty) }} Items</small>
+                                    <span class="text-muted d-block fw-semibold" style="font-size:13px;">Sales Return</span>
+                                    <strong class="text-danger d-block" style="font-size:16px;">₹{{ number_format($today_return_wot, 2) }}</strong>
+                                    <small class="text-danger fw-medium" style="font-size:12px;">{{ number_format($today_return_qty) }} Items</small>
                                 </div>
                             </div>
                         </div>
@@ -92,16 +100,16 @@
                         <div class="row g-2">
                             <div class="col-6">
                                 <div class="p-2 bg-white rounded-3 border text-start">
-                                    <span class="text-muted small d-block" style="font-size:11px;">Gross Sales</span>
-                                    <strong class="text-dark d-block">₹{{ number_format($month_sales_wot, 2) }}</strong>
-                                    <small class="text-muted" style="font-size:10px;">{{ number_format($month_sales_qty) }} Items</small>
+                                    <span class="text-muted d-block fw-semibold" style="font-size:13px;">Gross Sales</span>
+                                    <strong class="text-dark d-block" style="font-size:16px;">₹{{ number_format($month_sales_wot, 2) }}</strong>
+                                    <small class="text-muted fw-medium" style="font-size:12px;">{{ number_format($month_sales_qty) }} Items</small>
                                 </div>
                             </div>
                             <div class="col-6">
                                 <div class="p-2 bg-white rounded-3 border text-start">
-                                    <span class="text-muted small d-block" style="font-size:11px;">Sales Return</span>
-                                    <strong class="text-danger d-block">₹{{ number_format($month_return_wot, 2) }}</strong>
-                                    <small class="text-danger" style="font-size:10px;">{{ number_format($month_return_qty) }} Items</small>
+                                    <span class="text-muted d-block fw-semibold" style="font-size:13px;">Sales Return</span>
+                                    <strong class="text-danger d-block" style="font-size:16px;">₹{{ number_format($month_return_wot, 2) }}</strong>
+                                    <small class="text-danger fw-medium" style="font-size:12px;">{{ number_format($month_return_qty) }} Items</small>
                                 </div>
                             </div>
                         </div>
@@ -134,16 +142,16 @@
                         <div class="row g-2">
                             <div class="col-6">
                                 <div class="p-2 bg-white rounded-3 border text-start">
-                                    <span class="text-muted small d-block" style="font-size:11px;">Gross Sales</span>
-                                    <strong class="text-dark d-block">₹{{ number_format($year_sales_wot, 2) }}</strong>
-                                    <small class="text-muted" style="font-size:10px;">{{ number_format($year_sales_qty) }} Items</small>
+                                    <span class="text-muted d-block fw-semibold" style="font-size:13px;">Gross Sales</span>
+                                    <strong class="text-dark d-block" style="font-size:16px;">₹{{ number_format($year_sales_wot, 2) }}</strong>
+                                    <small class="text-muted fw-medium" style="font-size:12px;">{{ number_format($year_sales_qty) }} Items</small>
                                 </div>
                             </div>
                             <div class="col-6">
                                 <div class="p-2 bg-white rounded-3 border text-start">
-                                    <span class="text-muted small d-block" style="font-size:11px;">Sales Return</span>
-                                    <strong class="text-danger d-block">₹{{ number_format($year_return_wot, 2) }}</strong>
-                                    <small class="text-danger" style="font-size:10px;">{{ number_format($year_return_qty) }} Items</small>
+                                    <span class="text-muted d-block fw-semibold" style="font-size:13px;">Sales Return</span>
+                                    <strong class="text-danger d-block" style="font-size:16px;">₹{{ number_format($year_return_wot, 2) }}</strong>
+                                    <small class="text-danger fw-medium" style="font-size:12px;">{{ number_format($year_return_qty) }} Items</small>
                                 </div>
                             </div>
                         </div>
@@ -177,6 +185,12 @@ $(document).ready(function() {
             $('.period-card').hide();
             $('#' + target).fadeIn(300);
         }
+    });
+
+    $('#btnExportDailySalesMisPdf').on('click', function() {
+        let dt = $('#dailySalesMisDate').val() || '';
+        let url = "{{ route('dashboard.export-sales-mis-pdf') }}?stream=1" + (dt ? ('&date=' + encodeURIComponent(dt)) : '');
+        window.open(url, '_blank');
     });
 });
 </script>
