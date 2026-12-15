@@ -1138,6 +1138,7 @@ class SalesOrderController extends Controller
 
         // Fetch live FG rack stock ordered by rack location ASC, then FIFO id ASC
         $stockPool = [];
+        $stockPoolFallback = [];
         if (!empty($artNos) || !empty($skus)) {
             $stockQuery = DB::table('stock_entry_items')
                 ->leftJoin('store_locations', 'stock_entry_items.store_location_id', '=', 'store_locations.id')
@@ -1146,6 +1147,8 @@ class SalesOrderController extends Controller
                     'stock_entry_items.art_no',
                     'stock_entry_items.sku',
                     'stock_entry_items.size',
+                    'stock_entry_items.sleeve_type',
+                    'stock_entry_items.finished_item_code',
                     'stock_entry_items.color_id',
                     'stock_entry_items.store_location_id',
                     DB::raw("COALESCE(NULLIF(TRIM(store_locations.store_location), ''), 'Unassigned') as rack_no"),
@@ -1171,40 +1174,68 @@ class SalesOrderController extends Controller
                 ->orderBy('store_locations.store_location', 'asc')
                 ->orderBy('stock_entry_items.id', 'asc')
                 ->get();
-            
+
             $rackGrouped = [];
+            $rackGroupedFallback = [];
             foreach ($stockRows as $sr) {
-                $keyArtSize = strtoupper(trim((string) $sr->art_no)) . '|' . strtoupper(trim((string) $sr->size));
+                $artKey = strtoupper(trim((string) $sr->art_no));
+                $sizeKey = strtoupper(trim((string) $sr->size));
+                $srSleeve = $this->normalizePicklistSleeve($sr->sleeve_type ?? '');
+                if ($srSleeve === '') {
+                    $srSleeve = $this->resolveSleeveFromCode($sr->finished_item_code ?? '');
+                }
+
+                $keyArtSleeveSize = $artKey . '|' . $srSleeve . '|' . $sizeKey;
+                $keyArtSize = $artKey . '|' . $sizeKey;
                 $rk = (string) $sr->rack_no;
-                if (!isset($rackGrouped[$keyArtSize][$rk])) {
-                    $rackGrouped[$keyArtSize][$rk] = [
+
+                if (!isset($rackGrouped[$keyArtSleeveSize][$rk])) {
+                    $rackGrouped[$keyArtSleeveSize][$rk] = [
                         'rack_no' => $rk,
                         'avail_qty' => 0.0,
                         'color_id' => $sr->color_id,
                         'sku' => $sr->sku,
                     ];
                 }
-                $rackGrouped[$keyArtSize][$rk]['avail_qty'] += (float) $sr->avail_qty;
-            }
-            foreach ($rackGrouped as $k => $slots) {
-                $slotList = array_values(array_filter($slots, fn($s) => ($s['avail_qty'] ?? 0) > 0));
-                if (empty($slotList)) {
-                    continue;
+                $rackGrouped[$keyArtSleeveSize][$rk]['avail_qty'] += (float) $sr->avail_qty;
+
+                if (!isset($rackGroupedFallback[$keyArtSize][$rk])) {
+                    $rackGroupedFallback[$keyArtSize][$rk] = [
+                        'rack_no' => $rk,
+                        'avail_qty' => 0.0,
+                        'color_id' => $sr->color_id,
+                        'sku' => $sr->sku,
+                    ];
                 }
-                usort($slotList, function ($a, $b) {
-                    $aUn = ($a['rack_no'] === 'Unassigned') ? 1 : 0;
-                    $bUn = ($b['rack_no'] === 'Unassigned') ? 1 : 0;
-                    if ($aUn !== $bUn) {
-                        return $aUn <=> $bUn;
-                    }
-                    $qtyCmp = $b['avail_qty'] <=> $a['avail_qty'];
-                    if ($qtyCmp !== 0) {
-                        return $qtyCmp;
-                    }
-                    return strnatcasecmp($a['rack_no'], $b['rack_no']);
-                });
-                $stockPool[$k] = $slotList;
+                $rackGroupedFallback[$keyArtSize][$rk]['avail_qty'] += (float) $sr->avail_qty;
             }
+
+            $sortSlots = static function (array $grouped): array {
+                $pool = [];
+                foreach ($grouped as $k => $slots) {
+                    $slotList = array_values(array_filter($slots, fn($s) => ($s['avail_qty'] ?? 0) > 0));
+                    if (empty($slotList)) {
+                        continue;
+                    }
+                    usort($slotList, function ($a, $b) {
+                        $aUn = ($a['rack_no'] === 'Unassigned') ? 1 : 0;
+                        $bUn = ($b['rack_no'] === 'Unassigned') ? 1 : 0;
+                        if ($aUn !== $bUn) {
+                            return $aUn <=> $bUn;
+                        }
+                        $qtyCmp = $b['avail_qty'] <=> $a['avail_qty'];
+                        if ($qtyCmp !== 0) {
+                            return $qtyCmp;
+                        }
+                        return strnatcasecmp($a['rack_no'], $b['rack_no']);
+                    });
+                    $pool[$k] = $slotList;
+                }
+                return $pool;
+            };
+
+            $stockPool = $sortSlots($rackGrouped);
+            $stockPoolFallback = $sortSlots($rackGroupedFallback);
         }
 
         // Fetch live Production WIP balance per art_no + size
@@ -1283,6 +1314,7 @@ class SalesOrderController extends Controller
             $artNo = $meta['art_no'];
             $description = $meta['description'];
             $sizeLabel = $meta['size'];
+            $itemSleeve = $this->normalizePicklistSleeve($meta['sleeve'] ?? '');
             $orderQty = (float) ($item->qty ?? 0);
 
             if ($sizeLabel !== '' && $sizeLabel !== '-') {
@@ -1303,36 +1335,84 @@ class SalesOrderController extends Controller
             $totalOrderQty += $orderQty;
 
             $remaining = $orderQty;
-            $keyArtSize = strtoupper(trim($artNo)) . '|' . strtoupper(trim($sizeLabel));
+            $artKey = strtoupper(trim($artNo));
+            $sizeKey = strtoupper(trim($sizeLabel));
+            $keyArtSize = $artKey . '|' . $sizeKey;
+            $keyArtSleeveSize = $artKey . '|' . $itemSleeve . '|' . $sizeKey;
+            $keyArtUntypedSize = $artKey . '||' . $sizeKey;
 
-            // 1. Allocate Ready Stock across multiple racks
-            if (!$isOrderClosed && $remaining > 0 && !empty($stockPool[$keyArtSize])) {
-                foreach ($stockPool[$keyArtSize] as &$rackSlot) {
-                    if ($remaining <= 0) {
-                        break;
-                    }
+            unset($matchedPool);
+            $matchedPool = null;
+            $matchedPoolKey = null;
+            if (!empty($stockPool[$keyArtSleeveSize])) {
+                $matchedPool = &$stockPool;
+                $matchedPoolKey = $keyArtSleeveSize;
+            } elseif ($itemSleeve === '' && !empty($stockPoolFallback[$keyArtSize])) {
+                $matchedPool = &$stockPoolFallback;
+                $matchedPoolKey = $keyArtSize;
+            } elseif ($itemSleeve !== '' && !empty($stockPool[$keyArtUntypedSize])) {
+                $matchedPool = &$stockPool;
+                $matchedPoolKey = $keyArtUntypedSize;
+            }
+
+            // 1. Allocate Ready Stock across multiple racks and collect all available store locations
+            if (!$isOrderClosed && $remaining > 0 && $matchedPool !== null && !empty($matchedPool[$matchedPoolKey])) {
+                $readyForItem = 0.0;
+                $availRacksForLine = [];
+
+                foreach ($matchedPool[$matchedPoolKey] as &$rackSlot) {
                     if ($rackSlot['avail_qty'] <= 0) {
                         continue;
                     }
-                    $take = min($remaining, $rackSlot['avail_qty']);
-                    $rackSlot['avail_qty'] -= $take;
-                    $remaining -= $take;
+                    $rkName = (string) $rackSlot['rack_no'];
+                    $availRacksForLine[$rkName] = ($availRacksForLine[$rkName] ?? 0.0) + (float) $rackSlot['avail_qty'];
+
+                    if ($remaining > 0) {
+                        $take = min($remaining, $rackSlot['avail_qty']);
+                        $rackSlot['avail_qty'] -= $take;
+                        $remaining -= $take;
+                        $readyForItem += $take;
+                    }
+                }
+                unset($rackSlot);
+
+                if ($readyForItem > 0) {
+                    // Prefer named racks when available; keep Unassigned only if no named racks exist
+                    $namedRacks = array_filter(
+                        $availRacksForLine,
+                        fn($qty, $rk) => $rk !== 'Unassigned',
+                        ARRAY_FILTER_USE_BOTH
+                    );
+                    $displayRacks = !empty($namedRacks) ? $namedRacks : $availRacksForLine;
+
+                    uksort($displayRacks, function ($a, $b) {
+                        $aUn = ($a === 'Unassigned') ? 1 : 0;
+                        $bUn = ($b === 'Unassigned') ? 1 : 0;
+                        if ($aUn !== $bUn) {
+                            return $aUn <=> $bUn;
+                        }
+                        return strnatcasecmp((string) $a, (string) $b);
+                    });
+
+                    $rackGroupKey = implode('|', array_keys($displayRacks));
 
                     $this->appendPicklistMatrixRow(
                         $brandGroups,
                         $brandName,
                         $artNo,
                         $description,
-                        $rackSlot['rack_no'],
+                        $rackGroupKey,
                         'Ready',
                         $sizeLabel,
-                        $take
+                        $readyForItem,
+                        $displayRacks
                     );
-                    $brandSummary[$brandName]['ready_qty'] += $take;
-                    $totalReadyQty += $take;
-                    $rackList[$rackSlot['rack_no']] = $rackSlot['rack_no'];
+                    $brandSummary[$brandName]['ready_qty'] += $readyForItem;
+                    $totalReadyQty += $readyForItem;
+                    foreach (array_keys($displayRacks) as $rkName) {
+                        $rackList[$rkName] = $rkName;
+                    }
                 }
-                unset($rackSlot);
             }
 
             // 2. Allocate remaining to Closed or WIP
@@ -1499,12 +1579,7 @@ class SalesOrderController extends Controller
             $brandName = $salesOrder->brand->brand_name ?? 'General';
         }
 
-        $colorName = $item->api_color ?: ($item->color->color_name ?? '');
-        $descParts = array_filter([trim($styleName ?: $codeToParse), $sleeve]);
-        $description = implode(' ', $descParts);
-        if (!empty($colorName) && $colorName !== '-') {
-            $description = $description ? ($description . ' – ' . $colorName) : $colorName;
-        }
+        $description = trim((string) $sleeve);
 
         $size = trim((string) ($item->size->name ?? $item->stockEntryItem->size ?? $item->size_id ?? '-'));
         $artNo = trim((string) ($item->art_no ?: '-'));
@@ -1514,7 +1589,35 @@ class SalesOrderController extends Controller
             'art_no' => $artNo,
             'description' => $description ?: '-',
             'size' => $size,
+            'sleeve' => $this->normalizePicklistSleeve($sleeve),
         ];
+    }
+
+    private function normalizePicklistSleeve(?string $slv): string
+    {
+        $u = strtoupper(trim((string) $slv));
+        if ($u === '') {
+            return '';
+        }
+        if (in_array($u, ['FULL', 'F/S', 'FS', 'FULL SLEEVE', 'F/S SLEEVE'], true)) {
+            return 'F/S';
+        }
+        if (in_array($u, ['HALF', 'H/S', 'HS', 'HALF SLEEVE', 'H/S SLEEVE'], true)) {
+            return 'H/S';
+        }
+        return $u;
+    }
+
+    private function resolveSleeveFromCode(?string $code): string
+    {
+        if (empty($code) || $code === '-') {
+            return '';
+        }
+        $parts = explode('-', $code);
+        if (count($parts) >= 3) {
+            return $this->normalizePicklistSleeve($parts[2]);
+        }
+        return '';
     }
 
     private function appendPicklistMatrixRow(
@@ -1525,7 +1628,8 @@ class SalesOrderController extends Controller
         string $rackNo,
         string $status,
         string $sizeLabel,
-        float $qty
+        float $qty,
+        array $rackAvail = []
     ): void {
         if (!isset($brandGroups[$brandName])) {
             $brandGroups[$brandName] = [
@@ -1545,6 +1649,7 @@ class SalesOrderController extends Controller
                 'art_no' => $artNo,
                 'description' => $description,
                 'rack_no' => $rackNo,
+                'rack_avail_by_size' => [],
                 'status' => $status,
                 'sizes' => [],
                 'qty' => 0,
@@ -1554,6 +1659,23 @@ class SalesOrderController extends Controller
         $brandGroups[$brandName]['rows'][$rowKey]['sizes'][$sizeLabel] =
             ($brandGroups[$brandName]['rows'][$rowKey]['sizes'][$sizeLabel] ?? 0) + $qty;
         $brandGroups[$brandName]['rows'][$rowKey]['qty'] += $qty;
+
+        if (!empty($rackAvail)) {
+            if (!isset($brandGroups[$brandName]['rows'][$rowKey]['rack_avail_by_size'][$sizeLabel])) {
+                $brandGroups[$brandName]['rows'][$rowKey]['rack_avail_by_size'][$sizeLabel] = $rackAvail;
+            }
+            $combinedRacks = [];
+            foreach ($brandGroups[$brandName]['rows'][$rowKey]['rack_avail_by_size'] as $sizeRacks) {
+                foreach ($sizeRacks as $rk => $avail) {
+                    $combinedRacks[$rk] = ($combinedRacks[$rk] ?? 0.0) + (float) $avail;
+                }
+            }
+            $formatted = [];
+            foreach ($combinedRacks as $rk => $avail) {
+                $formatted[] = $rk === 'Unassigned' ? 'Unassigned' : ($rk . ' (' . rtrim(rtrim(number_format($avail, 2, '.', ''), '0'), '.') . ')');
+            }
+            $brandGroups[$brandName]['rows'][$rowKey]['rack_no'] = implode(', ', $formatted);
+        }
 
         $brandGroups[$brandName]['total_qty'] += $qty;
         if ($status === 'Ready') {

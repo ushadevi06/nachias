@@ -3,6 +3,7 @@
 namespace App\Imports;
 
 use App\Models\StoreLocation;
+use App\Models\Warehouse;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -20,12 +21,13 @@ class StoreLocationImport implements ToCollection, WithHeadingRow
         $seenInFile = [];
 
         $existingDbLocations = StoreLocation::whereNull('deleted_at')
-            ->pluck('store_location')
-            ->map(function ($val) {
-                return mb_strtoupper(trim(preg_replace('/\s+/', ' ', (string) $val)));
-            })
-            ->filter()
-            ->flip()
+            ->get()
+            ->keyBy(function ($loc) {
+                return mb_strtoupper(trim(preg_replace('/\s+/', ' ', (string) $loc->store_location)));
+            });
+
+        $warehousesById = Warehouse::whereNull('deleted_at')
+            ->pluck('id', 'id')
             ->toArray();
 
         $hasDataRows = false;
@@ -74,9 +76,29 @@ class StoreLocationImport implements ToCollection, WithHeadingRow
                 } else {
                     $seenInFile[$lookupKey] = $rowNumber;
                 }
+            }
 
-                if (isset($existingDbLocations[$lookupKey])) {
-                    $rowErrors[] = "Row {$rowNumber}: Store Location '{$location}' already exists in the system.";
+            $rawWarehouse = $row['warehouse']
+                ?? $row['warehouse_']
+                ?? $row['warehouse_id']
+                ?? null;
+
+            $warehouseInput = trim(preg_replace('/[\x{00A0}\x{200B}\x{FEFF}]/u', ' ', (string) $rawWarehouse));
+            $warehouseId = null;
+            $isExistingInDb = $location !== '' && $existingDbLocations->has(mb_strtoupper($location));
+
+            if ($warehouseInput === '') {
+                if (!$isExistingInDb) {
+                    $rowErrors[] = "Row {$rowNumber}: Warehouse is required.";
+                }
+            } elseif (!ctype_digit($warehouseInput) && !(is_numeric($warehouseInput) && (float) $warehouseInput == (int) $warehouseInput && (int) $warehouseInput > 0)) {
+                $rowErrors[] = "Row {$rowNumber}: Warehouse '{$warehouseInput}' must be a valid numeric Warehouse ID.";
+            } else {
+                $candidateId = (int) $warehouseInput;
+                if (!isset($warehousesById[$candidateId])) {
+                    $rowErrors[] = "Row {$rowNumber}: Warehouse ID '{$candidateId}' does not exist in Warehouse master.";
+                } else {
+                    $warehouseId = $candidateId;
                 }
             }
 
@@ -98,9 +120,13 @@ class StoreLocationImport implements ToCollection, WithHeadingRow
                 foreach ($rowErrors as $err) {
                     $allErrors[] = $err;
                 }
+            } elseif ($isExistingInDb && $warehouseId === null) {
+                continue;
             } else {
                 $validRows[] = [
+                    'lookup_key' => mb_strtoupper($location),
                     'store_location' => $location,
+                    'warehouse_id' => $warehouseId,
                     'status' => $status,
                 ];
             }
@@ -118,17 +144,33 @@ class StoreLocationImport implements ToCollection, WithHeadingRow
             ]);
         }
 
-        DB::transaction(function () use ($validRows) {
+        DB::transaction(function () use ($validRows, $existingDbLocations) {
             $userId = auth()->id() ?? 1;
             foreach ($validRows as $item) {
-                $newLoc = StoreLocation::create([
-                    'store_location' => $item['store_location'],
-                    'status' => $item['status'],
-                    'created_by' => $userId,
-                ]);
+                $existingLoc = $existingDbLocations->get($item['lookup_key']);
 
-                if (function_exists('addLog')) {
-                    addLog('create', 'Store Location', 'store_locations', $newLoc->id, null, $newLoc->toArray());
+                if ($existingLoc) {
+                    $oldData = $existingLoc->toArray();
+                    $existingLoc->update([
+                        'warehouse_id' => $item['warehouse_id'],
+                        'status' => $item['status'],
+                        'updated_by' => $userId,
+                    ]);
+
+                    if (function_exists('addLog')) {
+                        addLog('update', 'Store Location', 'store_locations', $existingLoc->id, $oldData, $existingLoc->fresh()->toArray());
+                    }
+                } else {
+                    $newLoc = StoreLocation::create([
+                        'store_location' => $item['store_location'],
+                        'warehouse_id' => $item['warehouse_id'],
+                        'status' => $item['status'],
+                        'created_by' => $userId,
+                    ]);
+
+                    if (function_exists('addLog')) {
+                        addLog('create', 'Store Location', 'store_locations', $newLoc->id, null, $newLoc->toArray());
+                    }
                 }
 
                 $this->importedCount++;

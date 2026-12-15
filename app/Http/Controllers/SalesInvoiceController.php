@@ -849,13 +849,16 @@ class SalesInvoiceController extends Controller
                             $validator->errors()->add("items.{$index}.mrp", "MRP and Price cannot be the same (Art No: {$artNo}).");
                         }
                         $picklistRack = trim((string)($item['picklist_rack'] ?? ''));
+                        $picklistRackList = array_values(array_filter(array_map('trim', explode(',', $picklistRack))));
                         $rawPickedRack = $item['picked_rack'] ?? '';
                         $pickedRackList = is_array($rawPickedRack)
                             ? array_values(array_filter(array_map('trim', $rawPickedRack)))
                             : array_values(array_filter(array_map('trim', explode(',', (string)$rawPickedRack))));
                         $pickedRack = implode(', ', $pickedRackList);
                         $rackReason = trim((string)($item['rack_mismatch_reason'] ?? ''));
-                        $hasExtraOrDiffRack = $picklistRack !== '' && !empty($pickedRackList) && collect($pickedRackList)->contains(fn($rk) => strcasecmp($rk, $picklistRack) !== 0);
+                        $hasExtraOrDiffRack = !empty($picklistRackList) && !empty($pickedRackList) && collect($pickedRackList)->contains(function ($rk) use ($picklistRackList) {
+                            return !collect($picklistRackList)->contains(fn($pr) => strcasecmp($rk, $pr) === 0);
+                        });
                         if ($hasExtraOrDiffRack && $rackReason === '') {
                             $validator->errors()->add("items.{$index}.rack_mismatch_reason", 'Please Enter a reason');
                         }
@@ -1834,7 +1837,16 @@ class SalesInvoiceController extends Controller
                         $rackStockMap = [];
                         $availableRacks = [];
                     }
-                    $picklistRack = $availableRacks[0] ?? '';
+                    $neededRacks = [];
+                    $coveredQty = 0.0;
+                    foreach ($availableRacks as $rk) {
+                        $neededRacks[] = $rk;
+                        $coveredQty += (float)($rackStockMap[$rk] ?? 0.0);
+                        if ($coveredQty >= (float)$pendingQty - 0.0001) {
+                            break;
+                        }
+                    }
+                    $picklistRack = implode(', ', $neededRacks);
 
                     $expectedSizeLabel = $item->size ? $item->size->size : ($item->size_id ?: '');
                     $availableSizes = [];

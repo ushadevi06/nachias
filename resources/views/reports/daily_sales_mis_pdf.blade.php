@@ -86,14 +86,19 @@
         }
         .kpi-main-label {
             font-size: 8.5px;
-            color: #64748b;
+            color: #1e293b;
             text-transform: uppercase;
             font-weight: bold;
         }
-        .kpi-main-val {
-            font-size: 15px;
+        .kpi-main-qty {
+            font-size: 14.5px;
             font-weight: bold;
-            margin: 2px 0;
+            margin: 2px 0 1px 0;
+        }
+        .kpi-main-val {
+            font-size: 14.5px;
+            font-weight: bold;
+            margin: 0 0 2px 0;
         }
         .kpi-sub-table {
             width: 100%;
@@ -113,9 +118,9 @@
             border-radius: 3px;
             padding: 4px 6px;
         }
-        .mini-lbl { font-size: 8.5px; color: #64748b; }
+        .mini-lbl { font-size: 8.5px; font-weight: bold; color: #1e293b; }
         .mini-val { font-size: 11px; font-weight: bold; color: #0f172a; }
-        .mini-qty { font-size: 8.5px; color: #475569; }
+        .mini-qty { font-size: 10px; font-weight: bold; color: #334155; }
 
         .badge {
             display: inline-block;
@@ -275,7 +280,7 @@
         .text-primary { color: #4f46e5; }
         .text-warning { color: #b45309; }
         .text-danger { color: #dc2626; }
-        .text-muted { color: #64748b; }
+        .text-muted { color: #334155; }
         .fw-bold { font-weight: bold; }
     </style>
 </head>
@@ -324,11 +329,12 @@
                 </table>
                 <div class="kpi-main">
                     <div class="kpi-main-label">Net Sales (Sales - Returns)</div>
-                    <div class="kpi-main-val text-success">&#8377;{{ number_format($t['net_wot'], 2) }}</div>
                     <table class="kpi-sub-table">
                         <tr>
-                            <td><strong>{{ number_format($t['net_qty']) }} Items</strong></td>
-                            <td class="text-end">
+                            <td>
+                                <div class="kpi-main-qty text-success">{{ number_format($t['net_qty']) }} Items</div>
+                            </td>
+                            <td class="text-end" style="vertical-align: middle;">
                                 @if($tvY !== null)
                                     <span class="badge {{ $tvY >= 0 ? 'badge-up' : 'badge-down' }}">
                                         {{ $tvY >= 0 ? '+' : '' }}{{ $tvY }}% vs Prev Day
@@ -339,18 +345,19 @@
                             </td>
                         </tr>
                     </table>
+                    <div class="kpi-main-val text-success">&#8377;{{ formatIndianCurrency($t['net_wot']) }}</div>
                 </div>
                 <table class="kpi-mini-table">
                     <tr>
                         <td class="kpi-mini-cell">
                             <div class="mini-lbl">Gross Sales</div>
-                            <div class="mini-val">&#8377;{{ number_format($t['sales_wot'], 2) }}</div>
                             <div class="mini-qty">{{ number_format($t['sales_qty']) }} Items</div>
+                            <div class="mini-val">&#8377;{{ formatIndianCurrency($t['sales_wot']) }}</div>
                         </td>
                         <td class="kpi-mini-cell">
                             <div class="mini-lbl">Sales Return ({{ $t['return_pct'] }}%)</div>
-                            <div class="mini-val text-danger">&#8377;{{ number_format($t['return_wot'], 2) }}</div>
                             <div class="mini-qty text-danger">{{ number_format($t['return_qty']) }} Items</div>
+                            <div class="mini-val text-danger">&#8377;{{ formatIndianCurrency($t['return_wot']) }}</div>
                         </td>
                     </tr>
                 </table>
@@ -366,11 +373,10 @@
                 </table>
                 <div class="kpi-main">
                     <div class="kpi-main-label">Net Sales (Sales - Returns)</div>
-                    <div class="kpi-main-val text-primary">&#8377;{{ number_format($m['net_wot'], 2) }}</div>
                     <table class="kpi-sub-table">
                         <tr>
-                            <td><strong>{{ number_format($m['net_qty']) }} Items</strong></td>
-                            <td class="text-end">
+                            <td><div class="kpi-main-qty text-primary">{{ number_format($m['net_qty']) }} Items</div></td>
+                            <td class="text-end" style="vertical-align: middle;">
                                 @if($mvm !== null)
                                     <span class="badge {{ $mvm >= 0 ? 'badge-up' : 'badge-down' }}">
                                         {{ $mvm >= 0 ? '+' : '' }}{{ $mvm }}% vs Last MTD
@@ -381,18 +387,19 @@
                             </td>
                         </tr>
                     </table>
+                    <div class="kpi-main-val text-primary">&#8377;{{ formatIndianCurrency($m['net_wot']) }}</div>
                 </div>
                 <table class="kpi-mini-table">
                     <tr>
                         <td class="kpi-mini-cell">
                             <div class="mini-lbl">Gross Sales</div>
-                            <div class="mini-val">&#8377;{{ number_format($m['sales_wot'], 2) }}</div>
                             <div class="mini-qty">{{ number_format($m['sales_qty']) }} Items</div>
+                            <div class="mini-val">&#8377;{{ formatIndianCurrency($m['sales_wot']) }}</div>
                         </td>
                         <td class="kpi-mini-cell">
                             <div class="mini-lbl">Sales Return ({{ $m['return_pct'] }}%)</div>
-                            <div class="mini-val text-danger">&#8377;{{ number_format($m['return_wot'], 2) }}</div>
                             <div class="mini-qty text-danger">{{ number_format($m['return_qty']) }} Items</div>
+                            <div class="mini-val text-danger">&#8377;{{ formatIndianCurrency($m['return_wot']) }}</div>
                         </td>
                     </tr>
                 </table>
@@ -408,25 +415,30 @@
                 </table>
                 <div class="kpi-main">
                     <div class="kpi-main-label">Net Sales (Sales - Returns)</div>
-                    <div class="kpi-main-val text-warning">&#8377;{{ number_format($y['net_wot'], 2) }}</div>
                     <table class="kpi-sub-table">
                         <tr>
-                            <td><strong>{{ number_format($y['net_qty']) }} Items</strong></td>
-                            <td class="text-end"><span class="badge badge-neutral">WOT</span></td>
+                            <td><div class="kpi-main-qty text-warning">{{ number_format($y['net_qty']) }} Items</div></td>
+                            <td class="text-end" style="vertical-align: middle;"><span class="badge badge-neutral">WOT</span></td>
                         </tr>
                     </table>
+                    <div class="kpi-main-val text-warning">&#8377;{{ formatIndianCurrency($y['net_wot']) }}</div>
+                    @if(($y['chrix_qty'] ?? 0) > 0)
+                        <div style="font-size: 7.5px; color: #475569; margin-top: 2px; border-top: 1px solid #e2e8f0; padding-top: 2px;">
+                            Incl. Chrix: <strong>+{{ number_format($y['chrix_qty']) }} Items</strong> | <strong>+&#8377;{{ formatIndianCurrency($y['chrix_wot']) }}</strong>
+                        </div>
+                    @endif
                 </div>
                 <table class="kpi-mini-table">
                     <tr>
                         <td class="kpi-mini-cell">
                             <div class="mini-lbl">Gross Sales</div>
-                            <div class="mini-val">&#8377;{{ number_format($y['sales_wot'], 2) }}</div>
                             <div class="mini-qty">{{ number_format($y['sales_qty']) }} Items</div>
+                            <div class="mini-val">&#8377;{{ formatIndianCurrency($y['sales_wot']) }}</div>
                         </td>
                         <td class="kpi-mini-cell">
                             <div class="mini-lbl">Sales Return ({{ $y['return_pct'] }}%)</div>
-                            <div class="mini-val text-danger">&#8377;{{ number_format($y['return_wot'], 2) }}</div>
                             <div class="mini-qty text-danger">{{ number_format($y['return_qty']) }} Items</div>
+                            <div class="mini-val text-danger">&#8377;{{ formatIndianCurrency($y['return_wot']) }}</div>
                         </td>
                     </tr>
                 </table>
@@ -486,7 +498,13 @@
                             <table class="hbar-lbl-table">
                                 <tr>
                                     <td class="fw-bold">{{ $br['brand'] }} <span class="text-muted">({{ $br['share_pct'] }}%)</span></td>
-                                    <td class="text-end">&#8377;{{ number_format($br['mtd_wot'], 0) }} <span class="text-muted">({{ number_format($br['mtd_qty']) }} pcs)</span></td>
+                                    <td class="text-end">
+                                        @if(!empty($br['today_qty']) && $br['today_qty'] > 0)
+                                            <span class="text-success fw-bold" style="font-size: 8.5px;">Today: {{ number_format($br['today_qty']) }} pcs (&#8377;{{ number_format($br['today_wot'], 0) }})</span>
+                                            <span class="text-muted">|</span>
+                                        @endif
+                                        {{ number_format($br['mtd_qty']) }} pcs <span style="color: #1e293b; font-weight: bold;">(&#8377;{{ number_format($br['mtd_wot'], 0) }})</span>
+                                    </td>
                                 </tr>
                             </table>
                             <table class="hbar-track">

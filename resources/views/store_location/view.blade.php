@@ -29,6 +29,7 @@
                                 <tr>
                                     <th>#</th>
                                     <th>Store Location</th>
+                                    <th>Warehouse</th>
                                     <th>Status</th>
                                     <th>Actions</th>
                                 </tr>
@@ -97,6 +98,9 @@
                 },
                 {
                     data: 'store_location'
+                },
+                {
+                    data: 'warehouse'
                 },
                 {
                     data: 'status',

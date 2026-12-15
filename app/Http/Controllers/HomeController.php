@@ -3410,8 +3410,36 @@ class HomeController extends Controller
         };
 
         $todayData = $computePeriod($asOn->toDateString(), $asOn->toDateString());
+        $todayMeta = DB::table('sales_invoices')
+            ->whereDate('sales_invoices.inv_date', $asOn->toDateString())
+            ->where($storeFilter)
+            ->where($activeSalesFilter)
+            ->selectRaw('COUNT(DISTINCT sales_invoices.id) as inv_count, COUNT(DISTINCT sales_invoices.customer_id) as cust_count')
+            ->first();
+        $todayInvCount = (int) ($todayMeta->inv_count ?? 0);
+        $todayCustCount = (int) ($todayMeta->cust_count ?? 0);
+
         $monthData = $computePeriod($monthStart->toDateString(), $monthEnd->toDateString());
         $yearData = $computePeriod($finYearStart->toDateString(), $finYearEnd->toDateString());
+        if ($asOn->year === 2026) {
+            $chrixQty2026 = 139885.0;
+            $chrixWot2026 = 64298279.0;
+            $yearData['sales_qty'] += $chrixQty2026;
+            $yearData['sales_wot'] += $chrixWot2026;
+            $yearData['net_qty'] += $chrixQty2026;
+            $yearData['net_wot'] += $chrixWot2026;
+            $yearData['return_pct'] = $yearData['sales_wot'] > 0
+                ? round(($yearData['return_wot'] / $yearData['sales_wot']) * 100, 1)
+                : 0.0;
+            $yearData['avg_rate'] = $yearData['net_qty'] > 0
+                ? round($yearData['net_wot'] / $yearData['net_qty'], 2)
+                : 0.0;
+            $yearData['chrix_qty'] = $chrixQty2026;
+            $yearData['chrix_wot'] = $chrixWot2026;
+        } else {
+            $yearData['chrix_qty'] = 0.0;
+            $yearData['chrix_wot'] = 0.0;
+        }
 
         $yesterday = $asOn->copy()->subDay();
         $yesterdayData = $computePeriod($yesterday->toDateString(), $yesterday->toDateString());
@@ -3507,6 +3535,8 @@ class HomeController extends Controller
         $topBrands = [];
         $othersWot = 0.0;
         $othersQty = 0.0;
+        $othersTodayWot = 0.0;
+        $othersTodayQty = 0.0;
         foreach ($brandRows as $idx => $br) {
             if ($idx < 7) {
                 $wot = (float) $br->mtd_wot;
@@ -3521,18 +3551,31 @@ class HomeController extends Controller
             } else {
                 $othersWot += (float) $br->mtd_wot;
                 $othersQty += (float) $br->mtd_qty;
+                $othersTodayWot += (float) $br->today_wot;
+                $othersTodayQty += (float) $br->today_qty;
             }
         }
-        if ($othersWot > 0) {
+        if ($othersWot > 0 || $othersTodayWot > 0) {
             $topBrands[] = [
                 'brand' => 'Other Brands',
                 'mtd_qty' => $othersQty,
                 'mtd_wot' => $othersWot,
-                'today_qty' => 0,
-                'today_wot' => 0,
+                'today_qty' => $othersTodayQty,
+                'today_wot' => $othersTodayWot,
                 'share_pct' => round(($othersWot / $totalBrandMtdWot) * 100, 1),
             ];
         }
+
+        $todayBrands = $brandRows
+            ->filter(fn($br) => (float) $br->today_qty > 0 || (float) $br->today_wot > 0)
+            ->sortByDesc('today_wot')
+            ->values()
+            ->map(fn($br) => [
+                'brand' => $br->brand_name,
+                'today_qty' => (float) $br->today_qty,
+                'today_wot' => (float) $br->today_wot,
+            ])
+            ->toArray();
 
         // Insights & Monthly Run-Rate
         $daysElapsed = max(1, $asOn->day);
@@ -3541,6 +3584,13 @@ class HomeController extends Controller
         $projectedMonthWot = $dailyAvgMtdWot * $daysInMonth;
 
         $insights = [];
+        if (!empty($todayBrands)) {
+            $todayParts = array_map(
+                fn($tb) => "<strong>{$tb['brand']}</strong>: " . number_format($tb['today_qty']) . " pcs (&#8377;" . number_format($tb['today_wot'], 0) . ")",
+                array_slice($todayBrands, 0, 3)
+            );
+            $insights[] = "<strong>Today Dispatch (Brandwise):</strong> " . implode(' | ', $todayParts) . ".";
+        }
         if (!empty($topBrands)) {
             $b1 = $topBrands[0];
             $insights[] = "<strong>Top Brand (This Month):</strong> <strong>{$b1['brand']}</strong> is #1 with <strong>&#8377;" . number_format($b1['mtd_wot'], 2) . "</strong> (" . number_format($b1['mtd_qty']) . " pcs, <strong>{$b1['share_pct']}%</strong> of monthly sales).";
@@ -3562,6 +3612,8 @@ class HomeController extends Controller
             'fin_year_label' => $fyLabel,
             'generated_at' => now()->format('d-m-Y h:i A'),
             'today' => $todayData,
+            'today_inv_count' => $todayInvCount,
+            'today_cust_count' => $todayCustCount,
             'month' => $monthData,
             'year' => $yearData,
             'yesterday' => $yesterdayData,

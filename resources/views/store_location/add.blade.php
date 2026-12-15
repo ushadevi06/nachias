@@ -28,6 +28,22 @@
                             </div>
                             <div class="col-md-6 col-xl-12">
                                 <div class="form-floating form-floating-outline">
+                                    <select name="warehouse_id" id="warehouse_id" class="select2 form-select @error('warehouse_id') is-invalid @enderror" data-placeholder="Select Warehouse">
+                                        <option value="">Select Warehouse</option>
+                                        @foreach($warehouses as $warehouse)
+                                            <option value="{{ $warehouse->id }}" {{ old('warehouse_id', $storeLocation->warehouse_id ?? '') == $warehouse->id ? 'selected' : '' }}>
+                                                {{ $warehouse->warehouse_name }}
+                                            </option>
+                                        @endforeach
+                                    </select>
+                                    <label for="warehouse_id">Warehouse <span class="text-danger">*</span></label>
+                                </div>
+                                @error('warehouse_id')
+                                <div class="text-danger mt-1">{{ $message }}</div>
+                                @enderror
+                            </div>
+                            <div class="col-md-6 col-xl-12">
+                                <div class="form-floating form-floating-outline">
                                     <select name="status" id="status" class="select2 form-select @error('status') is-invalid @enderror" data-placeholder="Select Status">
                                         <option value="">Select Status</option>
                                         <option value="Active" {{ old('status', $storeLocation->status ?? '') == 'Active' ? 'selected' : '' }}>Active</option>

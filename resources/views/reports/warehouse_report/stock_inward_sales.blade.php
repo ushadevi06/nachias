@@ -43,6 +43,13 @@
 
 <script>
 var isStockInwardSalesRoot = true;
+var stockInwardSalesXhr = null;
+
+function destroyStockInwardSalesDataTable() {
+    if ($.fn.DataTable.isDataTable('#stockInwardSalesTable')) {
+        $('#stockInwardSalesTable').DataTable().clear().destroy();
+    }
+}
 
 function renderStockInwardSalesBrandLevel() {
     isStockInwardSalesRoot = true;
@@ -52,70 +59,111 @@ function renderStockInwardSalesBrandLevel() {
     <span class="text-muted fw-bold" id="stockInwardSalesBreadcrumbText">All Brands</span>`;
     $('#stockInwardSalesBreadcrumb').html(breadcrumbHtml).attr('style', 'display: none !important;');
 
-    var brandFootHtml = `<tr class="fw-bold bg-light">
-        <th class="fw-bold">Total</th>
-        <th class="text-center fw-bold text-primary" id="total_op_stock">0</th>
-        <th class="text-center fw-bold text-primary" id="total_inward">0</th>
-        <th class="text-center fw-bold text-primary" id="total_sales">0</th>
-        <th class="text-center fw-bold text-primary" id="total_closing">0</th>
-        <th class="text-center fw-bold text-primary" id="total_sales_return">0</th>
-        <th class="text-center fw-bold text-primary" id="total_net_closing">0</th>
-    </tr>`;
-    $('#stockInwardSalesTfoot').html(brandFootHtml).show();
-
-    var headerHtml = `<tr>
-        <th>Brand</th>
-        <th class="text-center">Op.Stock</th>
-        <th class="text-center">Inward</th>
-        <th class="text-center">Sales</th>
-        <th class="text-center">Closing</th>
-        <th class="text-center">Sales Return</th>
-        <th class="text-center">Net Closing</th>
-    </tr>`;
-    $('#stockInwardSalesThead').html(headerHtml);
-
-    if ($.fn.DataTable.isDataTable('#stockInwardSalesTable')) {
-        $('#stockInwardSalesTable').DataTable().destroy();
+    if (stockInwardSalesXhr && stockInwardSalesXhr.readyState !== 4) {
+        stockInwardSalesXhr.abort();
     }
-    $('#stockInwardSalesTbody').empty();
 
-    $('#stockInwardSalesTable').DataTable({
-        processing: true,
-        serverSide: true,
-        autoWidth: false,
-        ajax: {
-            url: "{{ url('warehouse_reports/ajax/stock-inward-sales') }}",
-            data: function (d) {
-                d.from_date = $('.start_date').val();
-                d.to_date = $('.end_date').val();
-                d.brand_id = $('select[name="brand_id"]').val();
-                d.store_id = $('select[name="store_id"]').val();
-                d.warehouse_id = $('select[name="warehouse_id"]').val();
-                d.store_type_id = $('#filter_store_type_id').val() || 'all';
-            }
+    destroyStockInwardSalesDataTable();
+    $('#stockInwardSalesTbody').html('<tr><td colspan="7" class="text-center py-4 text-muted">Loading...</td></tr>');
+
+    stockInwardSalesXhr = $.ajax({
+        url: "{{ url('warehouse_reports/ajax/stock-inward-sales') }}",
+        type: "GET",
+        data: {
+            from_date: $('.start_date').val(),
+            to_date: $('.end_date').val(),
+            brand_id: $('select[name="brand_id"]').val(),
+            store_id: $('select[name="store_id"]').val(),
+            warehouse_id: $('select[name="warehouse_id"]').val(),
+            store_type_id: $('#filter_store_type_id').val() || 'all',
+            length: -1
         },
-        columns: [
-            { data: 'brand', name: 'brand', width: '22%' },
-            { data: 'op_stock', name: 'op_stock', className: 'text-center', width: '13%' },
-            { data: 'inward', name: 'inward', className: 'text-center', width: '13%' },
-            { data: 'sales', name: 'sales', className: 'text-center', width: '13%' },
-            { data: 'closing', name: 'closing', className: 'text-center', width: '13%' },
-            { data: 'sales_return', name: 'sales_return', className: 'text-center', width: '13%' },
-            { data: 'net_closing', name: 'net_closing', className: 'text-center', width: '13%' }
-        ],
-        dom: '<"row"<"col-sm-12 col-md-6"l><"col-sm-12 col-md-6 d-flex justify-content-center justify-content-md-end"f>>rt<"row"<"col-sm-12 col-md-6"i><"col-sm-12 col-md-6"p>>',
-        lengthMenu: [10, 25, 50, 100],
-        pageLength: 10,
-        footerCallback: function (row, data, start, end, display) {
-            var api = this.api();
-            var json = api.ajax.json();
-            if (json && json.totals) {
-                $('#total_op_stock').html(json.totals.op_stock);
-                $('#total_inward').html(json.totals.inward);
-                $('#total_sales').html(json.totals.sales);
-                $('#total_closing').html(json.totals.closing);
-                $('#total_sales_return').html(json.totals.sales_return);
-                $('#total_net_closing').html(json.totals.net_closing);
+        success: function (json) {
+            destroyStockInwardSalesDataTable();
+            var warehouses = (json && Array.isArray(json.warehouses)) ? json.warehouses : [];
+            var whCount = Math.max(1, warehouses.length);
+
+            var headerRow1 = `<tr>
+                <th rowspan="2" class="align-middle">Brand</th>
+                <th rowspan="2" class="text-center align-middle">Op.Stock</th>
+                <th colspan="${whCount}" class="text-center border-bottom">Inward</th>
+                <th colspan="${whCount}" class="text-center border-bottom">Sales</th>
+                <th rowspan="2" class="text-center align-middle">Closing</th>
+                <th rowspan="2" class="text-center align-middle">Sales Return</th>
+                <th rowspan="2" class="text-center align-middle">Net Closing</th>
+            </tr>`;
+
+            var headerRow2 = '<tr>';
+            if (warehouses.length > 0) {
+                warehouses.forEach(function (wh) {
+                    headerRow2 += `<th class="text-center">${$('<div>').text(wh.label).html()}</th>`;
+                });
+                warehouses.forEach(function (wh) {
+                    headerRow2 += `<th class="text-center">${$('<div>').text(wh.label).html()}</th>`;
+                });
+            } else {
+                headerRow2 += '<th class="text-center">-</th><th class="text-center">-</th>';
+            }
+            headerRow2 += '</tr>';
+            $('#stockInwardSalesThead').html(headerRow1 + headerRow2);
+
+            var totals = (json && json.totals) ? json.totals : {};
+            var footHtml = `<tr class="fw-bold bg-light">
+                <th class="fw-bold">Total</th>
+                <th class="text-center fw-bold text-primary">${totals.op_stock || 0}</th>`;
+            if (warehouses.length > 0) {
+                warehouses.forEach(function (wh) {
+                    footHtml += `<th class="text-center fw-bold text-primary">${totals['inward_wh_' + wh.id] || 0}</th>`;
+                });
+                warehouses.forEach(function (wh) {
+                    footHtml += `<th class="text-center fw-bold text-primary">${totals['sales_wh_' + wh.id] || 0}</th>`;
+                });
+            } else {
+                footHtml += `<th class="text-center fw-bold text-primary">${totals.inward || 0}</th>`;
+                footHtml += `<th class="text-center fw-bold text-primary">${totals.sales || 0}</th>`;
+            }
+            footHtml += `
+                <th class="text-center fw-bold text-primary">${totals.closing || 0}</th>
+                <th class="text-center fw-bold text-primary">${totals.sales_return || 0}</th>
+                <th class="text-center fw-bold text-primary">${totals.net_closing || 0}</th>
+            </tr>`;
+            $('#stockInwardSalesTfoot').html(footHtml).show();
+
+            var cols = [
+                { data: 'brand', name: 'brand' },
+                { data: 'op_stock', name: 'op_stock', className: 'text-center' }
+            ];
+            if (warehouses.length > 0) {
+                warehouses.forEach(function (wh) {
+                    cols.push({ data: 'inward_wh_' + wh.id, name: 'inward_wh_' + wh.id, className: 'text-center' });
+                });
+                warehouses.forEach(function (wh) {
+                    cols.push({ data: 'sales_wh_' + wh.id, name: 'sales_wh_' + wh.id, className: 'text-center' });
+                });
+            } else {
+                cols.push({ data: 'inward', name: 'inward', className: 'text-center' });
+                cols.push({ data: 'sales', name: 'sales', className: 'text-center' });
+            }
+            cols.push(
+                { data: 'closing', name: 'closing', className: 'text-center' },
+                { data: 'sales_return', name: 'sales_return', className: 'text-center' },
+                { data: 'net_closing', name: 'net_closing', className: 'text-center' }
+            );
+
+            $('#stockInwardSalesTbody').empty();
+            $('#stockInwardSalesTable').DataTable({
+                data: (json && Array.isArray(json.data)) ? json.data : [],
+                columns: cols,
+                order: [],
+                autoWidth: false,
+                dom: '<"row"<"col-sm-12 col-md-6"l><"col-sm-12 col-md-6 d-flex justify-content-center justify-content-md-end"f>>rt<"row"<"col-sm-12 col-md-6"i><"col-sm-12 col-md-6"p>>',
+                lengthMenu: [10, 25, 50, 100],
+                pageLength: 10
+            });
+        },
+        error: function (xhr, status) {
+            if (status !== 'abort') {
+                $('#stockInwardSalesTbody').html('<tr><td colspan="7" class="text-center py-4 text-danger">Failed to load report data.</td></tr>');
             }
         }
     });
@@ -123,6 +171,9 @@ function renderStockInwardSalesBrandLevel() {
 
 function drillDownToStockInwardSalesDetails(brandId, brandName) {
     isStockInwardSalesRoot = false;
+    if (stockInwardSalesXhr && stockInwardSalesXhr.readyState !== 4) {
+        stockInwardSalesXhr.abort();
+    }
 
     var breadcrumbHtml = `<button class="btn btn-sm btn-outline-secondary me-2 rounded-pill" onclick="renderStockInwardSalesBrandLevel()">
         <i class="ri ri-arrow-left-line"></i> Back to Brands
@@ -141,9 +192,7 @@ function drillDownToStockInwardSalesDetails(brandId, brandName) {
     </tr>`;
     $('#stockInwardSalesTfoot').html(subFootHtml).show();
 
-    if ($.fn.DataTable.isDataTable('#stockInwardSalesTable')) {
-        $('#stockInwardSalesTable').DataTable().destroy();
-    }
+    destroyStockInwardSalesDataTable();
     $('#stockInwardSalesTbody').empty();
 
     var subHeaderHtml = `<tr>
@@ -227,6 +276,9 @@ function drillDownToStockInwardSalesInvoices(event, brandId, brandName, artNo) {
         event.stopPropagation();
     }
     isStockInwardSalesRoot = false;
+    if (stockInwardSalesXhr && stockInwardSalesXhr.readyState !== 4) {
+        stockInwardSalesXhr.abort();
+    }
 
     $('#stockInwardSalesBreadcrumb').attr('style', 'display: flex !important;');
 
@@ -252,9 +304,7 @@ function drillDownToStockInwardSalesInvoices(event, brandId, brandName, artNo) {
     </tr>`;
     $('#stockInwardSalesTfoot').html(invFootHtml).show();
 
-    if ($.fn.DataTable.isDataTable('#stockInwardSalesTable')) {
-        $('#stockInwardSalesTable').DataTable().destroy();
-    }
+    destroyStockInwardSalesDataTable();
     $('#stockInwardSalesTbody').empty();
 
     var invHeaderHtml = `<tr>

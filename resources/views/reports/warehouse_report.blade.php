@@ -732,6 +732,25 @@ $(document).ready(function() {
             window.location.href = exportUrl;
             return;
         }
+        if (activeTabId === 'stock-inward-sales') {
+            var fromDate = $('.start_date').val() || '';
+            var toDate = $('.end_date').val() || '';
+            var brandId = $('select[name="brand_id"]').val() || '';
+            var storeId = $('select[name="store_id"]').val() || '';
+            var warehouseId = $('select[name="warehouse_id"]').val() || 'all';
+            var storeTypeId = $('#filter_store_type_id').val() || 'all';
+
+            var exportUrl = "{{ url('warehouse_reports/export/stock-inward-sales') }}"
+                + "?from_date=" + encodeURIComponent(fromDate)
+                + "&to_date=" + encodeURIComponent(toDate)
+                + "&brand_id=" + encodeURIComponent(brandId)
+                + "&store_id=" + encodeURIComponent(storeId)
+                + "&warehouse_id=" + encodeURIComponent(warehouseId)
+                + "&store_type_id=" + encodeURIComponent(storeTypeId);
+
+            window.location.href = exportUrl;
+            return;
+        }
         triggerWarehouseExport('.buttons-excel');
     });
     $('#btn-pdf').on('click', function() {
@@ -751,6 +770,25 @@ $(document).ready(function() {
                 + "&warehouse_id=" + encodeURIComponent(warehouseId)
                 + "&store_id=" + encodeURIComponent(storeId)
                 + "&session_mode=" + encodeURIComponent(sessionMode);
+
+            window.location.href = pdfUrl;
+            return;
+        }
+        if (activeTabId === 'stock-inward-sales') {
+            var fromDate = $('.start_date').val() || '';
+            var toDate = $('.end_date').val() || '';
+            var brandId = $('select[name="brand_id"]').val() || '';
+            var storeId = $('select[name="store_id"]').val() || '';
+            var warehouseId = $('select[name="warehouse_id"]').val() || 'all';
+            var storeTypeId = $('#filter_store_type_id').val() || 'all';
+
+            var pdfUrl = "{{ url('warehouse_reports/export/stock-inward-sales-pdf') }}"
+                + "?from_date=" + encodeURIComponent(fromDate)
+                + "&to_date=" + encodeURIComponent(toDate)
+                + "&brand_id=" + encodeURIComponent(brandId)
+                + "&store_id=" + encodeURIComponent(storeId)
+                + "&warehouse_id=" + encodeURIComponent(warehouseId)
+                + "&store_type_id=" + encodeURIComponent(storeTypeId);
 
             window.location.href = pdfUrl;
             return;

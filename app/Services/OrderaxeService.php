@@ -401,10 +401,7 @@ class OrderaxeService
                             $sizeId = $stockEntryItem->size ?? $apiSize;
                             $sleeveType = $stockEntryItem->sleeve_type;
                         } else {
-                            $artNo = null;
-                            if ($orderaxeItemName) {
-                                $artNo = strtoupper(trim(str_ireplace('Aero Cut', '', $orderaxeItemName)));
-                            }
+                            $artNo = $this->formatArtNoWithColor($orderaxeItemName, $apiColor);
                             
                             Log::warning('Orderaxe Sync: Exact StockEntryItem match failed (barcode + size + sleeve). Using Orderaxe name and generated Art No.', [
                                 'barcode' => $barcode,
@@ -424,6 +421,11 @@ class OrderaxeService
                             if ($itemPrice) {
                                 $rate = $itemPrice->selling_price;
                             }
+                        }
+                    } else {
+                        $artNo = $this->formatArtNoWithColor($orderaxeItemName, $apiColor);
+                        if (!$sizeId) {
+                            $sizeId = $apiSize;
                         }
                     }
 
@@ -527,6 +529,22 @@ class OrderaxeService
             return 'failed';
         }
     }
+    private function formatArtNoWithColor(?string $itemName, $apiColor): ?string
+    {
+        if (!$itemName) {
+            return null;
+        }
+
+        $artNo = strtoupper(trim(str_ireplace('Aero Cut', '', $itemName)));
+        $cleanColor = strtoupper(trim((string) ($apiColor ?? '')));
+
+        if ($artNo !== '' && $cleanColor !== '' && !str_ends_with($artNo, '-' . $cleanColor)) {
+            $artNo .= '-' . $cleanColor;
+        }
+
+        return $artNo !== '' ? $artNo : null;
+    }
+
     private function formatAddress(array $address): string
     {
         $parts = array_filter([

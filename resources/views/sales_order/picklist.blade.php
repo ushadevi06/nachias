@@ -137,10 +137,10 @@
 
         /* KPI Row */
         .kpi-table {
-            width: 100%;
+            width: calc(100% + 12px);
             border-collapse: separate;
-            border-spacing: 6px 0;
-            margin: 0 -6px 10px -6px;
+            border-spacing: 6px;
+            margin: -6px;
         }
         .kpi-card {
             border: 1px solid #cbd5e1;
@@ -193,13 +193,15 @@
             page-break-inside: avoid;
             break-inside: avoid;
         }
-        .bottom-cards-table {
-            width: 100%;
+        .summary-grid-table {
+            width: calc(100% + 16px);
             border-collapse: separate;
             border-spacing: 8px 0;
-            margin: 0 -8px;
+            margin: 0 -8px 10px -8px;
+            page-break-inside: avoid;
+            break-inside: avoid;
         }
-        .bottom-cards-table > tbody > tr > td {
+        .summary-grid-table > tbody > tr > td {
             vertical-align: top;
         }
 
@@ -266,11 +268,15 @@
         .items-table tr:last-child td { border-bottom: none; }
         .rack-cell {
             background: #fefce8;
-            font-weight: 700;
+            font-size: 11px;
+            font-weight: 800;
             color: #0f172a;
+            white-space: normal;
+            line-height: 1.35;
         }
         .art-cell {
-            font-weight: 700;
+            font-size: 11px;
+            font-weight: 800;
             color: #0f172a;
         }
         .qty-cell {
@@ -326,7 +332,8 @@
         }
         .summary-table td:first-child {
             text-align: left;
-            font-weight: 700;
+            font-weight: 800;
+            color: #000000;
         }
         .summary-table tr.total-row td {
             background: #0f3d75;
@@ -456,107 +463,71 @@
             </tr>
         </table>
 
-        <!-- Summary KPI Row -->
-        <table class="kpi-table">
+        <!-- Summary KPIs (2x2) + Brandwise Order Summary -->
+        <table class="summary-grid-table">
             <tr>
-                <td class="kpi-card kpi-order" style="width: 23%;">
-                    <div class="kpi-title">Total Order Qty</div>
-                    <div class="kpi-num">{{ number_format($totalOrderQty, 0) }} pcs</div>
+                <td style="width: 55%;">
+                    <table class="kpi-table">
+                        <tr>
+                            <td class="kpi-card kpi-order" style="width: 50%;">
+                                <div class="kpi-title">Total Order Qty</div>
+                                <div class="kpi-num">{{ number_format($totalOrderQty, 0) }} pcs</div>
+                            </td>
+                            <td class="kpi-card kpi-ready" style="width: 50%;">
+                                <div class="kpi-title">Ready Qty</div>
+                                <div class="kpi-num">{{ number_format($totalReadyQty, 0) }} pcs</div>
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="kpi-card kpi-wip" style="width: 50%;">
+                                <div class="kpi-title">WIP Qty (Production)</div>
+                                <div class="kpi-num">{{ number_format($totalWipQty, 0) }} pcs</div>
+                            </td>
+                            <td class="kpi-card kpi-boxes" style="width: 50%;">
+                                <div class="kpi-title">No. of Boxes Needed (Est.)</div>
+                                <div class="kpi-num">{{ $boxesNeeded }} Boxes</div>
+                                <div class="kpi-sub">@ {{ $pcsPerBox }} pcs / Box (Ready Qty)</div>
+                            </td>
+                        </tr>
+                    </table>
                 </td>
-                <td class="kpi-card kpi-ready" style="width: 23%;">
-                    <div class="kpi-title">Ready Qty</div>
-                    <div class="kpi-num">{{ number_format($totalReadyQty, 0) }} pcs</div>
-                </td>
-                <td class="kpi-card kpi-wip" style="width: 26%;">
-                    <div class="kpi-title">WIP Qty (Production)</div>
-                    <div class="kpi-num">{{ number_format($totalWipQty, 0) }} pcs</div>
-                </td>
-                <td class="kpi-card kpi-boxes" style="width: 28%;">
-                    <div class="kpi-title">No. of Boxes Needed (Est.)</div>
-                    <div class="kpi-num">{{ $boxesNeeded }} Boxes</div>
-                    <div class="kpi-sub">@ {{ $pcsPerBox }} pcs / Box (Ready Qty)</div>
+                <td style="width: 45%;">
+                    <!-- Brandwise Order Summary -->
+                    <div class="side-card" style="margin-bottom: 0;">
+                        <div class="side-header">ORDER SUMMARY (BRANDWISE)</div>
+                        <table class="summary-table">
+                            <thead>
+                                <tr>
+                                    <th>Brand</th>
+                                    <th>Order</th>
+                                    <th>Ready</th>
+                                    <th>WIP</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach($brandSummary as $bs)
+                                    <tr>
+                                        <td>{{ $bs['brand'] }}</td>
+                                        <td>{{ number_format($bs['order_qty'], 0) }}</td>
+                                        <td class="col-ready">{{ number_format($bs['ready_qty'], 0) }}</td>
+                                        <td class="col-wip">{{ number_format($bs['wip_qty'], 0) }}</td>
+                                    </tr>
+                                @endforeach
+                                <tr class="total-row">
+                                    <td>Total</td>
+                                    <td>{{ number_format($totalOrderQty, 0) }}</td>
+                                    <td>{{ number_format($totalReadyQty, 0) }}</td>
+                                    <td>{{ number_format($totalWipQty, 0) }}</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
                 </td>
             </tr>
         </table>
 
-        <!-- Main Body: 3-column Summary/Instructions followed by Full-width Brand/Rack Tables -->
+        <!-- Main Body: Full-width Brand/Rack Tables -->
         <div class="main-layout">
-            <div class="right-col">
-                <table class="bottom-cards-table">
-                    <tr>
-                        <td style="width: 34%;">
-                            <!-- Brandwise Order Summary -->
-                            <div class="side-card" style="margin-bottom: 0;">
-                                <div class="side-header">ORDER SUMMARY (BRANDWISE)</div>
-                                <table class="summary-table">
-                                    <thead>
-                                        <tr>
-                                            <th>Brand</th>
-                                            <th>Order</th>
-                                            <th>Ready</th>
-                                            <th>WIP</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        @foreach($brandSummary as $bs)
-                                            <tr>
-                                                <td>{{ $bs['brand'] }}</td>
-                                                <td>{{ number_format($bs['order_qty'], 0) }}</td>
-                                                <td class="col-ready">{{ number_format($bs['ready_qty'], 0) }}</td>
-                                                <td class="col-wip">{{ number_format($bs['wip_qty'], 0) }}</td>
-                                            </tr>
-                                        @endforeach
-                                        <tr class="total-row">
-                                            <td>Total</td>
-                                            <td>{{ number_format($totalOrderQty, 0) }}</td>
-                                            <td>{{ number_format($totalReadyQty, 0) }}</td>
-                                            <td>{{ number_format($totalWipQty, 0) }}</td>
-                                        </tr>
-                                    </tbody>
-                                </table>
-                            </div>
-                        </td>
-                        <td style="width: 40%;">
-                            <!-- Picking Instructions -->
-                            <div class="side-card" style="margin-bottom: 0;">
-                                <div class="side-header">PICKING INSTRUCTIONS</div>
-                                <ul class="inst-list">
-                                    <li>
-                                        Pick items rackwise as per <strong>"Store Location"</strong>
-                                        @if(!empty($sampleRacks))
-                                            (e.g., {{ implode(' -> ', $sampleRacks) }}).
-                                        @endif
-                                    </li>
-                                    <li>Keep <strong>WIP</strong> items aside and inform Production for completion (<strong>{{ number_format($totalWipQty, 0) }} pcs</strong>).</li>
-                                    <li><strong>Fabric</strong> items are not in production yet (<strong>{{ number_format($totalFabricQty ?? 0, 0) }} pcs</strong>).</li>
-                                    <li>Verify and tick the picked quantity against each Art Number.</li>
-                                    <li>After picking, hand over to Packing with box count (<strong>{{ $boxesNeeded }} Boxes</strong> @ {{ $pcsPerBox }} pcs/box).</li>
-                                </ul>
-                            </div>
-                        </td>
-                        <td style="width: 26%;">
-                            <!-- Status Indicators -->
-                            <div class="side-card" style="margin-bottom: 0;">
-                                <div class="side-header">Status Indicators</div>
-                                <table class="legend-table">
-                                    <tr>
-                                        <td style="width: 72px;"><span class="status-badge st-ready">Ready</span></td>
-                                        <td>– Stock available in store (pick now)</td>
-                                    </tr>
-                                    <tr>
-                                        <td><span class="status-badge st-wip">WIP</span></td>
-                                        <td>– In Production / Work in Progress</td>
-                                    </tr>
-                                    <tr>
-                                        <td><span class="status-badge st-fabric">Fabric</span></td>
-                                        <td>– Not in production</td>
-                                    </tr>
-                                </table>
-                            </div>
-                        </td>
-                    </tr>
-                </table>
-            </div>
 
             <div class="left-col">
                     @php $sno = 1; @endphp
@@ -583,8 +554,8 @@
                                     <tr>
                                         <th style="width: 30px;">S.No</th>
                                         <th class="text-left" style="width: 78px;">Art Number</th>
-                                        <th class="text-left">Description</th>
-                                        <th style="width: 85px;">Rack No.<br>(Store Location)</th>
+                                        <th class="text-left" style="width: 140px;">Description</th>
+                                        <th style="min-width: 260px;">Rack No.<br>(Store Location)</th>
                                         @foreach($sizes as $sz)
                                             <th style="width: 28px;">{{ $sz }}</th>
                                         @endforeach

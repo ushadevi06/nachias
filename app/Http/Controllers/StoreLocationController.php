@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\StoreLocation;
+use App\Models\Warehouse;
 use App\Models\StockEntryItem;
 use App\Models\StockEntry;
 use App\Models\ProductionReceipt;
@@ -22,7 +23,7 @@ class StorelocationController extends Controller
         }
         if ($request->ajax()) {
 
-            $locations = StoreLocation::orderBy('id','desc')->get();
+            $locations = StoreLocation::with('warehouse')->orderBy('id','desc')->get();
             $data = [];
             $count = 1;
 
@@ -51,6 +52,7 @@ class StorelocationController extends Controller
                 $data[] = [
                     'DT_RowIndex' => $count++,
                     'store_location' => $loc->store_location,
+                    'warehouse' => $loc->warehouse ? $loc->warehouse->warehouse_name : '-',
                     'status' => $status,
                     'action' => $action
                 ];
@@ -74,6 +76,12 @@ class StorelocationController extends Controller
             }
         }
         $storeLocation = $id ? StoreLocation::findOrFail($id) : null;
+        $warehouses = Warehouse::where('status', 'Active')
+            ->when($storeLocation && $storeLocation->warehouse_id, function ($q) use ($storeLocation) {
+                $q->orWhere('id', $storeLocation->warehouse_id);
+            })
+            ->orderBy('warehouse_name')
+            ->get();
         $oldData = $storeLocation ? $storeLocation->toArray() : null;
         if ($request->isMethod('post')) {
             $request->validate([
@@ -85,6 +93,7 @@ class StorelocationController extends Controller
                     'not_regex:/^0+$/',
                     'unique:store_locations,store_location,' . $id . ',id,deleted_at,NULL'
                 ],
+                'warehouse_id' => 'required|exists:warehouses,id,deleted_at,NULL',
                 'status' => 'required|in:Active,Inactive'
             ],[
                 '*.required' => 'This field is required.',
@@ -94,7 +103,7 @@ class StorelocationController extends Controller
                 '*.max'      => 'This field should not be more than :max characters.',
             ]);
 
-            $data = $request->only(['store_location', 'status']);
+            $data = $request->only(['store_location', 'warehouse_id', 'status']);
 
             if ($id) {
                 $data['updated_by'] = auth()->id();
@@ -112,7 +121,7 @@ class StorelocationController extends Controller
             return redirect('store_location')->with('success', $msg);
         }
 
-        return view('store_location.add', compact('storeLocation'));
+        return view('store_location.add', compact('storeLocation', 'warehouses'));
     }
 
 

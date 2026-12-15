@@ -899,7 +899,7 @@
                                                                             ->values()
                                                                             ->toArray();
                                                                         if (!empty($resolvedRacks)) {
-                                                                            $rowObj->picklist_rack = $resolvedRacks[0];
+                                                                            $rowObj->picklist_rack = implode(', ', $resolvedRacks);
                                                                             $rowObj->picked_rack = implode(', ', $resolvedRacks);
                                                                         }
                                                                     }
@@ -1045,19 +1045,24 @@
                                                                     $rowRackStock = is_array($row->rack_stock ?? null) ? $row->rack_stock : [];
                                                                     $rowAvailRacks = array_keys($rowRackStock);
                                                                     $rowPicklistRack = trim((string)($row->picklist_rack ?? ''));
-                                                                    $rawRowPicked = $row->picked_rack ?? ($rowPicklistRack !== '' ? [$rowPicklistRack] : []);
+                                                                    $rowPicklistRacks = array_values(array_filter(array_map('trim', explode(',', $rowPicklistRack))));
+                                                                    $rawRowPicked = $row->picked_rack ?? $rowPicklistRacks;
                                                                     $rowPickedRacks = is_array($rawRowPicked)
                                                                         ? array_values(array_filter(array_map('trim', $rawRowPicked)))
                                                                         : array_values(array_filter(array_map('trim', explode(',', (string)$rawRowPicked))));
-                                                                    if ($rowPicklistRack !== '' && !in_array($rowPicklistRack, $rowAvailRacks, true)) {
-                                                                        array_unshift($rowAvailRacks, $rowPicklistRack);
+                                                                    foreach ($rowPicklistRacks as $rplr) {
+                                                                        if ($rplr !== '' && !in_array($rplr, $rowAvailRacks, true)) {
+                                                                            array_unshift($rowAvailRacks, $rplr);
+                                                                        }
                                                                     }
                                                                     foreach ($rowPickedRacks as $rpr) {
                                                                         if ($rpr !== '' && !in_array($rpr, $rowAvailRacks, true)) {
                                                                             $rowAvailRacks[] = $rpr;
                                                                         }
                                                                     }
-                                                                    $rackMismatch = $rowPicklistRack !== '' && !empty($rowPickedRacks) && collect($rowPickedRacks)->contains(fn($rk) => strcasecmp($rk, $rowPicklistRack) !== 0);
+                                                                    $rackMismatch = !empty($rowPicklistRacks) && !empty($rowPickedRacks) && collect($rowPickedRacks)->contains(function ($rk) use ($rowPicklistRacks) {
+                                                                        return !collect($rowPicklistRacks)->contains(fn($pr) => strcasecmp($rk, $pr) === 0);
+                                                                    });
                                                                 @endphp
                                                                 <div class="mt-1 rack-picker-box">
                                                                     <div class="small text-muted">Picklist Rack: <strong class="text-dark">{{ $rowPicklistRack ?: '-' }}</strong></div>
@@ -2521,18 +2526,20 @@
                     }
 
                     var picklistRack = matchedItem.picklist_rack || '';
+                    var picklistRacks = picklistRack.split(',').map(function(s) { return s.trim(); }).filter(Boolean);
                     var availRacks = Array.isArray(matchedItem.available_racks) ? matchedItem.available_racks : [];
                     var rackStockMap = (matchedItem.rack_stock && typeof matchedItem.rack_stock === 'object') ? matchedItem.rack_stock : {};
-                    var initialStockQty = (picklistRack && rackStockMap[picklistRack] !== undefined)
-                        ? parseFloat(rackStockMap[picklistRack])
+                    var initialStockQty = picklistRacks.length > 0
+                        ? picklistRacks.reduce(function(sum, rk) { return sum + (parseFloat(rackStockMap[rk] ?? 0) || 0); }, 0)
                         : matchedItem.stock_qty;
                     var rackHtml = '';
                     var stockedRacks = availRacks.filter(function(rk) {
-                        return (parseFloat(rackStockMap[rk] ?? 0) || 0) > 0 || rk === picklistRack;
+                        var inPicklist = picklistRacks.some(function(pr) { return pr.toLowerCase() === rk.toLowerCase(); });
+                        return (parseFloat(rackStockMap[rk] ?? 0) || 0) > 0 || inPicklist;
                     });
-                    if (picklistRack || stockedRacks.length > 0) {
+                    if (picklistRacks.length > 0 || stockedRacks.length > 0) {
                         var rackOpts = stockedRacks.map(function(rk) {
-                            var sel = (rk === picklistRack) ? 'selected' : '';
+                            var sel = picklistRacks.some(function(pr) { return pr.toLowerCase() === rk.toLowerCase(); }) ? 'selected' : '';
                             var rkQty = rackStockMap[rk] !== undefined ? ` (${rackStockMap[rk]})` : '';
                             return `<option value="${rk}" ${sel}>${rk}${rkQty}</option>`;
                         }).join('');
@@ -2651,6 +2658,20 @@
             }
             });
 
+            function parseRackList(rackStr) {
+                return String(rackStr || '').split(',').map(function(s) { return s.trim(); }).filter(Boolean);
+            }
+
+            function hasRackMismatch(expectedRackStr, selectedRacks) {
+                var expectedList = parseRackList(expectedRackStr).map(function(s) { return s.toLowerCase(); });
+                if (expectedList.length === 0 || !Array.isArray(selectedRacks) || selectedRacks.length === 0) {
+                    return false;
+                }
+                return selectedRacks.some(function(rk) {
+                    return expectedList.indexOf(String(rk).trim().toLowerCase()) === -1;
+                });
+            }
+
             $(document).on('change', '.picked-rack-select', function() {
                 var $sel = $(this);
                 var $box = $sel.closest('.rack-picker-box');
@@ -2663,9 +2684,7 @@
                 var $reasonWrap = $box.find('.rack-reason-wrapper');
                 var $reasonInput = $box.find('.rack-reason-input');
 
-                var hasExtraOrDiff = expectedRack !== '' && selectedRacks.length > 0 && selectedRacks.some(function(rk) {
-                    return rk.toLowerCase() !== expectedRack.toLowerCase();
-                });
+                var hasExtraOrDiff = hasRackMismatch(expectedRack, selectedRacks);
 
                 if (hasExtraOrDiff) {
                     $reasonWrap.show();
@@ -3551,9 +3570,7 @@
                         var selectedRacks = Array.isArray(rawPicked)
                             ? rawPicked.map(function(v) { return String(v).trim(); }).filter(Boolean)
                             : (rawPicked ? [String(rawPicked).trim()] : []);
-                        var hasExtraOrDiffRack = expectedRack !== '' && selectedRacks.length > 0 && selectedRacks.some(function(rk) {
-                            return rk.toLowerCase() !== expectedRack.toLowerCase();
-                        });
+                        var hasExtraOrDiffRack = hasRackMismatch(expectedRack, selectedRacks);
 
                         if (hasExtraOrDiffRack) {
                             var $reasonInput = row.find('.rack-reason-input');

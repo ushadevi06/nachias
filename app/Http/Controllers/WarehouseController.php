@@ -306,6 +306,10 @@ class WarehouseController extends Controller
             return redirect('warehouses')->with('danger', 'This warehouse is currently referenced in Stock Entry Items and cannot be deleted.');
         }
 
+        if (\App\Models\StoreLocation::where('warehouse_id', $id)->exists()) {
+            return redirect('warehouses')->with('danger', 'This warehouse is currently referenced in Store Locations and cannot be deleted.');
+        }
+
         $oldData = $warehouse->toArray();
         WarehouseBrandCapacity::where('warehouse_id', $id)->delete();
         $warehouse->delete();

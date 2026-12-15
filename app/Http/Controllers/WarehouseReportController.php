@@ -17,6 +17,7 @@ use App\Models\StoreLocation;
 use App\Models\Warehouse;
 use App\Models\WarehouseBrandCapacity;
 use App\Exports\BrandwiseFgStockExport;
+use App\Exports\StockInwardSalesExport;
 use App\Models\Style;
 use App\Models\JobCardEntry;
 use App\Models\JobCardPendingReason;
@@ -1438,8 +1439,25 @@ class WarehouseReportController extends Controller
                 }
                 $brands = $brandsQuery->get();
 
+                $warehousesQuery = Warehouse::whereNull('deleted_at')
+                    ->where('status', 'Active')
+                    ->orderBy('id');
+                if ($warehouseIdFilter) {
+                    $warehousesQuery->where('id', $warehouseIdFilter);
+                }
+                $warehouses = $warehousesQuery->get()->map(function ($wh) {
+                    return [
+                        'id' => (int) $wh->id,
+                        'name' => $wh->warehouse_name,
+                        'label' => $wh->code ? trim($wh->code) : $wh->warehouse_name,
+                    ];
+                })->values()->all();
+                $activeWhIds = array_column($warehouses, 'id');
+                $hasUnassignedWh = false;
+
                 $inwardQuery = DB::table('stock_entry_items')
                     ->leftJoin('stock_entries', 'stock_entry_items.stock_entry_id', '=', 'stock_entries.id')
+                    ->leftJoin('store_locations', 'stock_entry_items.store_location_id', '=', 'store_locations.id')
                     ->leftJoin('brands', function($join) {
                         $join->on(function($query) {
                             $query->on('stock_entry_items.brand_id', '=', 'brands.id')
@@ -1466,20 +1484,38 @@ class WarehouseReportController extends Controller
                     $inwardQuery->where('stock_entry_items.store_location_id', $storeIdFilter);
                 }
                 if ($warehouseIdFilter) {
-                    $inwardQuery->where('stock_entry_items.warehouse_id', $warehouseIdFilter);
+                    $inwardQuery->whereRaw('COALESCE(stock_entry_items.warehouse_id, store_locations.warehouse_id) = ?', [$warehouseIdFilter]);
                 }
                 if ($storeTypeIdFilter) {
                     $this->applyFgStoreTypeFilter($inwardQuery, (int) $storeTypeIdFilter);
                 }
 
-                $inwardPerBrand = $inwardQuery->select(
+                $inwardRows = $inwardQuery->select(
                     'brands.id as brand_id',
+                    DB::raw('COALESCE(stock_entry_items.warehouse_id, store_locations.warehouse_id, 0) as resolved_warehouse_id'),
                     DB::raw('SUM(stock_entry_items.qty_in) as inward_qty')
-                )->groupBy('brands.id')->pluck('inward_qty', 'brand_id');
+                )->groupBy('brands.id', DB::raw('COALESCE(stock_entry_items.warehouse_id, store_locations.warehouse_id, 0)'))->get();
+
+                $inwardByBrandWh = [];
+                $inwardPerBrand = [];
+                foreach ($inwardRows as $r) {
+                    $bId = (int) $r->brand_id;
+                    $wId = (int) $r->resolved_warehouse_id;
+                    if (!in_array($wId, $activeWhIds, true)) {
+                        $wId = 0;
+                    }
+                    $qty = floatval($r->inward_qty);
+                    if ($wId === 0 && $qty != 0.0) {
+                        $hasUnassignedWh = true;
+                    }
+                    $inwardByBrandWh[$bId][$wId] = ($inwardByBrandWh[$bId][$wId] ?? 0) + $qty;
+                    $inwardPerBrand[$bId] = ($inwardPerBrand[$bId] ?? 0) + $qty;
+                }
 
                 $salesQuery = DB::table('sales_invoice_items')
                     ->join('sales_invoices', 'sales_invoice_items.sales_invoice_id', '=', 'sales_invoices.id')
                     ->leftJoin('stock_entry_items', 'sales_invoice_items.stock_entry_item_id', '=', 'stock_entry_items.id')
+                    ->leftJoin('store_locations', 'stock_entry_items.store_location_id', '=', 'store_locations.id')
                     ->leftJoin('brands', function($join) {
                         $join->on(function($query) {
                             $query->on('stock_entry_items.brand_id', '=', 'brands.id')
@@ -1505,16 +1541,41 @@ class WarehouseReportController extends Controller
                     $salesQuery->where('stock_entry_items.store_location_id', $storeIdFilter);
                 }
                 if ($warehouseIdFilter) {
-                    $salesQuery->where('stock_entry_items.warehouse_id', $warehouseIdFilter);
+                    $salesQuery->whereRaw('COALESCE(stock_entry_items.warehouse_id, store_locations.warehouse_id) = ?', [$warehouseIdFilter]);
                 }
                 if ($storeTypeIdFilter) {
                     $salesQuery->whereRaw('COALESCE(stock_entry_items.store_type_id, sales_invoices.store_id) = ?', [$storeTypeIdFilter]);
                 }
 
-                $salesPerBrand = $salesQuery->select(
+                $salesRows = $salesQuery->select(
                     'brands.id as brand_id',
+                    DB::raw('COALESCE(stock_entry_items.warehouse_id, store_locations.warehouse_id, 0) as resolved_warehouse_id'),
                     DB::raw('SUM(sales_invoice_items.quantity) as sales_qty')
-                )->groupBy('brands.id')->pluck('sales_qty', 'brand_id');
+                )->groupBy('brands.id', DB::raw('COALESCE(stock_entry_items.warehouse_id, store_locations.warehouse_id, 0)'))->get();
+
+                $salesByBrandWh = [];
+                $salesPerBrand = [];
+                foreach ($salesRows as $r) {
+                    $bId = (int) $r->brand_id;
+                    $wId = (int) $r->resolved_warehouse_id;
+                    if (!in_array($wId, $activeWhIds, true)) {
+                        $wId = 0;
+                    }
+                    $qty = floatval($r->sales_qty);
+                    if ($wId === 0 && $qty != 0.0) {
+                        $hasUnassignedWh = true;
+                    }
+                    $salesByBrandWh[$bId][$wId] = ($salesByBrandWh[$bId][$wId] ?? 0) + $qty;
+                    $salesPerBrand[$bId] = ($salesPerBrand[$bId] ?? 0) + $qty;
+                }
+
+                if ($hasUnassignedWh && !$warehouseIdFilter) {
+                    $warehouses[] = [
+                        'id' => 0,
+                        'name' => 'Unassigned',
+                        'label' => 'Unassigned',
+                    ];
+                }
 
                 $returnQuery = DB::table('credit_note_items')
                     ->join('credit_notes', 'credit_note_items.credit_note_id', '=', 'credit_notes.id')
@@ -1711,6 +1772,12 @@ class WarehouseReportController extends Controller
                 $totOpStock = 0;
                 $totInward = 0;
                 $totSales = 0;
+                $totInwardByWh = [];
+                $totSalesByWh = [];
+                foreach ($warehouses as $wh) {
+                    $totInwardByWh[$wh['id']] = 0;
+                    $totSalesByWh[$wh['id']] = 0;
+                }
                 $totClosing = 0;
                 $totSalesReturn = 0;
                 $totNetClosing = 0;
@@ -1747,7 +1814,7 @@ class WarehouseReportController extends Controller
                         ? '<a href="javascript:void(0)" onclick="drillDownToStockInwardSalesInvoices(event, ' . $bId . ', \'' . $bNameSafe . '\', \'\')" class="text-primary fw-bold text-decoration-underline" title="View Sales Invoices">' . number_format($sales, 0) . '</a>'
                         : '';
 
-                    $data[] = [
+                    $rowArr = [
                         'DT_RowAttr' => [
                             'onclick' => "drillDownToStockInwardSalesDetails({$bId}, '{$bNameSafe}')",
                             'style' => 'cursor: pointer;',
@@ -1755,13 +1822,28 @@ class WarehouseReportController extends Controller
                             'data-brand-name' => $brand->brand_name
                         ],
                         'brand' => '<strong>' . htmlspecialchars($brand->brand_name) . '</strong>',
-                        'op_stock' => number_format($opStock, 0),
+                        'op_stock' => $opStock != 0 ? number_format($opStock, 0) : '',
                         'inward' => $inward > 0 ? number_format($inward, 0) : '',
                         'sales' => $salesLink,
-                        'closing' => number_format($closing, 0),
+                        'closing' => $closing != 0 ? number_format($closing, 0) : '',
                         'sales_return' => $salesReturn > 0 ? number_format($salesReturn, 0) : '',
-                        'net_closing' => number_format($netClosing, 0),
+                        'net_closing' => $netClosing != 0 ? number_format($netClosing, 0) : '',
                     ];
+
+                    foreach ($warehouses as $wh) {
+                        $wId = $wh['id'];
+                        $whIn = floatval($inwardByBrandWh[$bId][$wId] ?? 0);
+                        $whSa = floatval($salesByBrandWh[$bId][$wId] ?? 0);
+                        $totInwardByWh[$wId] += $whIn;
+                        $totSalesByWh[$wId] += $whSa;
+
+                        $rowArr['inward_wh_' . $wId] = $whIn > 0 ? number_format($whIn, 0) : '';
+                        $rowArr['sales_wh_' . $wId] = $whSa > 0
+                            ? '<a href="javascript:void(0)" onclick="drillDownToStockInwardSalesInvoices(event, ' . $bId . ', \'' . $bNameSafe . '\', \'\')" class="text-primary fw-bold text-decoration-underline" title="View Sales Invoices">' . number_format($whSa, 0) . '</a>'
+                            : '';
+                    }
+
+                    $data[] = $rowArr;
                 }
 
                 $recordsTotal = count($data);
@@ -1771,19 +1853,27 @@ class WarehouseReportController extends Controller
                     $data = array_slice($data, $start, $length);
                 }
 
+                $totalsArr = [
+                    'op_stock' => number_format($totOpStock, 0),
+                    'inward' => number_format($totInward, 0),
+                    'sales' => number_format($totSales, 0),
+                    'closing' => number_format($totClosing, 0),
+                    'sales_return' => number_format($totSalesReturn, 0),
+                    'net_closing' => number_format($totNetClosing, 0),
+                ];
+                foreach ($warehouses as $wh) {
+                    $wId = $wh['id'];
+                    $totalsArr['inward_wh_' . $wId] = number_format($totInwardByWh[$wId], 0);
+                    $totalsArr['sales_wh_' . $wId] = number_format($totSalesByWh[$wId], 0);
+                }
+
                 return response()->json([
                     'draw' => $draw,
                     'recordsTotal' => $recordsTotal,
                     'recordsFiltered' => $recordsFiltered,
+                    'warehouses' => $warehouses,
                     'data' => $data,
-                    'totals' => [
-                        'op_stock' => number_format($totOpStock, 0),
-                        'inward' => number_format($totInward, 0),
-                        'sales' => number_format($totSales, 0),
-                        'closing' => number_format($totClosing, 0),
-                        'sales_return' => number_format($totSalesReturn, 0),
-                        'net_closing' => number_format($totNetClosing, 0),
-                    ]
+                    'totals' => $totalsArr,
                 ]);
 
             case 'brandwise-sales':
@@ -6440,6 +6530,446 @@ class WarehouseReportController extends Controller
         $fileName = 'Brandwise_FG_Stocks_' . date('Ymd_His') . '.xlsx';
 
         return Excel::download(new BrandwiseFgStockExport($tree, $meta, $hasOtherSize), $fileName);
+    }
+
+    public function exportStockInwardSales(Request $request)
+    {
+        $data = $this->buildStockInwardSalesExportData($request);
+        $fileName = 'Stock_Inward_Sales_Report_' . date('Ymd_His') . '.xlsx';
+
+        return Excel::download(
+            new StockInwardSalesExport($data['warehouses'], $data['rows'], $data['totals'], $data['meta']),
+            $fileName
+        );
+    }
+
+    public function exportStockInwardSalesPdf(Request $request)
+    {
+        $data = $this->buildStockInwardSalesExportData($request);
+
+        $pdf = Pdf::loadView('reports.warehouse_report.stock_inward_sales_pdf', [
+            'warehouses' => $data['warehouses'],
+            'rows' => $data['rows'],
+            'totals' => $data['totals'],
+            'meta' => $data['meta'],
+            'generatedAt' => date('d-m-Y h:i A'),
+        ]);
+        $pdf->setPaper('A4', 'landscape');
+
+        return $pdf->download('Stock_Inward_Sales_Report_' . date('Ymd_His') . '.pdf');
+    }
+
+    private function buildStockInwardSalesExportData(Request $request): array
+    {
+        $fromDate = $request->from_date ? date('Y-m-d', strtotime(str_replace('/', '-', $request->from_date))) : date('Y-m-d');
+        $toDate = $request->to_date ? date('Y-m-d', strtotime(str_replace('/', '-', $request->to_date))) : date('Y-m-d');
+        $brandIdFilter = $request->brand_id;
+        $storeIdFilter = $request->store_id;
+        $warehouseIdFilter = ($request->warehouse_id && $request->warehouse_id !== 'all') ? (int) $request->warehouse_id : null;
+        $storeTypeIdFilter = ($request->store_type_id && $request->store_type_id !== 'all') ? (int) $request->store_type_id : null;
+
+        $warehousesQuery = Warehouse::whereNull('deleted_at')
+            ->where('status', 'Active')
+            ->orderBy('id');
+        if ($warehouseIdFilter) {
+            $warehousesQuery->where('id', $warehouseIdFilter);
+        }
+        $warehouses = $warehousesQuery->get()->map(function ($wh) {
+            return [
+                'id' => (int) $wh->id,
+                'name' => $wh->warehouse_name,
+                'label' => $wh->code ? trim($wh->code) : $wh->warehouse_name,
+            ];
+        })->values()->all();
+
+        $brandsQuery = Brand::where('status', 'Active');
+        if ($brandIdFilter) {
+            $brandsQuery->where('id', $brandIdFilter);
+        }
+        $brands = $brandsQuery->get();
+
+        $brandJoin = function ($table) {
+            return function ($join) use ($table) {
+                $join->on(function ($query) use ($table) {
+                    $query->on("{$table}.brand_id", '=', 'brands.id')
+                        ->orOn(function ($sub) use ($table) {
+                            $sub->whereNull("{$table}.brand_id")
+                                ->on("{$table}.art_no", 'LIKE', DB::raw("CONCAT(brands.code, '%')"))
+                                ->whereRaw("NOT EXISTS (
+                                    SELECT 1 FROM brands b2 
+                                    WHERE {$table}.art_no LIKE CONCAT(b2.code, '%') 
+                                    AND LENGTH(b2.code) > LENGTH(brands.code)
+                                )");
+                        });
+                });
+            };
+        };
+
+        $inwardQuery = DB::table('stock_entry_items')
+            ->leftJoin('stock_entries', 'stock_entry_items.stock_entry_id', '=', 'stock_entries.id')
+            ->leftJoin('store_locations', 'stock_entry_items.store_location_id', '=', 'store_locations.id')
+            ->leftJoin('brands', $brandJoin('stock_entry_items'))
+            ->where('stock_entry_items.stock_type', 'finished_goods')
+            ->where('stock_entry_items.qty_in', '>', 0)
+            ->whereNull('stock_entry_items.deleted_at')
+            ->whereBetween(DB::raw('DATE(COALESCE(stock_entries.stock_date, stock_entry_items.created_at))'), [$fromDate, $toDate]);
+
+        if ($brandIdFilter) {
+            $inwardQuery->where('brands.id', $brandIdFilter);
+        }
+        if ($storeIdFilter) {
+            $inwardQuery->where('stock_entry_items.store_location_id', $storeIdFilter);
+        }
+        if ($warehouseIdFilter) {
+            $inwardQuery->whereRaw('COALESCE(stock_entry_items.warehouse_id, store_locations.warehouse_id) = ?', [$warehouseIdFilter]);
+        }
+        if ($storeTypeIdFilter) {
+            $this->applyFgStoreTypeFilter($inwardQuery, $storeTypeIdFilter);
+        }
+
+        $inwardRows = $inwardQuery->select(
+            'brands.id as brand_id',
+            DB::raw('COALESCE(stock_entry_items.warehouse_id, store_locations.warehouse_id, 0) as resolved_warehouse_id'),
+            DB::raw('SUM(stock_entry_items.qty_in) as inward_qty')
+        )->groupBy('brands.id', DB::raw('COALESCE(stock_entry_items.warehouse_id, store_locations.warehouse_id, 0)'))->get();
+
+        $inwardByBrandWh = [];
+        $inwardPerBrand = [];
+        $activeWhIds = array_column($warehouses, 'id');
+        $hasUnassignedWh = false;
+        foreach ($inwardRows as $r) {
+            $bId = (int) $r->brand_id;
+            $wId = (int) $r->resolved_warehouse_id;
+            if (!in_array($wId, $activeWhIds, true)) {
+                $wId = 0;
+            }
+            $qty = floatval($r->inward_qty);
+            if ($wId === 0 && $qty != 0.0) {
+                $hasUnassignedWh = true;
+            }
+            $inwardByBrandWh[$bId][$wId] = ($inwardByBrandWh[$bId][$wId] ?? 0) + $qty;
+            $inwardPerBrand[$bId] = ($inwardPerBrand[$bId] ?? 0) + $qty;
+        }
+
+        $salesQuery = DB::table('sales_invoice_items')
+            ->join('sales_invoices', 'sales_invoice_items.sales_invoice_id', '=', 'sales_invoices.id')
+            ->leftJoin('stock_entry_items', 'sales_invoice_items.stock_entry_item_id', '=', 'stock_entry_items.id')
+            ->leftJoin('store_locations', 'stock_entry_items.store_location_id', '=', 'store_locations.id')
+            ->leftJoin('brands', function ($join) {
+                $join->on(function ($query) {
+                    $query->on('stock_entry_items.brand_id', '=', 'brands.id')
+                        ->orOn(function ($sub) {
+                            $sub->whereNull('stock_entry_items.brand_id')
+                                ->on('sales_invoice_items.art_no', 'LIKE', DB::raw("CONCAT(brands.code, '%')"))
+                                ->whereRaw("NOT EXISTS (
+                                    SELECT 1 FROM brands b2 
+                                    WHERE sales_invoice_items.art_no LIKE CONCAT(b2.code, '%') 
+                                    AND LENGTH(b2.code) > LENGTH(brands.code)
+                                )");
+                        });
+                });
+            })
+            ->whereNull('sales_invoices.deleted_at')
+            ->whereNull('sales_invoice_items.deleted_at')
+            ->whereBetween('sales_invoices.inv_date', [$fromDate, $toDate]);
+
+        if ($brandIdFilter) {
+            $salesQuery->where('brands.id', $brandIdFilter);
+        }
+        if ($storeIdFilter) {
+            $salesQuery->where('stock_entry_items.store_location_id', $storeIdFilter);
+        }
+        if ($warehouseIdFilter) {
+            $salesQuery->whereRaw('COALESCE(stock_entry_items.warehouse_id, store_locations.warehouse_id) = ?', [$warehouseIdFilter]);
+        }
+        if ($storeTypeIdFilter) {
+            $salesQuery->whereRaw('COALESCE(stock_entry_items.store_type_id, sales_invoices.store_id) = ?', [$storeTypeIdFilter]);
+        }
+
+        $salesRows = $salesQuery->select(
+            'brands.id as brand_id',
+            DB::raw('COALESCE(stock_entry_items.warehouse_id, store_locations.warehouse_id, 0) as resolved_warehouse_id'),
+            DB::raw('SUM(sales_invoice_items.quantity) as sales_qty')
+        )->groupBy('brands.id', DB::raw('COALESCE(stock_entry_items.warehouse_id, store_locations.warehouse_id, 0)'))->get();
+
+        $salesByBrandWh = [];
+        $salesPerBrand = [];
+        foreach ($salesRows as $r) {
+            $bId = (int) $r->brand_id;
+            $wId = (int) $r->resolved_warehouse_id;
+            if (!in_array($wId, $activeWhIds, true)) {
+                $wId = 0;
+            }
+            $qty = floatval($r->sales_qty);
+            if ($wId === 0 && $qty != 0.0) {
+                $hasUnassignedWh = true;
+            }
+            $salesByBrandWh[$bId][$wId] = ($salesByBrandWh[$bId][$wId] ?? 0) + $qty;
+            $salesPerBrand[$bId] = ($salesPerBrand[$bId] ?? 0) + $qty;
+        }
+
+        if ($hasUnassignedWh && !$warehouseIdFilter) {
+            $warehouses[] = [
+                'id' => 0,
+                'name' => 'Unassigned',
+                'label' => 'Unassigned',
+            ];
+        }
+
+        $returnQuery = DB::table('credit_note_items')
+            ->join('credit_notes', 'credit_note_items.credit_note_id', '=', 'credit_notes.id')
+            ->leftJoin('sales_invoice_items', 'credit_note_items.sales_invoice_item_id', '=', 'sales_invoice_items.id')
+            ->leftJoin('stock_entry_items', 'sales_invoice_items.stock_entry_item_id', '=', 'stock_entry_items.id')
+            ->leftJoin('brands', function ($join) {
+                $join->on(function ($query) {
+                    $query->on('stock_entry_items.brand_id', '=', 'brands.id')
+                        ->orOn(function ($sub) {
+                            $sub->whereNull('stock_entry_items.brand_id')
+                                ->on('sales_invoice_items.art_no', 'LIKE', DB::raw("CONCAT(brands.code, '%')"))
+                                ->whereRaw("NOT EXISTS (
+                                    SELECT 1 FROM brands b2 
+                                    WHERE sales_invoice_items.art_no LIKE CONCAT(b2.code, '%') 
+                                    AND LENGTH(b2.code) > LENGTH(brands.code)
+                                )");
+                        });
+                });
+            })
+            ->whereNull('credit_notes.deleted_at')
+            ->whereNull('credit_note_items.deleted_at')
+            ->whereBetween('credit_notes.note_date', [$fromDate, $toDate]);
+
+        if ($brandIdFilter) {
+            $returnQuery->where('brands.id', $brandIdFilter);
+        }
+        if ($storeIdFilter) {
+            $returnQuery->where('stock_entry_items.store_location_id', $storeIdFilter);
+        }
+        if ($warehouseIdFilter) {
+            $returnQuery->where('stock_entry_items.warehouse_id', $warehouseIdFilter);
+        }
+        if ($storeTypeIdFilter) {
+            $this->applyFgStoreTypeFilter($returnQuery, $storeTypeIdFilter);
+        }
+
+        $returnPerBrand = $returnQuery->select(
+            'brands.id as brand_id',
+            DB::raw('SUM(credit_note_items.quantity) as return_qty')
+        )->groupBy('brands.id')->pluck('return_qty', 'brand_id');
+
+        $currentStockQuery = DB::table('stock_entry_items')
+            ->leftJoin('brands', $brandJoin('stock_entry_items'))
+            ->where('stock_entry_items.stock_type', 'finished_goods')
+            ->whereNull('stock_entry_items.deleted_at');
+
+        if ($brandIdFilter) {
+            $currentStockQuery->where('brands.id', $brandIdFilter);
+        }
+        if ($storeIdFilter) {
+            $currentStockQuery->where('stock_entry_items.store_location_id', $storeIdFilter);
+        }
+        if ($warehouseIdFilter) {
+            $currentStockQuery->where('stock_entry_items.warehouse_id', $warehouseIdFilter);
+        }
+        if ($storeTypeIdFilter) {
+            $this->applyFgStoreTypeFilter($currentStockQuery, $storeTypeIdFilter);
+        }
+
+        $currentStockPerBrand = $currentStockQuery->select(
+            'brands.id as brand_id',
+            DB::raw('SUM(stock_entry_items.qty_in - stock_entry_items.qty_out) as total_qty')
+        )->groupBy('brands.id')->pluck('total_qty', 'brand_id');
+
+        $inwardFromDateTillNowQuery = DB::table('stock_entry_items')
+            ->leftJoin('stock_entries', 'stock_entry_items.stock_entry_id', '=', 'stock_entries.id')
+            ->leftJoin('brands', $brandJoin('stock_entry_items'))
+            ->where('stock_entry_items.stock_type', 'finished_goods')
+            ->where('stock_entry_items.qty_in', '>', 0)
+            ->whereNull('stock_entry_items.deleted_at')
+            ->where(DB::raw('DATE(COALESCE(stock_entries.stock_date, stock_entry_items.created_at))'), '>=', $fromDate);
+
+        if ($brandIdFilter) {
+            $inwardFromDateTillNowQuery->where('brands.id', $brandIdFilter);
+        }
+        if ($storeIdFilter) {
+            $inwardFromDateTillNowQuery->where('stock_entry_items.store_location_id', $storeIdFilter);
+        }
+        if ($warehouseIdFilter) {
+            $inwardFromDateTillNowQuery->where('stock_entry_items.warehouse_id', $warehouseIdFilter);
+        }
+        if ($storeTypeIdFilter) {
+            $this->applyFgStoreTypeFilter($inwardFromDateTillNowQuery, $storeTypeIdFilter);
+        }
+        $inwardTillNowPerBrand = $inwardFromDateTillNowQuery->select(
+            'brands.id as brand_id',
+            DB::raw('SUM(stock_entry_items.qty_in) as inward_qty')
+        )->groupBy('brands.id')->pluck('inward_qty', 'brand_id');
+
+        $salesFromDateTillNowQuery = DB::table('sales_invoice_items')
+            ->join('sales_invoices', 'sales_invoice_items.sales_invoice_id', '=', 'sales_invoices.id')
+            ->leftJoin('stock_entry_items', 'sales_invoice_items.stock_entry_item_id', '=', 'stock_entry_items.id')
+            ->leftJoin('brands', function ($join) {
+                $join->on(function ($query) {
+                    $query->on('stock_entry_items.brand_id', '=', 'brands.id')
+                        ->orOn(function ($sub) {
+                            $sub->whereNull('stock_entry_items.brand_id')
+                                ->on('sales_invoice_items.art_no', 'LIKE', DB::raw("CONCAT(brands.code, '%')"))
+                                ->whereRaw("NOT EXISTS (
+                                    SELECT 1 FROM brands b2 
+                                    WHERE sales_invoice_items.art_no LIKE CONCAT(b2.code, '%') 
+                                    AND LENGTH(b2.code) > LENGTH(brands.code)
+                                )");
+                        });
+                });
+            })
+            ->whereNull('sales_invoices.deleted_at')
+            ->whereNull('sales_invoice_items.deleted_at')
+            ->where('sales_invoices.inv_date', '>=', $fromDate);
+
+        if ($brandIdFilter) {
+            $salesFromDateTillNowQuery->where('brands.id', $brandIdFilter);
+        }
+        if ($storeIdFilter) {
+            $salesFromDateTillNowQuery->where('stock_entry_items.store_location_id', $storeIdFilter);
+        }
+        if ($warehouseIdFilter) {
+            $salesFromDateTillNowQuery->where('stock_entry_items.warehouse_id', $warehouseIdFilter);
+        }
+        if ($storeTypeIdFilter) {
+            $salesFromDateTillNowQuery->whereRaw('COALESCE(stock_entry_items.store_type_id, sales_invoices.store_id) = ?', [$storeTypeIdFilter]);
+        }
+        $salesTillNowPerBrand = $salesFromDateTillNowQuery->select(
+            'brands.id as brand_id',
+            DB::raw('SUM(sales_invoice_items.quantity) as sales_qty')
+        )->groupBy('brands.id')->pluck('sales_qty', 'brand_id');
+
+        $returnsFromDateTillNowQuery = DB::table('credit_note_items')
+            ->join('credit_notes', 'credit_note_items.credit_note_id', '=', 'credit_notes.id')
+            ->leftJoin('sales_invoice_items', 'credit_note_items.sales_invoice_item_id', '=', 'sales_invoice_items.id')
+            ->leftJoin('stock_entry_items', 'sales_invoice_items.stock_entry_item_id', '=', 'stock_entry_items.id')
+            ->leftJoin('brands', function ($join) {
+                $join->on(function ($query) {
+                    $query->on('stock_entry_items.brand_id', '=', 'brands.id')
+                        ->orOn(function ($sub) {
+                            $sub->whereNull('stock_entry_items.brand_id')
+                                ->on('sales_invoice_items.art_no', 'LIKE', DB::raw("CONCAT(brands.code, '%')"))
+                                ->whereRaw("NOT EXISTS (
+                                    SELECT 1 FROM brands b2 
+                                    WHERE sales_invoice_items.art_no LIKE CONCAT(b2.code, '%') 
+                                    AND LENGTH(b2.code) > LENGTH(brands.code)
+                                )");
+                        });
+                });
+            })
+            ->whereNull('credit_notes.deleted_at')
+            ->whereNull('credit_note_items.deleted_at')
+            ->where('credit_notes.note_date', '>=', $fromDate);
+
+        if ($brandIdFilter) {
+            $returnsFromDateTillNowQuery->where('brands.id', $brandIdFilter);
+        }
+        if ($storeIdFilter) {
+            $returnsFromDateTillNowQuery->where('stock_entry_items.store_location_id', $storeIdFilter);
+        }
+        if ($warehouseIdFilter) {
+            $returnsFromDateTillNowQuery->where('stock_entry_items.warehouse_id', $warehouseIdFilter);
+        }
+        if ($storeTypeIdFilter) {
+            $this->applyFgStoreTypeFilter($returnsFromDateTillNowQuery, $storeTypeIdFilter);
+        }
+        $returnsTillNowPerBrand = $returnsFromDateTillNowQuery->select(
+            'brands.id as brand_id',
+            DB::raw('SUM(credit_note_items.quantity) as return_qty')
+        )->groupBy('brands.id')->pluck('return_qty', 'brand_id');
+
+        $rows = [];
+        $totals = [
+            'op_stock' => 0,
+            'inward_by_wh' => [],
+            'sales_by_wh' => [],
+            'closing' => 0,
+            'sales_return' => 0,
+            'net_closing' => 0,
+        ];
+
+        foreach ($warehouses as $wh) {
+            $totals['inward_by_wh'][$wh['id']] = 0;
+            $totals['sales_by_wh'][$wh['id']] = 0;
+        }
+
+        foreach ($brands as $brand) {
+            $bId = (int) $brand->id;
+            $currStock = floatval($currentStockPerBrand[$bId] ?? 0);
+            $inwardTillNow = floatval($inwardTillNowPerBrand[$bId] ?? 0);
+            $salesTillNow = floatval($salesTillNowPerBrand[$bId] ?? 0);
+            $returnsTillNow = floatval($returnsTillNowPerBrand[$bId] ?? 0);
+
+            $opStock = max(0, $currStock - $inwardTillNow + $salesTillNow - $returnsTillNow);
+            $inwardTotal = floatval($inwardPerBrand[$bId] ?? 0);
+            $salesTotal = floatval($salesPerBrand[$bId] ?? 0);
+            $closing = $opStock + $inwardTotal - $salesTotal;
+            $salesReturn = floatval($returnPerBrand[$bId] ?? 0);
+            $netClosing = $closing + $salesReturn;
+
+            if ($opStock == 0 && $inwardTotal == 0 && $salesTotal == 0 && $closing == 0 && $salesReturn == 0 && $netClosing == 0) {
+                continue;
+            }
+
+            $brandInwardWh = [];
+            $brandSalesWh = [];
+            foreach ($warehouses as $wh) {
+                $wId = $wh['id'];
+                $inQty = floatval($inwardByBrandWh[$bId][$wId] ?? 0);
+                $saQty = floatval($salesByBrandWh[$bId][$wId] ?? 0);
+                $brandInwardWh[$wId] = $inQty;
+                $brandSalesWh[$wId] = $saQty;
+                $totals['inward_by_wh'][$wId] += $inQty;
+                $totals['sales_by_wh'][$wId] += $saQty;
+            }
+
+            $totals['op_stock'] += $opStock;
+            $totals['closing'] += $closing;
+            $totals['sales_return'] += $salesReturn;
+            $totals['net_closing'] += $netClosing;
+
+            $rows[] = [
+                'brand_name' => $brand->brand_name,
+                'op_stock' => $opStock,
+                'inward_by_wh' => $brandInwardWh,
+                'sales_by_wh' => $brandSalesWh,
+                'closing' => $closing,
+                'sales_return' => $salesReturn,
+                'net_closing' => $netClosing,
+            ];
+        }
+
+        $brandName = ($brandIdFilter)
+            ? (Brand::find((int) $brandIdFilter)?->brand_name ?? 'All Brands')
+            : 'All Brands';
+        $warehouseName = ($warehouseIdFilter)
+            ? (Warehouse::find((int) $warehouseIdFilter)?->warehouse_name ?? 'All Warehouses')
+            : 'All Warehouses';
+        $storeName = ($storeIdFilter)
+            ? (StoreLocation::find((int) $storeIdFilter)?->store_location ?? 'All Store Locations')
+            : 'All Store Locations';
+        $storeTypeName = ($storeTypeIdFilter)
+            ? (StoreType::find((int) $storeTypeIdFilter)?->store_type_name ?? 'All Store Types')
+            : 'All Store Types';
+
+        $meta = [
+            'from_date' => $fromDate,
+            'to_date' => $toDate,
+            'brand_name' => $brandName,
+            'warehouse_name' => $warehouseName,
+            'store_name' => $storeName,
+            'store_type_name' => $storeTypeName,
+        ];
+
+        return [
+            'warehouses' => $warehouses,
+            'rows' => $rows,
+            'totals' => $totals,
+            'meta' => $meta,
+        ];
     }
 
     public function getJobCardTrackingDetails($id)
