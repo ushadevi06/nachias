@@ -96,6 +96,18 @@ class CreditNoteController extends Controller
 
             $filteredRecords = $query->count();
 
+            $overallSubTotal = (float) ((clone $query)->reorder()->sum('sub_total') ?? 0);
+            $overallDiscount = (float) ((clone $query)->reorder()->sum('discount') ?? 0);
+            $overallGrandTotal = (float) ((clone $query)->reorder()->sum('grand_total') ?? 0);
+            $overallTaxable = (float) ((clone $query)->reorder()
+                ->selectRaw('COALESCE(SUM(GREATEST(0, COALESCE(sub_total, 0) - COALESCE(discount, 0))), 0) as total_taxable')
+                ->value('total_taxable') ?? 0);
+
+            $filteredIds = (clone $query)->reorder()->pluck('id');
+            $overallTotalQty = $filteredIds->isNotEmpty()
+                ? (float) CreditNoteItem::whereIn('credit_note_id', $filteredIds)->sum('quantity')
+                : 0.0;
+
             if ($request->has('start') && $request->has('length') && $request->length != '-1') {
                 $query->skip($request->start)->take($request->length);
             }
@@ -192,7 +204,12 @@ class CreditNoteController extends Controller
                 'draw' => intval($request->draw),
                 'recordsTotal' => $totalRecords,
                 'recordsFiltered' => $filteredRecords,
-                'data' => $data
+                'data' => $data,
+                'overallTotalQty' => round($overallTotalQty, 2),
+                'overallSubTotal' => round($overallSubTotal, 2),
+                'overallDiscount' => round($overallDiscount, 2),
+                'overallTaxable' => round($overallTaxable, 2),
+                'overallGrandTotal' => round($overallGrandTotal, 2),
             ]);
         }
 

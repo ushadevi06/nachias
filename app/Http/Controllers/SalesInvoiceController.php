@@ -1661,7 +1661,8 @@ class SalesInvoiceController extends Controller
 
         $prefetchedStockEntryItems = collect();
         if (!empty($allSkus)) {
-            $prefetchedStockEntryItems = \App\Models\StockEntryItem::where(function ($q) use ($allSkus) {
+            $prefetchedStockEntryItems = \App\Models\StockEntryItem::with(['item.brand', 'item.style', 'item.brandCategory'])
+                ->where(function ($q) use ($allSkus) {
                     $q->whereIn('sku', $allSkus)
                       ->orWhereIn('barcode', $allSkus);
                 })
@@ -1698,12 +1699,50 @@ class SalesInvoiceController extends Controller
                     $itemName = '';
                     $sleeveType = is_array($item->sleeve) ? ($item->sleeve[0] ?? '') : $item->sleeve;
 
+                    $sizeMatchVal = trim((string)($item->size ? $item->size->size : ($item->size_id ?: '')));
+
                     $stockEntryItem = $item->stockEntryItem;
                     if (!$stockEntryItem && $item->sku) {
-                        $targetSku = $aliasMap[$item->sku] ?? $item->sku;
-                        $stockEntryItem = $prefetchedStockEntryItems->first(function ($se) use ($item, $targetSku) {
-                            return $se->sku === $item->sku || $se->barcode === $item->sku || $se->sku === $targetSku || $se->barcode === $targetSku;
-                        });
+                        $lookupSkus = [$item->sku];
+                        if (isset($aliasMap[$item->sku])) {
+                            $lookupSkus[] = $aliasMap[$item->sku];
+                        }
+                        if (isset($reverseAliasMap[$item->sku])) {
+                            $lookupSkus = array_merge($lookupSkus, (array)$reverseAliasMap[$item->sku]);
+                        }
+                        $lookupSkus = array_values(array_unique(array_filter($lookupSkus)));
+
+                        $stockEntryItem = $prefetchedStockEntryItems
+                            ->filter(function ($se) use ($lookupSkus) {
+                                return in_array($se->sku, $lookupSkus, true) || in_array($se->barcode, $lookupSkus, true);
+                            })
+                            ->sortByDesc(function ($se) {
+                                $bal = (float)$se->qty_in - (float)($se->qty_out ?? 0);
+                                return [($bal > 0 ? 1 : 0), ($se->item_id ? 1 : 0), (int)$se->id];
+                            })
+                            ->first();
+                    }
+
+                    if (!$stockEntryItem && !empty($item->art_no) && $sizeMatchVal !== '') {
+                        $artNoNorm = trim(preg_replace('/\s+/', ' ', $item->art_no));
+                        $fallbackSeQuery = \App\Models\StockEntryItem::with(['item.brand', 'item.style', 'item.brandCategory'])
+                            ->where('stock_type', 'finished_goods')
+                            ->whereNull('deleted_at')
+                            ->where(function ($aq) use ($item, $artNoNorm) {
+                                $aq->where('art_no', $item->art_no)
+                                   ->orWhereRaw('TRIM(art_no) = ?', [$artNoNorm]);
+                            })
+                            ->where('size', $sizeMatchVal);
+
+                        if (!empty($sleeveType)) {
+                            $fallbackSeQuery->whereIn('sleeve_type', $this->resolveSleeveDbValues($sleeveType));
+                        }
+
+                        $stockEntryItem = $fallbackSeQuery
+                            ->orderByRaw('(qty_in - COALESCE(qty_out, 0)) > 0 DESC')
+                            ->orderByRaw('item_id IS NOT NULL DESC')
+                            ->orderBy('id', 'desc')
+                            ->first();
                     }
 
                     if ($item->item) {
@@ -1733,7 +1772,6 @@ class SalesInvoiceController extends Controller
                         $artNo = $stockEntryItem->art_no;
                     }
 
-                    $sizeMatchVal = trim((string)($item->size ? $item->size->size : ($item->size_id ?: '')));
                     $stockQty = 0;
                     if ($item->sku) {
                         $itemMatchingSkus = [$item->sku];
@@ -1763,14 +1801,7 @@ class SalesInvoiceController extends Controller
                                     })->where('size', $sizeMatchVal);
 
                                     if (!empty($sleeveType)) {
-                                        $sleeveUpper = strtoupper(trim($sleeveType));
-                                        if ($sleeveUpper === 'FS' || $sleeveUpper === 'F/S' || $sleeveUpper === 'FULL') {
-                                            $sub->whereIn('sleeve_type', ['FULL', 'Full', 'F/S', 'Fs', 'Full Sleeve', 'F/S Sleeve', 'FS']);
-                                        } elseif ($sleeveUpper === 'HS' || $sleeveUpper === 'H/S' || $sleeveUpper === 'HALF') {
-                                            $sub->whereIn('sleeve_type', ['HALF', 'Half', 'H/S', 'Hs', 'Half Sleeve', 'H/S Sleeve', 'HS']);
-                                        } else {
-                                            $sub->where('sleeve_type', $sleeveType);
-                                        }
+                                        $sub->whereIn('sleeve_type', $this->resolveSleeveDbValues($sleeveType));
                                     }
                                 });
                             }
@@ -1880,12 +1911,9 @@ class SalesInvoiceController extends Controller
                     } elseif ($stockEntryItem && $stockEntryItem->finished_item_code) {
                         $finishedItemCode = $stockEntryItem->finished_item_code;
                     }
-                    $finalMrp = $item->mrp ?? 0;
-                    $finalRate = $item->rate ?? 0;
-
+                    $finalMrp = (float)($item->mrp ?? 0);
+                    $finalRate = (float)($item->rate ?? 0);
                     $priceFromMaster = false;
-                    $finalMrp = 0;
-                    $finalRate = 0;
 
                     if ($finishedItemCode && $artNo) {
                         $sizeName = $item->size ? $item->size->size : ($item->size_id ?: null);
@@ -2015,6 +2043,18 @@ class SalesInvoiceController extends Controller
         ]);
     }
 
+    private function resolveSleeveDbValues(string $sleeveType): array
+    {
+        $sleeveUpper = strtoupper(trim($sleeveType));
+        if (in_array($sleeveUpper, ['FS', 'F/S', 'FULL'], true)) {
+            return ['FULL', 'Full', 'F/S', 'Fs', 'Full Sleeve', 'F/S Sleeve', 'FS'];
+        }
+        if (in_array($sleeveUpper, ['HS', 'H/S', 'HALF'], true)) {
+            return ['HALF', 'Half', 'H/S', 'Hs', 'Half Sleeve', 'H/S Sleeve', 'HS'];
+        }
+        return [$sleeveType];
+    }
+
     public function getSaleOrderDetails($id)
     {
         $so = SalesOrder::with([
@@ -2064,7 +2104,8 @@ class SalesInvoiceController extends Controller
 
         $prefetchedStockEntryItems = collect();
         if (!empty($allSkus)) {
-            $prefetchedStockEntryItems = \App\Models\StockEntryItem::where(function ($q) use ($allSkus) {
+            $prefetchedStockEntryItems = \App\Models\StockEntryItem::with(['item.brand', 'item.style', 'item.brandCategory'])
+                ->where(function ($q) use ($allSkus) {
                     $q->whereIn('sku', $allSkus)
                       ->orWhereIn('barcode', $allSkus);
                 })

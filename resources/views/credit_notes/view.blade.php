@@ -68,6 +68,17 @@
                                 </tr>
                             </thead>
                             <tbody></tbody>
+                            <tfoot>
+                                <tr>
+                                    <th colspan="5" class="text-end fw-bold">Total:</th>
+                                    <th id="footer-total-qty" class="fw-bold">0.00</th>
+                                    <th id="footer-sub-total" class="fw-bold">₹0.00</th>
+                                    <th id="footer-discount" class="fw-bold">₹0.00</th>
+                                    <th id="footer-taxable-value" class="fw-bold">₹0.00</th>
+                                    <th id="footer-grand-total" class="fw-bold">₹0.00</th>
+                                    <th colspan="2"></th>
+                                </tr>
+                            </tfoot>
                         </table>
                     </div>
                 </div>
@@ -111,7 +122,24 @@
                 { data: 'grand_total' },
                 { data: 'status' },
                 { data: 'action', orderable: false, searchable: false },
-            ]
+            ],
+            footerCallback: function (row, data, start, end, display) {
+                let json = this.api().ajax.json();
+
+                if (json) {
+                    let totalQty = parseFloat(json.overallTotalQty || 0);
+                    let subTotal = parseFloat(json.overallSubTotal || 0);
+                    let totalDiscount = parseFloat(json.overallDiscount || 0);
+                    let totalTaxable = parseFloat(json.overallTaxable || 0);
+                    let grandTotal = parseFloat(json.overallGrandTotal || 0);
+
+                    $('#footer-total-qty').html(totalQty.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+                    $('#footer-sub-total').html('₹' + subTotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+                    $('#footer-discount').html('₹' + totalDiscount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+                    $('#footer-taxable-value').html('₹' + totalTaxable.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+                    $('#footer-grand-total').html('₹' + grandTotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+                }
+            }
         });
 
         $('#note_date_range').flatpickr({
