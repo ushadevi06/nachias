@@ -1,9 +1,9 @@
 {
     "roboto": {
-        "normal": "D:\\xampp\\htdocs\\nachias\\storage\\fonts\/roboto_normal_3f43a5d79e5a2c0980ab9da18b739be1",
-        "bold": "D:\\xampp\\htdocs\\nachias\\storage\\fonts\/roboto_bold_6af97c7c6704bb512828937058c13599",
-        "800": "D:\\xampp\\htdocs\\nachias\\storage\\fonts\/roboto_800_6af97c7c6704bb512828937058c13599",
-        "900": "roboto_900_6af97c7c6704bb512828937058c13599"
+        "normal": "C:\\xampp\\htdocs\\nachias\\storage\\fonts\/roboto_normal_981ae5409e8361018d23d1e99cfe6f64",
+        "bold": "C:\\xampp\\htdocs\\nachias\\storage\\fonts\/roboto_bold_6c72df9ce62570e9ee7a356b8a28593a",
+        "800": "C:\\xampp\\htdocs\\nachias\\storage\\fonts\/roboto_800_6c72df9ce62570e9ee7a356b8a28593a",
+        "900": "roboto_900_6c72df9ce62570e9ee7a356b8a28593a"
     },
     "arial": {
         "normal": "D:\\xampp\\htdocs\\nachias\\storage\\fonts\/arial_normal_d3a199417d1b61c68dbd91738e00849a",
@@ -118,5 +118,9 @@
     },
     "robotoregular": {
         "normal": "robotoregular_normal_3f43a5d79e5a2c0980ab9da18b739be1"
+    },
+    "notosanstamil": {
+        "normal": "C:\\xampp\\htdocs\\nachias\\storage\\fonts\/notosanstamil_normal_0b2f785cd9b450976c71f44d99207e0e",
+        "bold": "notosanstamil_bold_0b2f785cd9b450976c71f44d99207e0e"
     }
 }

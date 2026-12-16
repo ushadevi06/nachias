@@ -866,7 +866,11 @@ class JobCardEntryController extends Controller
                         $q->where('is_additional', 0)->orWhereNull('is_additional');
                     })->whereNotIn('id', $savedFabricDetailIds)->get();
                     foreach ($removedFabricDetails as $removedFd) {
-                        JobCardIssueItem::where('job_card_article_matrix_id', $removedFd->id)->delete();
+                        $removedIssues = JobCardIssueItem::where('job_card_article_matrix_id', $removedFd->id)->get();
+                        foreach ($removedIssues as $removedIssue) {
+                            $this->revertIssueItemStock($jobCard, $removedIssue, $removedFd);
+                            $removedIssue->delete();
+                        }
                         $removedFd->quantities()->delete();
                         $removedFd->consumptions()->delete();
                         $removedFd->layMarks()->delete();
@@ -933,7 +937,7 @@ class JobCardEntryController extends Controller
                 $grandTotalQty = $jobCard->grand_total_qty ?? 0;
                 $overallAverage = ($grandTotalQty > 0) ? ($totalFabricMtr / $grandTotalQty) : 0;
                 $jobCard->update(['average' => $overallAverage]);
-                // $this->syncStockDeduction($jobCard, $request->fabrics ?? []);
+                $this->syncStockDeduction($jobCard, $request->fabrics ?? []);
 
                 $this->generateProductionConsumables($jobCard);
 
@@ -1419,11 +1423,6 @@ class JobCardEntryController extends Controller
         $oldData = $jobCard->load('issueItems')->toArray();
 
         if ($request->isMethod('post')) {
-            $invoiceIds = PurchaseInvoice::where('purchase_order_id', $jobCard->purchase_order_id)->pluck('id');
-            $grnItemIds = GrnEntryItem::whereIn('grn_entry_id', function ($q) use ($invoiceIds) {
-                $q->select('id')->from('grn_entries')->whereIn('purchase_invoice_id', $invoiceIds);
-            })->pluck('id');
-
             $seIds = [];
             if ($jobCard->stock_entry_ids) {
                 $decoded = json_decode($jobCard->stock_entry_ids, true);
@@ -1458,64 +1457,24 @@ class JobCardEntryController extends Controller
                             return $item->job_card_article_matrix_id == $matrixId;
                         });
 
-                        if ($existingItem) {
-                            $oldQtyToDeduct = floatval($existingItem->qty_used ?? 0) + floatval($existingItem->qty_wastage ?? 0);
-                            if ($oldQtyToDeduct > 0) {
-                                $qtyToRevert = $oldQtyToDeduct;
+                        // Stock is already deducted when saving Quantity Issued on the Job Card.
+                        // Issue Item only tracks usage, wastage, costing, and barcodes without modifying qty_out.
+                        $firstStockItemId = $existingItem->stock_entry_item_id ?? null;
+                        $unitPrice = !empty($itemData['unit_price']) ? floatval($itemData['unit_price']) : 0;
 
-                                if ($existingItem->stock_entry_item_id) {
-                                    $stockItem = StockEntryItem::find($existingItem->stock_entry_item_id);
-                                    if ($stockItem) {
-                                        $revert = min($stockItem->qty_out, $qtyToRevert);
-                                        $stockItem->qty_out = (float) ($stockItem->qty_out ?? 0) - $revert;
-                                        $stockItem->save();
-                                        $qtyToRevert -= $revert;
-                                    }
-                                }
-
-                                if ($qtyToRevert > 0 && $artNo) {
-                                    $revQuery = StockEntryItem::whereRaw('qty_out > 0')->orderBy('id', 'desc');
-                                    if ($matrix->stock_entry_id) {
-                                        $revQuery->where('stock_entry_id', $matrix->stock_entry_id);
-                                    } elseif (!empty($seIds)) {
-                                        $revQuery->whereIn('stock_entry_id', $seIds);
-                                    } elseif ($jobCard->purchase_order_id) {
-                                        $revQuery->whereIn('grn_entry_item_id', $grnItemIds);
-                                    }
-                                    $revQuery->where(function ($q) use ($artNo) {
-                                        $q->where('art_no', $artNo)
-                                          ->orWhereHas('rawMaterial', function ($q2) use ($artNo) {
-                                              $q2->where('code', $artNo)->orWhere('name', $artNo);
-                                          });
-                                    });
-
-                                    $revItems = $revQuery->get();
-                                    foreach ($revItems as $ri) {
-                                        if ($qtyToRevert <= 0)
-                                            break;
-                                        $take = min($ri->qty_out, $qtyToRevert);
-                                        $ri->qty_out -= $take;
-                                        $ri->save();
-                                        $qtyToRevert -= $take;
-                                    }
-                                }
-                            }
+                        if ($unitPrice <= 0 && $existingItem && floatval($existingItem->unit_price ?? 0) > 0) {
+                            $unitPrice = floatval($existingItem->unit_price);
                         }
 
-                        $unitPrice = 0;
-                        $firstStockItemId = null;
-                        if ($artNo && $totalToDeduct > 0) {
+                        if (!$firstStockItemId && $artNo) {
                             $targetSeId = $matrix->stock_entry_id ?? null;
-                            $query = StockEntryItem::where('stock_type', 'raw_material')
-                                ->whereRaw('(qty_in - COALESCE(qty_out, 0)) > 0');
-
+                            $lookupQuery = StockEntryItem::where('stock_type', 'raw_material');
                             if ($targetSeId) {
-                                $query->where('stock_entry_id', $targetSeId);
+                                $lookupQuery->where('stock_entry_id', $targetSeId);
                             } elseif (!empty($seIds)) {
-                                $query->whereIn('stock_entry_id', $seIds);
+                                $lookupQuery->whereIn('stock_entry_id', $seIds);
                             }
-
-                            $query->where(function ($q) use ($artNo) {
+                            $lookupQuery->where(function ($q) use ($artNo) {
                                 $q->where('art_no', $artNo)
                                     ->orWhereHas('grnEntryItem', function ($q2) use ($artNo) {
                                         $q2->where('art_no', $artNo); })
@@ -1524,37 +1483,18 @@ class JobCardEntryController extends Controller
                                     ->orWhereHas('grnEntryItem.purchaseInvoiceItem.purchaseOrderItem', function ($q2) use ($artNo) {
                                         $q2->where('art_no', $artNo); });
                             });
-                            $stockCandidates = $query->orderBy('id', 'asc')->get();
-                            $remainingToDeduct = $totalToDeduct;
-                            $weightedCost = 0;
-
-                            foreach ($stockCandidates as $stockItem) {
-                                if ($remainingToDeduct <= 0)
-                                    break;
-                                $available = $stockItem->qty_in - (float) ($stockItem->qty_out ?? 0);
-                                if ($available <= 0)
-                                    continue;
-
-                                $take = min($available, $remainingToDeduct);
-                                $stockItem->qty_out = (float) ($stockItem->qty_out ?? 0) + $take;
-                                $stockItem->save();
-
-                                if (!$firstStockItemId)
-                                $firstStockItemId = $stockItem->id;
-                                $weightedCost += ($take * $stockItem->price);
-                                $remainingToDeduct = round($remainingToDeduct - $take, 4);
+                            $matchedStockItem = $lookupQuery->orderBy('id', 'asc')->first();
+                            if ($matchedStockItem) {
+                                $firstStockItemId = $matchedStockItem->id;
+                                if ($unitPrice <= 0) {
+                                    $unitPrice = floatval($matchedStockItem->price ?? 0);
+                                }
                             }
-
-                            if ($remainingToDeduct > 0.001) {
-                                throw new \Exception("Insufficient stock for Art No: $artNo. Shortage: " . $remainingToDeduct);
-                            }
-                            $actualDeducted = round($totalToDeduct - $remainingToDeduct, 4);
-                            $unitPrice = ($actualDeducted > 0) ? ($weightedCost / $actualDeducted) : 0;
+                        } elseif ($unitPrice <= 0 && $firstStockItemId) {
+                            $matchedStockItem = StockEntryItem::find($firstStockItemId);
+                            $unitPrice = floatval($matchedStockItem->price ?? 0);
                         }
-						$unitPrice = ($actualDeducted > 0) ? ($weightedCost / $actualDeducted) : 0;
-                        if ($unitPrice <= 0 && !empty($itemData['unit_price'])) {
-							$unitPrice = floatval($itemData['unit_price']);
-						}
+
                         $producedQty = floatval($itemData['produced_qty'] ?? 0);
                         $totalCost = $totalToDeduct * $unitPrice;
                         $costPerPc = ($producedQty > 0) ? ($totalCost / $producedQty) : 0;
@@ -3258,6 +3198,81 @@ class JobCardEntryController extends Controller
         return response()->json(['results' => $unique]);
     }
 
+    private function revertIssueItemStock(JobCardEntry $jobCard, JobCardIssueItem $existingItem, ?JobCardFabricDetail $fabricDetail = null): void
+    {
+        $qtyToRevert = floatval($existingItem->qty_issue ?? 0);
+        if ($qtyToRevert <= 0) {
+            return;
+        }
+
+        if ($existingItem->stock_entry_item_id) {
+            $stockItem = StockEntryItem::find($existingItem->stock_entry_item_id);
+            if ($stockItem) {
+                $revert = min((float) ($stockItem->qty_out ?? 0), $qtyToRevert);
+                $stockItem->qty_out = (float) ($stockItem->qty_out ?? 0) - $revert;
+                $stockItem->save();
+                $qtyToRevert = round($qtyToRevert - $revert, 4);
+            }
+        }
+
+        if ($qtyToRevert <= 0) {
+            return;
+        }
+
+        $matrix = $fabricDetail ?? JobCardFabricDetail::find($existingItem->job_card_article_matrix_id);
+        $artNo = $matrix ? trim($matrix->art_no ?? '') : '';
+        if (!$artNo && $existingItem->rawMaterial) {
+            $artNo = trim($existingItem->rawMaterial->code ?? ($existingItem->rawMaterial->name ?? ''));
+        }
+        if (!$artNo) {
+            return;
+        }
+
+        $revQuery = StockEntryItem::where('stock_type', 'raw_material')
+            ->whereRaw('qty_out > 0')
+            ->orderBy('id', 'desc');
+
+        if ($matrix && $matrix->stock_entry_id) {
+            $revQuery->where('stock_entry_id', $matrix->stock_entry_id);
+        } else {
+            $seIds = [];
+            if ($jobCard->stock_entry_ids) {
+                $decoded = json_decode($jobCard->stock_entry_ids, true);
+                if (is_array($decoded)) {
+                    foreach ($decoded as $cid) {
+                        $seIds[] = strpos($cid, '::') !== false ? explode('::', $cid)[0] : $cid;
+                    }
+                }
+            }
+            if (!empty($seIds)) {
+                $revQuery->whereIn('stock_entry_id', array_unique($seIds));
+            }
+        }
+
+        $revQuery->where(function ($q) use ($artNo) {
+            $q->where('art_no', $artNo)
+                ->orWhereHas('grnEntryItem', function ($q2) use ($artNo) {
+                    $q2->where('art_no', $artNo);
+                })
+                ->orWhereHas('rawMaterial', function ($q2) use ($artNo) {
+                    $q2->where('code', $artNo)->orWhere('name', $artNo);
+                })
+                ->orWhereHas('grnEntryItem.purchaseInvoiceItem.purchaseOrderItem', function ($q2) use ($artNo) {
+                    $q2->where('art_no', $artNo);
+                });
+        });
+
+        foreach ($revQuery->get() as $ri) {
+            if ($qtyToRevert <= 0) {
+                break;
+            }
+            $take = min((float) $ri->qty_out, $qtyToRevert);
+            $ri->qty_out = (float) $ri->qty_out - $take;
+            $ri->save();
+            $qtyToRevert = round($qtyToRevert - $take, 4);
+        }
+    }
+
     private function syncStockDeduction($jobCard, $fabrics)
     {
         $seIds = [];
@@ -3266,75 +3281,112 @@ class JobCardEntryController extends Controller
                 $seIds[] = strpos($cid, '::') !== false ? explode('::', $cid)[0] : $cid;
             }
         }
+        $seIds = array_unique($seIds);
 
         foreach ($fabrics as $index => $fabric) {
             $artNo = $fabric['art_no'] ?? null;
-            $qtyUsed = floatval($fabric['mtr'] ?? 0);
-            if (!$artNo)
+            $seId = $fabric['stock_entry_id'] ?? null;
+            $qtyIssued = floatval($fabric['mtr'] ?? 0);
+            if (!$artNo) {
                 continue;
+            }
 
-            $fabricDetail = $jobCard->fabricDetails()->where('art_no', $artNo)->first();
-            if (!$fabricDetail)
+            $fdQuery = $jobCard->fabricDetails()
+                ->where(function ($q) {
+                    $q->where('is_additional', 0)->orWhereNull('is_additional');
+                })
+                ->where('art_no', $artNo);
+            if ($seId) {
+                $fdQuery->where('stock_entry_id', $seId);
+            }
+            $fabricDetail = $fdQuery->first();
+            if (!$fabricDetail) {
                 continue;
+            }
 
-            $issueItem = JobCardIssueItem::where('job_card_entry_id', $jobCard->id)->where('job_card_article_matrix_id', $fabricDetail->id)->first();
+            $issueItem = JobCardIssueItem::where('job_card_entry_id', $jobCard->id)
+                ->where('job_card_article_matrix_id', $fabricDetail->id)
+                ->first();
 
-            $oldQtyUsed = $issueItem ? $issueItem->qty_issue : 0;
-            if ($issueItem && $issueItem->stock_entry_item_id) {
-                $oldStockItem = StockEntryItem::find($issueItem->stock_entry_item_id);
-                if ($oldStockItem) {
-                    $oldStockItem->qty_out = (float) ($oldStockItem->qty_out ?? 0) - $oldQtyUsed;
-                    $oldStockItem->save();
+            if ($issueItem) {
+                $this->revertIssueItemStock($jobCard, $issueItem, $fabricDetail);
+            }
+
+            if ($qtyIssued <= 0) {
+                if ($issueItem) {
+                    $issueItem->delete();
                 }
+                continue;
             }
 
             $firstStockItemId = null;
             $weightedCost = 0;
-            $remainingToDeduct = $qtyUsed;
+            $remainingToDeduct = $qtyIssued;
 
-            if ($remainingToDeduct > 0) {
-                $targetSeId = $fabricDetail->stock_entry_id ?? null;
-                $candQuery = StockEntryItem::where('art_no', $artNo);
-                if ($targetSeId) {
-                    $candQuery->where('stock_entry_id', $targetSeId);
-                } elseif (!empty($seIds)) {
-                    $candQuery->whereIn('stock_entry_id', $seIds);
-                }
-                $stockCandidates = $candQuery->orderBy('id', 'asc')->get();
+            $targetSeId = $fabricDetail->stock_entry_id ?? null;
+            $candQuery = StockEntryItem::where('stock_type', 'raw_material')
+                ->whereRaw('(qty_in - COALESCE(qty_out, 0)) > 0');
 
-                foreach ($stockCandidates as $stockItem) {
-                    if ($remainingToDeduct <= 0)
-                        break;
-
-                    $available = $stockItem->qty_in - (float) ($stockItem->qty_out ?? 0);
-                    if ($available <= 0)
-                        continue;
-
-                    $take = min($available, $remainingToDeduct);
-                    $stockItem->qty_out = (float) ($stockItem->qty_out ?? 0) + $take;
-                    $stockItem->save();
-
-                    if (!$firstStockItemId)
-                        $firstStockItemId = $stockItem->id;
-                    $weightedCost += ($take * $stockItem->price);
-                    $remainingToDeduct = round($remainingToDeduct - $take, 4);
-                }
-
-                if ($remainingToDeduct > 0.001) {
-                    throw new \Exception("Insufficient stock for $artNo! Shortage: $remainingToDeduct. Please adjust your Stock Entry selection.");
-                }
+            if ($targetSeId) {
+                $candQuery->where('stock_entry_id', $targetSeId);
+            } elseif (!empty($seIds)) {
+                $candQuery->whereIn('stock_entry_id', $seIds);
             }
 
-            $unitPrice = ($qtyUsed > 0) ? ($weightedCost / $qtyUsed) : 0;
+            $candQuery->where(function ($q) use ($artNo) {
+                $q->where('art_no', $artNo)
+                    ->orWhereHas('grnEntryItem', function ($q2) use ($artNo) {
+                        $q2->where('art_no', $artNo);
+                    })
+                    ->orWhereHas('rawMaterial', function ($q2) use ($artNo) {
+                        $q2->where('code', $artNo)->orWhere('name', $artNo);
+                    })
+                    ->orWhereHas('grnEntryItem.purchaseInvoiceItem.purchaseOrderItem', function ($q2) use ($artNo) {
+                        $q2->where('art_no', $artNo);
+                    });
+            });
+
+            $stockCandidates = $candQuery->orderBy('id', 'asc')->get();
+
+            foreach ($stockCandidates as $stockItem) {
+                if ($remainingToDeduct <= 0) {
+                    break;
+                }
+
+                $available = $stockItem->qty_in - (float) ($stockItem->qty_out ?? 0);
+                if ($available <= 0) {
+                    continue;
+                }
+
+                $take = min($available, $remainingToDeduct);
+                $stockItem->qty_out = (float) ($stockItem->qty_out ?? 0) + $take;
+                $stockItem->save();
+
+                if (!$firstStockItemId) {
+                    $firstStockItemId = $stockItem->id;
+                }
+                $weightedCost += ($take * $stockItem->price);
+                $remainingToDeduct = round($remainingToDeduct - $take, 4);
+            }
+
+            if ($remainingToDeduct > 0.001) {
+                throw new \Exception("Insufficient stock for $artNo! Shortage: $remainingToDeduct. Please adjust your Stock Entry selection.");
+            }
+
+            $unitPrice = ($qtyIssued > 0) ? ($weightedCost / $qtyIssued) : 0;
             $producedQty = $jobCard->grand_total_qty ?? 0;
-            $totalCost = $qtyUsed * $unitPrice;
+            $totalCost = $qtyIssued * $unitPrice;
             $costPerPc = ($producedQty > 0) ? ($totalCost / $producedQty) : 0;
+
+            $preservedQtyUsed = $issueItem && $issueItem->qty_used !== null && abs(floatval($issueItem->qty_used) - floatval($issueItem->qty_issue)) > 0.001
+                ? $issueItem->qty_used
+                : $qtyIssued;
 
             $issueData = [
                 'job_card_entry_id' => $jobCard->id,
                 'job_card_article_matrix_id' => $fabricDetail->id,
-                'qty_issue' => $qtyUsed,
-                'qty_used' => $qtyUsed,
+                'qty_issue' => $qtyIssued,
+                'qty_used' => $preservedQtyUsed,
                 'unit_price' => $unitPrice,
                 'total_cost' => $totalCost,
                 'produced_qty' => $producedQty,
@@ -3348,12 +3400,11 @@ class JobCardEntryController extends Controller
                 'job_card_entry_id' => $jobCard->id,
                 'job_card_article_matrix_id' => $fabricDetail->id,
             ];
-            
-            $checkExisting = JobCardIssueItem::where($match)->first();
-            if (!$checkExisting) {
+
+            if (!$issueItem) {
                 $issueData['created_by'] = auth()->id();
             }
-            
+
             JobCardIssueItem::updateOrCreate($match, $issueData);
         }
 
@@ -4900,13 +4951,24 @@ class JobCardEntryController extends Controller
             $currentIssueItem = $jobCard->issueItems->first();
         }
 
-        $allIssueItems = JobCardIssueItem::with(['rawMaterial', 'stockEntryItem.color', 'stockEntryItem.grnEntryItem.color', 'fabricDetail.quantities'])->where('id', $currentIssueItem ? $currentIssueItem->id : 0)->get();
+        $allIssueItems = JobCardIssueItem::with(['rawMaterial', 'stockEntryItem.style', 'stockEntryItem.grnEntryItem.purchaseInvoiceItem.purchaseOrderItem.style', 'stockEntryItem.color', 'stockEntryItem.grnEntryItem.color', 'fabricDetail.quantities'])->where('id', $currentIssueItem ? $currentIssueItem->id : 0)->get();
 
+        $missingPrices = [];
         $fabrics = [];
         foreach ($allIssueItems as $issueItem) {
             $fabricRecords = [];
 
             $artNoToMatch = trim($issueItem->fabricDetail->art_no ?? ($issueItem->stockEntryItem?->art_no ?? ($issueItem->rawMaterial->code ?? '')));
+            $matrixFgArtNo = !empty($issueItem->fabricDetail->fg_art_no) ? trim((string)$issueItem->fabricDetail->fg_art_no) : '';
+            $effectiveArtNo = ($matrixFgArtNo !== '' && $matrixFgArtNo !== 'null' && $matrixFgArtNo !== 'NULL') ? $matrixFgArtNo : $artNoToMatch;
+
+            $brand = $jobCard->brand;
+            $style = $issueItem->stockEntryItem->style ?? ($issueItem->stockEntryItem->grnEntryItem->purchaseInvoiceItem->purchaseOrderItem->style ?? null);
+            if (!$style && $artNoToMatch) {
+                $otherStockItem = StockEntryItem::with('style')->where('art_no', $artNoToMatch)->whereNotNull('style_id')->first();
+                $style = $otherStockItem->style ?? null;
+            }
+
             $matchingFabricDetails = $jobCard->fabricDetails->filter(function($fd) use ($artNoToMatch) {
                 return empty($artNoToMatch) || trim($fd->art_no) === $artNoToMatch || trim($fd->fg_art_no) === $artNoToMatch;
             });
@@ -4918,9 +4980,33 @@ class JobCardEntryController extends Controller
             $groupedSizes = $allMatrixQuantities->groupBy('size')->sortKeysUsing('compareSizes');
 
             if ($allMatrixQuantities->count() > 0) {
+                $cleanEffectiveArtNo = trim($effectiveArtNo);
+                $cleanNoHyphen = str_replace([' ', '-'], '', $cleanEffectiveArtNo);
                 foreach ($groupedSizes as $sz => $mql) {
                     $totFs = $mql->sum('qty_fs');
                     $totHs = $mql->sum('qty_hs');
+                    foreach (['F/S' => $totFs, 'H/S' => $totHs] as $slv => $totQty) {
+                        if ($totQty <= 0) {
+                            continue;
+                        }
+                        $slvCode = $slv === 'F/S' ? 'FS' : 'HS';
+                        $itemCode = implode('-', array_filter([trim($brand->code ?? ''), trim($style->code ?? ''), $slvCode], function ($v) { return $v !== ''; }));
+                        $priceExists = \App\Models\ItemPrice::where('status', 'Active')
+                            ->where('finished_item_code', $itemCode)
+                            ->where(function ($q) use ($cleanEffectiveArtNo, $cleanNoHyphen) {
+                                $q->where('art_no', $cleanEffectiveArtNo)
+                                    ->orWhereRaw("REPLACE(art_no, ' ', '') = ?", [str_replace(' ', '', $cleanEffectiveArtNo)])
+                                    ->orWhereRaw("REPLACE(REPLACE(art_no, ' ', ''), '-', '') = ?", [$cleanNoHyphen]);
+                            })
+                            ->where(function ($q) use ($sz) {
+                                $q->where('size', $sz)->orWhereNull('size')->orWhere('size', '');
+                            })
+                            ->whereDate('effective_from', '<=', now())
+                            ->exists();
+                        if (!$priceExists) {
+                            $missingPrices[] = $effectiveArtNo . " ($sz - $slv)";
+                        }
+                    }
                     if ($totFs > 0) {
                         $fabricRecords[] = [
                             'size' => $sz,
@@ -4949,6 +5035,12 @@ class JobCardEntryController extends Controller
                 'records' => $fabricRecords,
                 'is_current' => ($issueItem->id == $id)
             ];
+        }
+
+        if (!empty($missingPrices)) {
+            $missingList = implode(', ', array_unique($missingPrices));
+            return redirect('job_card_entries/view-item/' . $jobCard->id)
+                ->with('danger', 'Missing Item Price for: ' . $missingList . '. Please add Item Price before printing barcode.');
         }
 
         $allJobCardMatrix = JobCardMatrixQuantity::whereIn('job_card_fabric_detail_id', $jobCard->fabricDetails->pluck('id'))->get();
@@ -5385,57 +5477,7 @@ class JobCardEntryController extends Controller
             // Revert all stock deductions from all issue items
             $issueItems = JobCardIssueItem::where('job_card_entry_id', $jobCard->id)->get();
             foreach ($issueItems as $existingItem) {
-                $oldQtyToDeduct = floatval($existingItem->qty_issue ?? 0);
-                if ($oldQtyToDeduct > 0) {
-                    $qtyToRevert = $oldQtyToDeduct;
-                    if ($existingItem->stock_entry_item_id) {
-                        $stockItem = StockEntryItem::find($existingItem->stock_entry_item_id);
-                        if ($stockItem) {
-                            $revert = min($stockItem->qty_out, $qtyToRevert);
-                            $stockItem->qty_out = (float) ($stockItem->qty_out ?? 0) - $revert;
-                            $stockItem->save();
-                            $qtyToRevert -= $revert;
-                        }
-                    }
-                    if ($qtyToRevert > 0) {
-                        $matrix = JobCardFabricDetail::find($existingItem->job_card_article_matrix_id);
-                        $artNo = $matrix ? trim($matrix->art_no ?? '') : null;
-                        if ($artNo) {
-                            $revQuery = StockEntryItem::whereRaw('qty_out > 0')->orderBy('id', 'desc');
-                            if ($matrix->stock_entry_id) {
-                                $revQuery->where('stock_entry_id', $matrix->stock_entry_id);
-                            } else {
-                                $seIds = [];
-                                if ($jobCard->stock_entry_ids) {
-                                    $decoded = json_decode($jobCard->stock_entry_ids, true);
-                                    if (is_array($decoded)) {
-                                        foreach ($decoded as $cid) {
-                                            $seIds[] = strpos($cid, '::') !== false ? explode('::', $cid)[0] : $cid;
-                                        }
-                                    }
-                                }
-                                if (!empty($seIds)) {
-                                    $revQuery->whereIn('stock_entry_id', array_unique($seIds));
-                                }
-                            }
-                            $revQuery->where(function ($q) use ($artNo) {
-                                $q->where('art_no', $artNo)
-                                  ->orWhereHas('rawMaterial', function ($q2) use ($artNo) {
-                                      $q2->where('code', $artNo)->orWhere('name', $artNo);
-                                  });
-                            });
-                            $revItems = $revQuery->get();
-                            foreach ($revItems as $ri) {
-                                if ($qtyToRevert <= 0)
-                                    break;
-                                $take = min($ri->qty_out, $qtyToRevert);
-                                $ri->qty_out -= $take;
-                                $ri->save();
-                                $qtyToRevert -= $take;
-                            }
-                        }
-                    }
-                }
+                $this->revertIssueItemStock($jobCard, $existingItem);
                 $existingItem->forceDelete();
             }
 

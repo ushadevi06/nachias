@@ -1212,10 +1212,21 @@
     #article-qty-matrix-2 td:not(.fw-bold) {
         min-width: 100px;
     }
-    #cutting-size-table input,
+    #cutting-size-table input:not([type="checkbox"]),
     #article-qty-matrix-1 input,
     #article-qty-matrix-2 input {
         width: 100% !important;
+    }
+    #cutting-size-table input.sleeve-empty-toggle {
+        width: 2.2em !important;
+        height: 1.15em !important;
+        margin-left: 0 !important;
+        flex-shrink: 0;
+    }
+    #cutting-size-table input.empty-size-checkbox {
+        width: 20px !important;
+        height: 20px !important;
+        margin: 0 !important;
     }
 </style>
 
@@ -1343,8 +1354,23 @@
                     sleeveValues[instId][size] = val;
                 }
             });
+            sleeveInstances.forEach(inst => {
+                if (inst.is_empty) {
+                    const checkedSizes = [];
+                    $(`.empty-size-checkbox[data-instance="${inst.id}"]:checked`).each(function() {
+                        checkedSizes.push(String($(this).data('size')));
+                    });
+                    inst.empty_sizes = checkedSizes;
+                    if (sleeveValues[inst.id]) {
+                        Object.keys(sleeveValues[inst.id]).forEach(k => {
+                            sleeveValues[inst.id][k] = '';
+                        });
+                    }
+                }
+            });
         }
-
+        
+        
         let sleeveInstances = []; 
         let rawSleeveJson = $('#sleeve_instances_json').val();
         try {
@@ -2813,7 +2839,10 @@
                         const q = existingRow.quantities.find(q => String(q.size) === String(s));
                         fsVal = (q && q.qty_fs != null) ? parseFloat(q.qty_fs) : '';
                     }
-                    rowHtml += `<td><input type="number" min="0" name="article_matrix[${index}][fs_${s}]" class="form-control form-control-sm qty-input text-center" data-col="fs-${s}" data-art="${art}" value="${fsVal}" ${readonlyAttr} placeholder="0"></td>`;
+                    const isEmptySize = isSizeMarkedEmpty('fs', s) && !(parseFloat(fsVal) > 0);
+                    if (isEmptySize) fsVal = '';
+                    const cellPlaceholder = isEmptySize ? '' : '0';
+                    rowHtml += `<td><input type="number" min="0" name="article_matrix[${index}][fs_${s}]" class="form-control form-control-sm qty-input text-center" data-col="fs-${s}" data-art="${art}" value="${fsVal}" ${readonlyAttr} placeholder="${cellPlaceholder}"></td>`;
                 });
 
                 activeHsSizes.forEach(s => {
@@ -2827,7 +2856,10 @@
                         const q = existingRow.quantities.find(q => String(q.size) === String(s));
                         hsVal = (q && q.qty_hs != null) ? parseFloat(q.qty_hs) : '';
                     }
-                    rowHtml += `<td><input type="number" min="0" name="article_matrix[${index}][hs_${s}]" class="form-control form-control-sm qty-input text-center" data-col="hs-${s}" data-art="${art}" value="${hsVal}" ${readonlyAttr} placeholder="0"></td>`;
+                    const isEmptySize = isSizeMarkedEmpty('hs', s) && !(parseFloat(hsVal) > 0);
+                    if (isEmptySize) hsVal = '';
+                    const cellPlaceholder = isEmptySize ? '' : '0';
+                    rowHtml += `<td><input type="number" min="0" name="article_matrix[${index}][hs_${s}]" class="form-control form-control-sm qty-input text-center" data-col="hs-${s}" data-art="${art}" value="${hsVal}" ${readonlyAttr} placeholder="${cellPlaceholder}"></td>`;
                 });
 
                 rowHtml += `<td><input type="text" class="form-control form-control-sm row-total text-center fw-bold" readonly tabindex="-1"></td></tr>`;
@@ -3021,7 +3053,7 @@
                 $('.total-summary-hs').text(totalHS > 0 ? Math.round(totalHS) : '0');
 
                 // Sync top summary table (.qty-direct-input) and hidden matrix items with column sums
-                if (!isEditMode) {
+                if (!isEditMode && !window._isEditingMasterQty) {
                     for (const col in cat1ColSums) {
                         const parts = col.split('-');
                         if (parts.length >= 2) {
@@ -3215,11 +3247,58 @@
             const id = $(this).data('instance-id');
             sleeveInstances = sleeveInstances.filter(i => i.id != id);
             if (sleeveValues[id]) delete sleeveValues[id];
+            const seenTypes = new Set();
+            sleeveInstances.forEach(inst => {
+                if (!seenTypes.has(inst.type)) {
+                    seenTypes.add(inst.type);
+                    if (inst.is_empty) {
+                        inst.is_empty = false;
+                        inst.empty_sizes = [];
+                    }
+                }
+            });
             updateSleeveJson();
             renderSleeveInstanceList();
             renderCuttingSizeTable(currentSizes, currentRatios);
             syncMatrixWithMasterTable(true);
             updateQuantityRowVisibility();
+        });
+        
+         $(document).on('change', '.sleeve-empty-toggle', function() {
+            captureSleeveValues();
+            const instanceId = $(this).data('instance');
+            const isChecked = $(this).is(':checked');
+            const inst = sleeveInstances.find(i => i.id == instanceId);
+            if (inst) {
+                inst.is_empty = isChecked;
+                if (isChecked) {
+                    if (!Array.isArray(inst.empty_sizes)) inst.empty_sizes = [];
+                    if (sleeveValues[instanceId]) {
+                        Object.keys(sleeveValues[instanceId]).forEach(k => {
+                            sleeveValues[instanceId][k] = '';
+                        });
+                    }
+                } else {
+                    inst.empty_sizes = [];
+                }
+            }
+            updateSleeveJson();
+            renderCuttingSizeTable(currentSizes, currentRatios);
+            syncMatrixWithMasterTable(true);
+        });
+
+        function isSizeMarkedEmpty(type, size) {
+            return sleeveInstances.some(inst =>
+                inst.type === type &&
+                !!inst.is_empty &&
+                Array.isArray(inst.empty_sizes) &&
+                inst.empty_sizes.map(String).includes(String(size))
+            );
+        }
+
+        $(document).on('change', '.empty-size-checkbox', function() {
+            updateSleeveJson();
+            syncMatrixWithMasterTable(true);
         });
 
         function updateLayMarkSleeveOptions() {
@@ -3990,12 +4069,29 @@
                 updateSleeveJson();
             }
 
-            const addTypeRows = (type, label, isVisible, showInfo = true, infoLabel = 'SIZE', instanceId = null) => {
+           const addTypeRows = (type, label, isVisible, showInfo = true, infoLabel = 'SIZE', instanceId = null, instObj = null, isRepeatOfType = false) => {
                 const style = isVisible ? '' : 'display:none;';
-
+                const canToggleEmpty = !isCanvas && isRepeatOfType;
+                const isEmptyMode = canToggleEmpty && instObj && !!instObj.is_empty;
+                const selectedEmptySizes = (isEmptyMode && Array.isArray(instObj.empty_sizes)) ? instObj.empty_sizes.map(String) : [];
                 let rowLabel = isCanvas ? 'QUANTITY' : label;
-                let vRow = `<tr class="qty-${type}-row" style="${style}"><td><strong>${rowLabel}</strong></td>`;
+                 let toggleHtml = canToggleEmpty ? `
+                    <div class="form-check form-switch d-flex align-items-center justify-content-center gap-2 mt-1 mb-0 ps-0">
+                        <input class="form-check-input sleeve-empty-toggle cursor-pointer m-0" type="checkbox" role="switch" id="empty-toggle-${instanceId}" data-instance="${instanceId}" ${isEmptyMode ? 'checked' : ''}>
+                        <label class="form-check-label small text-muted cursor-pointer" for="empty-toggle-${instanceId}">Empty</label>
+                    </div>` : '';
+                let vRow = `<tr class="qty-${type}-row" style="${style}"><td><strong>${rowLabel}</strong>${toggleHtml}</td>`;
                 sizes.forEach((s, idx) => {
+                     if (isEmptyMode) {
+                        const isChecked = selectedEmptySizes.includes(String(s));
+                        vRow += `<td>
+                            <div class="d-flex justify-content-center align-items-center">
+                                <input type="checkbox" class="form-check-input empty-size-checkbox cursor-pointer" data-type="${type}" data-size="${s}" data-instance="${instanceId}" ${isChecked ? 'checked' : ''}>
+                            </div>
+                        </td>`;
+                        return;
+                    }
+
                     let savedVal = '';
                     if (matrixItems.length > 0) {
                         const savedRecord = matrixItems.find(r => String(r.size) === String(s));
@@ -4028,9 +4124,12 @@
                 }
             };
 
-            sleeveInstances.forEach((inst, instIdx) => {
+            const seenTypes = new Set();
+            sleeveInstances.forEach((inst) => {
+                const isRepeatOfType = seenTypes.has(inst.type);
+                seenTypes.add(inst.type);
                 const label = inst.type === 'fs' ? 'QTY - F/S' : 'QTY - H/S';
-                addTypeRows(inst.type, label, true, false, 'SIZE', inst.id);
+                addTypeRows(inst.type, label, true, false, 'SIZE', inst.id, inst, isRepeatOfType);
             });
 
             syncSummaryToHeader(); 
@@ -4110,8 +4209,13 @@
             }
             if (isSyncing) return;
             window._isMatrixManuallyEdited = true;
-            updateSleeveJson();
-            syncMatrixWithMasterTable(true);
+            window._isEditingMasterQty = true;
+            try {
+                updateSleeveJson();
+                syncMatrixWithMasterTable(true);
+            } finally {
+                window._isEditingMasterQty = false;
+            }
         });
         
 
@@ -4180,17 +4284,25 @@
                                 $(`.qty-direct-input[data-type="${type}"][data-size="${size}"]`).each(function() {
                                     totalVal += parseFloat($(this).val()) || 0;
                                 });
+                                const isEmptySize = isSizeMarkedEmpty(type, size) && totalVal <= 0;
 
                                 $('table[id^="article-qty-matrix"] tbody tr .qty-input').filter(function() {
+                                    return $(this).data('col') === `${type}-${size}`;
+                                }).each(function() {
+                                    if (isEmptySize && !(parseFloat($(this).val()) > 0)) {
+                                        $(this).val('').attr('placeholder', '');
+                                        return;
+                                    }
+                                    $(this).attr('placeholder', '0');
                                     const $row = $(this).closest('tr');
                                     const catId = $row.data('category');
-                                    return $(this).data('col') === `${type}-${size}` && (catId != 1 || isCanvas);
-                                }).each(function() {
-                                    const uom = ($(this).closest('tr').attr('data-uom') || '').toUpperCase();
-                                    let finalCalc = totalVal > 0 ? (uom === 'PCS' ? Math.round(totalVal).toString() : totalVal.toString()) : '';
+                                    if (catId != 1 || isCanvas) {
+                                        const uom = ($row.attr('data-uom') || '').toUpperCase();
+                                        let finalCalc = totalVal > 0 ? (uom === 'PCS' ? Math.round(totalVal).toString() : totalVal.toString()) : '';
 
-                                    if ($(this).val() != finalCalc) {
-                                        $(this).val(finalCalc);
+                                        if ($(this).val() != finalCalc) {
+                                            $(this).val(finalCalc);
+                                        }
                                     }
                                 });
                             });

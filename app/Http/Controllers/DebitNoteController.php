@@ -500,9 +500,9 @@ class DebitNoteController extends Controller
             $lastDebitNote = DebitNote::where('debit_note_no', 'like', $prefix . '%')->orderBy('id', 'desc')->first();
             if ($lastDebitNote) {
                 $lastNumber = intval(substr($lastDebitNote->debit_note_no, strlen($prefix)));
-                $nextDebitNoteNo = $prefix . str_pad($lastNumber + 1, 4, '0', STR_PAD_LEFT);
+                $nextDebitNoteNo = $prefix . ($lastNumber + 1);
             } else {
-                $nextDebitNoteNo = $prefix . '0001';
+                $nextDebitNoteNo = $prefix . '5';
             }
         }
 

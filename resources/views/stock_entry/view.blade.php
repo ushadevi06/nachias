@@ -90,6 +90,9 @@
                             </a>
                         @endif
                         @if(auth()->id() == 1 || auth()->user()->can('create stock-entry-raw-materials'))
+                            <a href="{{ route('stock_entries.fabric_adjust_closing_page') }}" class="btn btn-outline-primary" id="adjust-fabric-closing-btn" style="display: none;">
+                                <i class="menu-icon icon-base ri ri-equalizer-line"></i> Adjust Closing
+                            </a>
                             <a class="btn btn-primary" id="add-stock-entry-btn" href="{{ url('stock_entries/add') }}"
                                 style="display: none;">
                                 <i class="menu-icon icon-base ri ri-add-circle-line"></i> Add
@@ -538,7 +541,7 @@
                 if (activeTab.data('entry-type') === 'Finished Goods') {
                     $('.filter-box').hide();
                     $('#fg-filter-box').show();
-                    $('#add-stock-entry-btn').hide();
+                    $('#add-stock-entry-btn, #adjust-fabric-closing-btn').hide();
                     updateImportModal('Finished Goods');
                     $('#import-dropdown-group').hide();
                     @if(auth()->id() == 1 || auth()->user()->can('create stock-entry-finished-goods'))
@@ -572,10 +575,10 @@
 
                     @if(auth()->id() == 1 || auth()->user()->can('create stock-entry-raw-materials'))
                         $('#import-dropdown-group').show();
-                        $('#add-stock-entry-btn').show();
+                        $('#add-stock-entry-btn, #adjust-fabric-closing-btn').show();
                     @else
                         $('#import-dropdown-group').hide();
-                        $('#add-stock-entry-btn').hide();
+                        $('#add-stock-entry-btn, #adjust-fabric-closing-btn').hide();
                     @endif
 
                     updateImportModal('Raw Material');

@@ -727,6 +727,81 @@ class StockEntryController extends Controller
         }
     }
 
+    public function adjustFabricClosingPage()
+    {
+        if (auth()->id() != 1 && !auth()->user()->can('create stock-entry-raw-materials')) {
+            return unauthorizedRedirect();
+        }
+
+        $brands = DB::table('brands')->whereNull('deleted_at')->orderBy('brand_name')->get(['id', 'brand_name']);
+        $styles = DB::table('styles')->whereNull('deleted_at')->orderBy('style_name')->get(['id', 'style_name']);
+        $widths = DB::table('fabric_sizes')->whereNull('deleted_at')->orderBy('width')->get(['id', 'width']);
+        $artNos = DB::table('stock_entry_items')
+            ->where('stock_type', 'raw_material')
+            ->where(function ($q) {
+                $q->where('store_category_id', 1)->orWhereNull('store_category_id');
+            })
+            ->whereNull('deleted_at')
+            ->whereNotNull('art_no')
+            ->where('art_no', '!=', '')
+            ->distinct()
+            ->orderBy('art_no')
+            ->pluck('art_no');
+
+        return view('stock_entry.adjust_fabric_closing', compact('brands', 'styles', 'widths', 'artNos'));
+    }
+
+    public function getFabricClosingSummary(Request $request, \App\Services\FabricStockAdjustmentService $service)
+    {
+        $request->validate([
+            'art_no' => 'required|string',
+        ]);
+
+        $summary = $service->getClosingSummary($request->only([
+            'brand_id',
+            'brand',
+            'style_id',
+            'style_name',
+            'fabric_width_id',
+            'width',
+            'art_no',
+        ]));
+
+        return response()->json(['success' => true, 'data' => $summary]);
+    }
+
+    public function adjustFabricClosing(Request $request, \App\Services\FabricStockAdjustmentService $service)
+    {
+        $validated = $request->validate([
+            'art_no' => 'required|string',
+            'target_closing' => 'required|numeric|min:0',
+            'reason' => 'required|string|max:255',
+            'approved_by' => 'required|string|max:120',
+            'brand_id' => 'nullable',
+            'brand' => 'nullable|string',
+            'style_id' => 'nullable',
+            'style_name' => 'nullable|string',
+            'fabric_width_id' => 'nullable',
+            'width' => 'nullable|string',
+        ]);
+
+        try {
+            $result = $service->adjustClosing($validated);
+            return response()->json([
+                'success' => true,
+                'message' => "Closing stock adjusted ({$result['adjustment_no']}). New closing: {$result['target_closing']}",
+                'data' => $result,
+            ]);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return response()->json([
+                'success' => false,
+                'message' => collect($e->errors())->flatten()->first() ?: 'Validation failed.',
+            ], 422);
+        } catch (\Exception $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 500);
+        }
+    }
+
     public function adjustmentLogs($id = null)
     {
         if (auth()->id() != 1 && !auth()->user()->can('view stock-entry-raw-materials') && !auth()->user()->can('view stock-entry-finished-goods')) {

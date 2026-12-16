@@ -93,7 +93,7 @@ class RoleController extends Controller
             $role->save();
 
             $role->syncPermissions($request->permissions ?? []);
-            $newData = Role::find($role->id)->toArray();
+            $newData = Role::with('permissions')->find($role->id)->toArray();
 
             if ($id) {
                 $role->updated_by = auth()->id();

@@ -37,6 +37,23 @@
                     if ($ratio->qty_hs > 0)
                         $activeHs[] = $ratio->size;
                 }
+                $sleeveData = is_string($jobCard->sleeve_instances)
+                    ? json_decode($jobCard->sleeve_instances, true)
+                    : ($jobCard->sleeve_instances ?? []);
+                if (is_array($sleeveData) && isset($sleeveData['instances']) && is_array($sleeveData['instances'])) {
+                    foreach ($sleeveData['instances'] as $inst) {
+                        if (!empty($inst['is_empty']) && !empty($inst['empty_sizes']) && is_array($inst['empty_sizes'])) {
+                            $type = $inst['type'] ?? '';
+                            foreach ($inst['empty_sizes'] as $esz) {
+                                if ($type === 'fs') {
+                                    $activeFs[] = (string) $esz;
+                                } elseif ($type === 'hs') {
+                                    $activeHs[] = (string) $esz;
+                                }
+                            }
+                        }
+                    }
+                }
                 $activeFs = array_values(array_unique($activeFs));
                 if (!empty($activeFs)) {
                     usort($activeFs, function($a, $b) {
@@ -368,6 +385,22 @@
                                                     if ($id === null)
                                                         continue;
 
+                                                    $isEmptyRow = !empty($inst['is_empty']);
+                                                    $emptySizes = $isEmptyRow && is_array($inst['empty_sizes'] ?? null)
+                                                        ? array_values(array_intersect(array_map('strval', $sizes), array_map('strval', $inst['empty_sizes'])))
+                                                        : [];
+
+                                                    if ($isEmptyRow) {
+                                                        if (count($emptySizes) > 0) {
+                                                            $rowItem = ['id' => $id, 'values' => [], 'is_empty' => true, 'empty_sizes' => $emptySizes];
+                                                            if ($type === 'fs')
+                                                                $fsRows[] = $rowItem;
+                                                            elseif ($type === 'hs')
+                                                                $hsRows[] = $rowItem;
+                                                        }
+                                                        continue;
+                                                    }
+
                                                     $vals = null;
                                                     foreach ($valArr as $vk => $vv) {
                                                         if (abs((float) $vk - (float) $id) < 0.01) {
@@ -433,6 +466,7 @@
                                         if ($firstFabric) {
                                             $allLayMarks = $firstFabric->layMarks;
                                         }
+
                                         $hasFsFallback = $jobCard->cuttingSizeRatios->whereIn('size', $sizes)->contains(fn($r) => (int) ($r->qty_fs ?? 0) > 0);
                                         $hasHsFallback = !$isCanvas && $jobCard->cuttingSizeRatios->whereIn('size', $sizes)->contains(fn($r) => (int) ($r->qty_hs ?? 0) > 0);
                                         $fsRenderedCount = count($fsRows) > 0 ? count($fsRows) : ($hasFsFallback ? 1 : 0);
@@ -454,14 +488,41 @@
                                                 <td colspan="3" class="p-0">
                                                     <table class="table table-bordered mb-0 job-card-table" style="border: none;">
                                                         <tr class="text-center" style="font-size: 0.8rem;">
-                                                            @foreach($sizes as $size)
-                                                                @php 
-                                                                    $val = $row['values'][$size] ?? '-';
+                                                            @if(!empty($row['is_empty']) && !empty($row['empty_sizes']))
+                                                                @php
+                                                                    $selectedIndices = [];
+                                                                    foreach ($sizes as $sIdx => $sz) {
+                                                                        if (in_array((string) $sz, $row['empty_sizes'], true)) {
+                                                                            $selectedIndices[] = $sIdx;
+                                                                        }
+                                                                    }
+                                                                    $minIdx = min($selectedIndices);
+                                                                    $maxIdx = max($selectedIndices);
+                                                                    $isContiguous = (count($selectedIndices) === ($maxIdx - $minIdx + 1));
+                                                                    $emptyText = implode(',', $row['empty_sizes']) . ' F/S காலி பண்ணவும்';
+                                                                    $colPct = 100 / max(1, count($sizes));
                                                                 @endphp
-                                                                <td class="py-1" style="width: 14.28%; border: 1px solid #fff; border-right: 1px solid #eeeeee;">
-                                                                    {{ $val != '' && $val != '-' ? (int) $val : '-' }}
-                                                                </td>
-                                                            @endforeach
+                                                                @if($isContiguous)
+                                                                    @for($sIdx = 0; $sIdx < $minIdx; $sIdx++)
+                                                                        <td class="py-1" style="width: {{ round($colPct, 2) }}%; border: 1px solid #fff; border-right: 1px solid #eeeeee;">-</td>
+                                                                    @endfor
+                                                                    <td colspan="{{ count($selectedIndices) }}" class="py-1 fw-bold" style="width: {{ round($colPct * count($selectedIndices), 2) }}%; border: 1px solid #fff; border-right: 1px solid #eeeeee;">{{ $emptyText }}</td>
+                                                                    @for($sIdx = $maxIdx + 1; $sIdx < count($sizes); $sIdx++)
+                                                                        <td class="py-1" style="width: {{ round($colPct, 2) }}%; border: 1px solid #fff; border-right: 1px solid #eeeeee;">-</td>
+                                                                    @endfor
+                                                                @else
+                                                                    <td colspan="{{ count($sizes) }}" class="py-1 fw-bold" style="width: 100%; border: 1px solid #fff; border-right: 1px solid #eeeeee;">{{ $emptyText }}</td>
+                                                                @endif
+                                                            @else
+                                                                @foreach($sizes as $size)
+                                                                    @php 
+                                                                        $val = $row['values'][$size] ?? '-';
+                                                                    @endphp
+                                                                    <td class="py-1" style="width: 14.28%; border: 1px solid #fff; border-right: 1px solid #eeeeee;">
+                                                                        {{ $val != '' && $val != '-' ? (int) $val : '-' }}
+                                                                    </td>
+                                                                @endforeach
+                                                            @endif
                                                         </tr>
                                                     </table>
                                                 </td>
@@ -493,7 +554,7 @@
                                                 </td>
                                             </tr>
                                         @endforeach
-                                     @elseif($hasFsFallback)
+                                    @elseif($hasFsFallback)
                                         <tr>
                                             <td class="fw-bold py-1"></td>
                                             <td class="py-1"></td>
@@ -554,14 +615,41 @@
                                                     <td colspan="3" class="p-0">
                                                         <table class="table table-bordered mb-0 job-card-table" style="border: none;">
                                                             <tr class="text-center" style="font-size: 0.8rem;">
-                                                                @foreach($sizes as $size)
-                                                                    @php 
-                                                                        $val = $row['values'][$size] ?? '-';
+                                                                @if(!empty($row['is_empty']) && !empty($row['empty_sizes']))
+                                                                    @php
+                                                                        $selectedIndices = [];
+                                                                        foreach ($sizes as $sIdx => $sz) {
+                                                                            if (in_array((string) $sz, $row['empty_sizes'], true)) {
+                                                                                $selectedIndices[] = $sIdx;
+                                                                            }
+                                                                        }
+                                                                        $minIdx = min($selectedIndices);
+                                                                        $maxIdx = max($selectedIndices);
+                                                                        $isContiguous = (count($selectedIndices) === ($maxIdx - $minIdx + 1));
+                                                                        $emptyText = implode(',', $row['empty_sizes']) . ' H/S காலி பண்ணவும்';
+                                                                        $colPct = 100 / max(1, count($sizes));
                                                                     @endphp
-                                                                    <td class="py-1" style="width: 14.28%; border: 1px solid #fff; border-right: 1px solid #eeeeee;">
-                                                                        {{ $val != '' && $val != '-' ? (int) $val : '-' }}
-                                                                    </td>
-                                                                @endforeach
+                                                                    @if($isContiguous)
+                                                                        @for($sIdx = 0; $sIdx < $minIdx; $sIdx++)
+                                                                            <td class="py-1" style="width: {{ round($colPct, 2) }}%; border: 1px solid #fff; border-right: 1px solid #eeeeee;">-</td>
+                                                                        @endfor
+                                                                        <td colspan="{{ count($selectedIndices) }}" class="py-1 fw-bold" style="width: {{ round($colPct * count($selectedIndices), 2) }}%; border: 1px solid #fff; border-right: 1px solid #eeeeee;">{{ $emptyText }}</td>
+                                                                        @for($sIdx = $maxIdx + 1; $sIdx < count($sizes); $sIdx++)
+                                                                            <td class="py-1" style="width: {{ round($colPct, 2) }}%; border: 1px solid #fff; border-right: 1px solid #eeeeee;">-</td>
+                                                                        @endfor
+                                                                    @else
+                                                                        <td colspan="{{ count($sizes) }}" class="py-1 fw-bold" style="width: 100%; border: 1px solid #fff; border-right: 1px solid #eeeeee;">{{ $emptyText }}</td>
+                                                                    @endif
+                                                                @else
+                                                                    @foreach($sizes as $size)
+                                                                        @php 
+                                                                            $val = $row['values'][$size] ?? '-';
+                                                                        @endphp
+                                                                        <td class="py-1" style="width: 14.28%; border: 1px solid #fff; border-right: 1px solid #eeeeee;">
+                                                                            {{ $val != '' && $val != '-' ? (int) $val : '-' }}
+                                                                        </td>
+                                                                    @endforeach
+                                                                @endif
                                                             </tr>
                                                         </table>
                                                     </td>
@@ -612,7 +700,6 @@
                                                     </table>
                                                 </td>
                                                 <td class="py-1" colspan="2">
-                                                    {{-- If no fsRows, we use index 1 (0 was used by fs fallback) --}}
                                                     @php $lmIndex = $fsRenderedCount; @endphp
                                                     @php $lm = $allLayMarks[$lmIndex] ?? null; @endphp
                                                     @if($lm)
@@ -643,7 +730,6 @@
                                         @endif
                                     @endif
 
-                                    
                                     @for($i = $rowsRendered; $i < 4; $i++)
                                         @php $currentRow++; @endphp
                                         <tr class="jc-filler-row" style="height: 40px;">
@@ -683,7 +769,7 @@
                                                 @endfor
                                             </table>
                                         </td>
-                                       <td class="py-1 text-center fw-bold">
+                                        <td class="py-1 text-center fw-bold">
                                             @if($rowsRendered === 0)
                                                 <span class="jc-screen-only">UNIT D.C NO</span>
                                             @endif
@@ -854,7 +940,7 @@
                                                     $q = $detail->quantities->where('size', $s)->first(); 
                                                 @endphp
                                                 <td>
-                                                    {{ ($q && $q->qty_fs > 0) ? (int) $q->qty_fs : '-' }}
+                                                    {{ ($q && $q->qty_fs > 0) ? (int) $q->qty_fs : '' }}
                                                 </td>
                                             @endforeach
                                             @if(!$isCanvas)
@@ -863,11 +949,11 @@
                                                         $q = $detail->quantities->where('size', $s)->first(); 
                                                     @endphp
                                                     <td>
-                                                        {{ ($q && $q->qty_hs > 0) ? (int) $q->qty_hs : '-' }}
+                                                        {{ ($q && $q->qty_hs > 0) ? (int) $q->qty_hs : '' }}
                                                     </td>
                                                 @endforeach
                                             @endif
-                                            <td class="fw-bold">{{ $row_total ?: '-' }}</td>
+                                            <td class="fw-bold">{{ $row_total ?: '' }}</td>
                                         </tr>
                                     @endforeach
                                     @for($i = $chunk->count(); $i < 6; $i++)
@@ -889,14 +975,14 @@
                                     <tr class="text-center fw-bold">
                                         <td>TOTAL</td>
                                         @foreach($activeFs as $s)
-                                            <td>{{ $fs_summary[$s] ?: '-' }}</td>
+                                            <td>{{ $fs_summary[$s] ?: '' }}</td>
                                         @endforeach
                                         @if(!$isCanvas)
                                             @foreach($activeHs as $s)
-                                                <td>{{ $hs_summary[$s] ?: '-' }}</td>
+                                                <td>{{ $hs_summary[$s] ?: '' }}</td>
                                             @endforeach
                                         @endif
-                                        <td class="fw-bold">{{ $grand_total ?: '-' }}</td>
+                                        <td class="fw-bold">{{ $grand_total ?: '' }}</td>
                                     </tr>
                                 </tfoot>
                             </table>

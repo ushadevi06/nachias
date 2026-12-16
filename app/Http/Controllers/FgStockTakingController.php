@@ -742,12 +742,12 @@ class FgStockTakingController extends Controller
 
         $cacheKey = "st_open_map_{$session->id}";
         return \Illuminate\Support\Facades\Cache::remember($cacheKey, 300, function () use ($session) {
-            $query = OpenStockEntryLog::where('brand_id', (int) $session->brand_id);
+            $query = OpenStockEntryLog::where('open_stock_entry_logs.brand_id', (int) $session->brand_id);
             if (!empty($session->warehouse_id)) {
-                $query->where('warehouse_id', (int) $session->warehouse_id);
+                $query->where('open_stock_entry_logs.warehouse_id', (int) $session->warehouse_id);
             }
             if (!empty($session->store_type_id)) {
-                $query->where('store_type_id', (int) $session->store_type_id);
+                $query->where('open_stock_entry_logs.store_type_id', (int) $session->store_type_id);
             }
 
             $rows = $query->leftJoin('store_locations as sl', 'sl.id', '=', 'open_stock_entry_logs.store_location_id')
@@ -3255,6 +3255,7 @@ class FgStockTakingController extends Controller
             $targetStoreTypeId = $session->store_type_id ?: (StoreType::where('store_type_name', 'like', '%finished%')->value('id') ?: (StoreType::value('id') ?: 1));
 
             $liveBalanceMap = [];
+            $liveLocBalanceMap = [];
             if (!empty($consolidated) && $session->brand_id) {
                 $effSql = self::effectiveSkuSql();
                 $balSub = self::baseFgQuery($targetWarehouseId, $targetStoreTypeId)
@@ -3264,13 +3265,14 @@ class FgStockTakingController extends Controller
                         DB::raw("COALESCE(sei.art_no, '') as art_no"),
                         DB::raw("COALESCE(sei.size, '') as size"),
                         DB::raw("COALESCE(sei.sleeve_type, '') as sleeve_type"),
+                        DB::raw("COALESCE(sei.store_location_id, 0) as store_location_id"),
                         DB::raw('(COALESCE(sei.qty_in, 0) - COALESCE(sei.qty_out, 0)) as net_delta')
                     );
 
                 $balRows = DB::query()
                     ->fromSub($balSub, 'b')
-                    ->select('b.effective_sku', 'b.art_no', 'b.size', 'b.sleeve_type', DB::raw('SUM(b.net_delta) as net_qty'))
-                    ->groupBy('b.effective_sku', 'b.art_no', 'b.size', 'b.sleeve_type')
+                    ->select('b.effective_sku', 'b.art_no', 'b.size', 'b.sleeve_type', 'b.store_location_id', DB::raw('SUM(b.net_delta) as net_qty'))
+                    ->groupBy('b.effective_sku', 'b.art_no', 'b.size', 'b.sleeve_type', 'b.store_location_id')
                     ->get();
 
                 foreach ($balRows as $br) {
@@ -3282,7 +3284,10 @@ class FgStockTakingController extends Controller
                         $normSl = 'Half';
                     }
                     $mSku = self::resolveMasterBarcode($br->art_no, $br->size, $normSl, (int) $session->brand_id) ?: (string) $br->effective_sku;
-                    $liveBalanceMap[$mSku] = ($liveBalanceMap[$mSku] ?? 0.0) + floatval($br->net_qty);
+                    $netQty = floatval($br->net_qty);
+                    $locKey = (int) $br->store_location_id;
+                    $liveBalanceMap[$mSku] = ($liveBalanceMap[$mSku] ?? 0.0) + $netQty;
+                    $liveLocBalanceMap[$mSku][$locKey] = ($liveLocBalanceMap[$mSku][$locKey] ?? 0.0) + $netQty;
                 }
             }
 
@@ -3298,14 +3303,43 @@ class FgStockTakingController extends Controller
                 } elseif ($net < -0.0001) {
                     $skuKey = (string) $cAdj['sku'];
                     $avail = max(0.0, floatval($liveBalanceMap[$skuKey] ?? 0.0));
-                    $cappedOut = min(round(abs($net), 2), round($avail, 2));
-                    if ($cappedOut > 0.0001) {
-                        $liveBalanceMap[$skuKey] = max(0.0, $avail - $cappedOut);
-                        $cAdj['qty_in'] = 0.0;
-                        $cAdj['qty_out'] = $cappedOut;
-                        $cAdj['excess_qty'] = 0.0;
-                        $cAdj['shortage_qty'] = $cappedOut;
-                        $finalAdjustments[] = $cAdj;
+                    $remainingToDeduct = min(round(abs($net), 2), round($avail, 2));
+                    if ($remainingToDeduct > 0.0001) {
+                        $liveBalanceMap[$skuKey] = max(0.0, $avail - $remainingToDeduct);
+                        $scannedLocId = (int) ($cAdj['store_location_id'] ?? 0);
+
+                        // Deduct from other/old locations first so the scanned location keeps its physical count
+                        if (!empty($liveLocBalanceMap[$skuKey])) {
+                            foreach ($liveLocBalanceMap[$skuKey] as $otherLocId => $locAvail) {
+                                if ((int) $otherLocId === $scannedLocId || $locAvail <= 0.0001) {
+                                    continue;
+                                }
+                                if ($remainingToDeduct <= 0.0001) {
+                                    break;
+                                }
+                                $take = min($remainingToDeduct, round($locAvail, 2));
+                                if ($take > 0.0001) {
+                                    $liveLocBalanceMap[$skuKey][$otherLocId] = max(0.0, $locAvail - $take);
+                                    $remainingToDeduct = round($remainingToDeduct - $take, 2);
+                                    $locAdj = $cAdj;
+                                    $locAdj['store_location_id'] = (int) $otherLocId > 0 ? (int) $otherLocId : null;
+                                    $locAdj['qty_in'] = 0.0;
+                                    $locAdj['qty_out'] = $take;
+                                    $locAdj['excess_qty'] = 0.0;
+                                    $locAdj['shortage_qty'] = $take;
+                                    $finalAdjustments[] = $locAdj;
+                                }
+                            }
+                        }
+
+                        // Any remaining shortage is deducted from the scanned location itself
+                        if ($remainingToDeduct > 0.0001) {
+                            $cAdj['qty_in'] = 0.0;
+                            $cAdj['qty_out'] = $remainingToDeduct;
+                            $cAdj['excess_qty'] = 0.0;
+                            $cAdj['shortage_qty'] = $remainingToDeduct;
+                            $finalAdjustments[] = $cAdj;
+                        }
                     }
                 }
             }

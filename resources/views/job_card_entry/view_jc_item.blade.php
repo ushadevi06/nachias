@@ -387,7 +387,7 @@
                                                         title="Edit">
                                                         <i class="ri ri-edit-line"></i>
                                                     </button>
-                                                    @if($savedItem)
+                                                    @if($savedItem && !empty($savedItem->barcode_no))
                                                         <a href="{{ route('job_card_entries.barcode_matrix', $savedItem->id) }}" class="btn btn-sm btn-icon text-success" title="Print Barcode" target="_blank">
                                                             <i class="ri ri-barcode-line"></i>
                                                         </a>

@@ -11,6 +11,25 @@
             margin-right: 10px;
             size: landscape;
         }
+        @php
+            $tamilFontPath = 'file:///' . ltrim(str_replace('\\', '/', public_path('assets/fonts/NotoSansTamil-Regular.ttf')), '/');
+        @endphp
+        @font-face {
+            font-family: 'NotoSansTamil';
+            font-style: normal;
+            font-weight: normal;
+            src: url('{{ $tamilFontPath }}') format('truetype');
+        }
+        @font-face {
+            font-family: 'NotoSansTamil';
+            font-style: normal;
+            font-weight: bold;
+            src: url('{{ $tamilFontPath }}') format('truetype');
+        }
+        .tamil-text {
+            font-family: 'NotoSansTamil', 'Helvetica', 'Arial', sans-serif !important;
+            font-weight: normal !important;
+        }
         body {
             font-family: 'Helvetica', 'Arial', sans-serif;
             font-size: 7pt;
@@ -183,6 +202,23 @@
             if ($ratio->qty_hs > 0)
                 $activeHs[] = $ratio->size;
         }
+        $sleeveData = is_string($jobCard->sleeve_instances)
+            ? json_decode($jobCard->sleeve_instances, true)
+            : ($jobCard->sleeve_instances ?? []);
+        if (is_array($sleeveData) && isset($sleeveData['instances']) && is_array($sleeveData['instances'])) {
+            foreach ($sleeveData['instances'] as $inst) {
+                if (!empty($inst['is_empty']) && !empty($inst['empty_sizes']) && is_array($inst['empty_sizes'])) {
+                    $type = $inst['type'] ?? '';
+                    foreach ($inst['empty_sizes'] as $esz) {
+                        if ($type === 'fs') {
+                            $activeFs[] = (string) $esz;
+                        } elseif ($type === 'hs') {
+                            $activeHs[] = (string) $esz;
+                        }
+                    }
+                }
+            }
+        }
         $activeFs = array_values(array_unique($activeFs));
         if (!empty($activeFs)) {
             usort($activeFs, function($a, $b) {
@@ -223,6 +259,22 @@
 
                     if ($id === null)
                         continue;
+
+                    $isEmptyRow = !empty($inst['is_empty']);
+                    $emptySizes = $isEmptyRow && is_array($inst['empty_sizes'] ?? null)
+                        ? array_values(array_intersect(array_map('strval', $allSizes), array_map('strval', $inst['empty_sizes'])))
+                        : [];
+
+                    if ($isEmptyRow) {
+                        if (count($emptySizes) > 0) {
+                            $rowItem = ['id' => $id, 'values' => [], 'is_empty' => true, 'empty_sizes' => $emptySizes];
+                            if ($type === 'fs')
+                                $fsRows[] = $rowItem;
+                            elseif ($type === 'hs')
+                                $hsRows[] = $rowItem;
+                        }
+                        continue;
+                    }
 
                     $vals = null;
                     foreach ($valArr as $vk => $vv) {
@@ -510,11 +562,37 @@
                             <td rowspan="{{ count($fsRows) }}" class="text-center">&nbsp;</td>
                         @endif
                         <td class="text-center fw-bold bg-light">{{ $isCanvas ? 'QUANTITY' : 'QTY - F/S' }}</td>
-                        @foreach($allSizes as $s)
-                            <td class="text-center">
-                                {{ (isset($row['values'][$s]) && $row['values'][$s] != '' && $row['values'][$s] != '-' && (int)$row['values'][$s] > 0) ? (int) $row['values'][$s] : '' }}
-                            </td>
-                        @endforeach
+                        @if(!empty($row['is_empty']) && !empty($row['empty_sizes']))
+                            @php
+                                $selectedIndices = [];
+                                foreach ($allSizes as $sIdx => $sz) {
+                                    if (in_array((string) $sz, $row['empty_sizes'], true)) {
+                                        $selectedIndices[] = $sIdx;
+                                    }
+                                }
+                                $minIdx = min($selectedIndices);
+                                $maxIdx = max($selectedIndices);
+                                $isContiguous = (count($selectedIndices) === ($maxIdx - $minIdx + 1));
+                                $emptyText = implode(',', $row['empty_sizes']) . ' F/S';
+                            @endphp
+                            @if($isContiguous)
+                                @for($sIdx = 0; $sIdx < $minIdx; $sIdx++)
+                                    <td class="text-center">-</td>
+                                @endfor
+                                <td colspan="{{ count($selectedIndices) }}" class="text-center fw-bold">{{ $emptyText }} <span class="tamil-text">காலி பண்ணவும்</span></td>
+                                @for($sIdx = $maxIdx + 1; $sIdx < count($allSizes); $sIdx++)
+                                    <td class="text-center">-</td>
+                                @endfor
+                            @else
+                                <td colspan="{{ count($allSizes) }}" class="text-center fw-bold">{{ $emptyText }} <span class="tamil-text">காலி பண்ணவும்</span></td>
+                            @endif
+                        @else
+                            @foreach($allSizes as $s)
+                                <td class="text-center">
+                                    {{ (isset($row['values'][$s]) && $row['values'][$s] != '' && $row['values'][$s] != '-' && (int)$row['values'][$s] > 0) ? (int) $row['values'][$s] : '' }}
+                                </td>
+                            @endforeach
+                        @endif
                         @if(!$layMarksRendered)
                             @php $layMarksRendered = true; @endphp
                             <td rowspan="{{ $totalRatioRows }}" colspan="3" style="padding: 0; vertical-align:top;">
@@ -592,11 +670,37 @@
                             <td rowspan="{{ count($hsRows) }}" class="text-center">&nbsp;</td>
                         @endif
                         <td class="text-center fw-bold bg-light">QTY - H/S</td>
-                        @foreach($allSizes as $s)
-                            <td class="text-center">
-                                {{ (isset($row['values'][$s]) && $row['values'][$s] != '' && $row['values'][$s] != '-' && (int)$row['values'][$s] > 0) ? (int) $row['values'][$s] : '' }}
-                            </td>
-                        @endforeach
+                        @if(!empty($row['is_empty']) && !empty($row['empty_sizes']))
+                            @php
+                                $selectedIndices = [];
+                                foreach ($allSizes as $sIdx => $sz) {
+                                    if (in_array((string) $sz, $row['empty_sizes'], true)) {
+                                        $selectedIndices[] = $sIdx;
+                                    }
+                                }
+                                $minIdx = min($selectedIndices);
+                                $maxIdx = max($selectedIndices);
+                                $isContiguous = (count($selectedIndices) === ($maxIdx - $minIdx + 1));
+                                $emptyText = implode(',', $row['empty_sizes']) . ' H/S';
+                            @endphp
+                            @if($isContiguous)
+                                @for($sIdx = 0; $sIdx < $minIdx; $sIdx++)
+                                    <td class="text-center">-</td>
+                                @endfor
+                                <td colspan="{{ count($selectedIndices) }}" class="text-center fw-bold">{{ $emptyText }} <span class="tamil-text">காலி பண்ணவும்</span></td>
+                                @for($sIdx = $maxIdx + 1; $sIdx < count($allSizes); $sIdx++)
+                                    <td class="text-center">-</td>
+                                @endfor
+                            @else
+                                <td colspan="{{ count($allSizes) }}" class="text-center fw-bold">{{ $emptyText }} <span class="tamil-text">காலி பண்ணவும்</span></td>
+                            @endif
+                        @else
+                            @foreach($allSizes as $s)
+                                <td class="text-center">
+                                    {{ (isset($row['values'][$s]) && $row['values'][$s] != '' && $row['values'][$s] != '-' && (int)$row['values'][$s] > 0) ? (int) $row['values'][$s] : '' }}
+                                </td>
+                            @endforeach
+                        @endif
                         @if(!$layMarksRendered)
                             @php $layMarksRendered = true; @endphp
                             <td rowspan="{{ $totalRatioRows }}" colspan="3" style="padding: 0; vertical-align:top;">
@@ -797,28 +901,36 @@
             </table>
 
             {{-- 5. QUANTITY BREAKDOWN MATRIX (Chunk of 6) --}}
+            @php
+                $pdfTotalSizeCols = $isCanvas ? count($activeFs) : (count($activeFs) + count($activeHs));
+                $pdfSizeColWidth = round(($isCanvas ? 72 : 70) / max(1, $pdfTotalSizeCols), 2);
+            @endphp
             <table class="table table-bordered" style="margin-top: 1pt;">
                 <thead>
                     @if($isCanvas)
                     <tr class="bg-light text-center">
                         <th style="width: 13%; text-align: left; padding-left: 4px;">ART NO</th>
                         <th style="width: 8%;">MRP</th>
-                        @foreach($allSizes as $s) <th>{{ $s }}</th> @endforeach
+                        @foreach($activeFs as $s) <th style="width: {{ $pdfSizeColWidth }}%;">{{ $s }}</th> @endforeach
                         <th style="width: 7%;">TOTAL</th>
                     </tr>
                     @else
                     <tr class="bg-light text-center">
                         <th rowspan="2" style="width: 13%; text-align: left; padding-left: 4px;">ART NO</th>
                         <th colspan="2" style="width: 10%;">MRP</th>
-                        <th colspan="{{ count($allSizes) }}">F/S</th>
-                        <th colspan="{{ count($allSizes) }}">H/S</th>
+                        @if(count($activeFs) > 0)
+                        <th colspan="{{ count($activeFs) }}">F/S</th>
+                        @endif
+                        @if(count($activeHs) > 0)
+                        <th colspan="{{ count($activeHs) }}">H/S</th>
+                        @endif
                         <th rowspan="2" style="width: 7%;">TOTAL</th>
                     </tr>
                     <tr class="bg-light text-center">
                         <th style="width: 5%;">F/S</th>
                         <th style="width: 5%;">H/S</th>
-                        @foreach($allSizes as $s) <th style="width: {{ 35 / (count($allSizes) ?: 1) }}%;">{{ $s }}</th> @endforeach
-                        @foreach($allSizes as $s) <th style="width: {{ 35 / (count($allSizes) ?: 1) }}%;">{{ $s }}</th> @endforeach
+                        @foreach($activeFs as $s) <th style="width: {{ $pdfSizeColWidth }}%;">{{ $s }}</th> @endforeach
+                        @foreach($activeHs as $s) <th style="width: {{ $pdfSizeColWidth }}%;">{{ $s }}</th> @endforeach
                     </tr>
                     @endif
                 </thead>
@@ -847,12 +959,12 @@
                             <td style="font-size: 7pt;">{{ $fsMrp }}</td>
                             <td style="font-size: 7pt;">{{ $hsMrp }}</td>
                             @endif
-                            @foreach($allSizes as $s)
+                            @foreach($activeFs as $s)
                                 @php $q = $detail->quantities->where('size', $s)->first(); @endphp
                                 <td>{{ ($q && (float)$q->qty_fs > 0) ? (int) $q->qty_fs : '' }}</td>
                             @endforeach
                             @if(!$isCanvas)
-                            @foreach($allSizes as $s)
+                            @foreach($activeHs as $s)
                                 @php $q = $detail->quantities->where('size', $s)->first(); @endphp
                                 <td>{{ ($q && (float)$q->qty_hs > 0) ? (int) $q->qty_hs : '' }}</td>
                             @endforeach
@@ -870,11 +982,11 @@
                             <td>&nbsp;</td>
                             <td>&nbsp;</td>
                             @endif
-                            @foreach($allSizes as $s)
+                            @foreach($activeFs as $s)
                                 <td>&nbsp;</td>
                             @endforeach
                             @if(!$isCanvas)
-                            @foreach($allSizes as $s)
+                            @foreach($activeHs as $s)
                                 <td>&nbsp;</td>
                             @endforeach
                             @endif
@@ -883,7 +995,7 @@
                     @endfor
                     <tr class="bg-light text-center fw-bold">
                         <td colspan="{{ $isCanvas ? 2 : 3 }}" style="text-align: right; padding-right: 8px;">TOTAL</td>
-                        @foreach($allSizes as $s)
+                        @foreach($activeFs as $s)
                             <td>
                                 @php
                                     $sumFs = 0;
@@ -897,7 +1009,7 @@
                             </td>
                         @endforeach
                         @if(!$isCanvas)
-                        @foreach($allSizes as $s)
+                        @foreach($activeHs as $s)
                             <td>
                                 @php
                                     $sumHs = 0;

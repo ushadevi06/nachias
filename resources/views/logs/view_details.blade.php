@@ -107,7 +107,11 @@
                             $renderValue = function($val, $isOld = false, $uniqueId = '') {
                                 $type = $val['type'] ?? 'string';
                                 if ($type === 'empty') {
-                                    return '<span class="text-muted">-</span>';
+                                    $html = '<span class="text-muted">-</span>';
+                                    if (!empty($val['note'])) {
+                                        $html .= '<div class="text-muted small mt-1">' . htmlspecialchars((string)$val['note']) . '</div>';
+                                    }
+                                    return $html;
                                 }
 
                                 if ($type === 'items_table') {
@@ -162,11 +166,17 @@
 
                                 if ($type === 'tags') {
                                     $tags = $val['tags'] ?? [];
-                                    $html = '<div class="d-flex flex-wrap gap-1">';
+                                    $badgeClass = $isOld
+                                        ? 'bg-danger-subtle text-danger border-danger-subtle'
+                                        : 'bg-success-subtle text-success border-success-subtle';
+                                    $html = '<div class="d-flex flex-wrap gap-1" style="max-height: 220px; overflow-y: auto;">';
                                     foreach ($tags as $tag) {
-                                        $html .= '<span class="badge bg-light text-dark border px-2 py-1">' . htmlspecialchars((string)$tag) . '</span>';
+                                        $html .= '<span class="badge border ' . $badgeClass . ' px-2 py-1">' . htmlspecialchars((string)$tag) . '</span>';
                                     }
                                     $html .= '</div>';
+                                    if (!empty($val['note'])) {
+                                        $html .= '<div class="text-muted small mt-1">' . htmlspecialchars((string)$val['note']) . '</div>';
+                                    }
                                     return $html;
                                 }
 

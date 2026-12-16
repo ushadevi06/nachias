@@ -5415,11 +5415,26 @@ class WarehouseReportController extends Controller
             $this->applyFgStoreTypeFilter($stockItemsQuery, (int) $storeTypeId);
         }
         if ($search !== '') {
-            $searchArt = null;
-            if (preg_match('/^BC([0-9]{4,5})([0-9]{2})/i', $search, $sm)) {
-                $searchArt = $sm[1] . '-' . (int)$sm[2];
+            $searchArtCandidates = [];
+            if (preg_match('/^BC([0-9]{6,})/i', $search, $sm)) {
+                $digits = $sm[1];
+                $searchArtCandidates[] = substr($digits, 0, 4) . '-' . (int)substr($digits, 4, 2);
+                if (strlen($digits) >= 7) {
+                    $searchArtCandidates[] = substr($digits, 0, 5) . '-' . (int)substr($digits, 5, 2);
+                }
             }
-            $stockItemsQuery->where(function($q) use ($search, $searchArt) {
+            if (\Illuminate\Support\Facades\Schema::hasTable('barcode_masters')) {
+                $bmArtNos = DB::table('barcode_masters')
+                    ->where('barcode_no', 'like', "%{$search}%")
+                    ->pluck('art_no')
+                    ->filter()
+                    ->unique()
+                    ->toArray();
+                $searchArtCandidates = array_merge($searchArtCandidates, $bmArtNos);
+            }
+            $searchArtCandidates = array_values(array_unique($searchArtCandidates));
+
+            $stockItemsQuery->where(function($q) use ($search, $searchArtCandidates) {
                 $q->where('stock_entry_items.art_no', 'like', "%{$search}%")
                   ->orWhere('stock_entry_items.barcode', 'like', "%{$search}%")
                   ->orWhere('stock_entry_items.sku', 'like', "%{$search}%")
@@ -5428,8 +5443,8 @@ class WarehouseReportController extends Controller
                   ->orWhere('stock_entry_items.sleeve_type', 'like', "%{$search}%")
                   ->orWhere('styles.style_name', 'like', "%{$search}%")
                   ->orWhere('store_locations.store_location', 'like', "%{$search}%");
-                if ($searchArt) {
-                    $q->orWhere('stock_entry_items.art_no', 'like', "%{$searchArt}%");
+                foreach ($searchArtCandidates as $artCandidate) {
+                    $q->orWhere('stock_entry_items.art_no', 'like', "%{$artCandidate}%");
                 }
             });
         }

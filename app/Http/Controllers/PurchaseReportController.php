@@ -2305,27 +2305,10 @@ class PurchaseReportController extends Controller
         // Limit maximum records to prevent browser crash if filters are empty
         $stockItems = $query->take(2000)->get();
 
-        // Preload any purchase invoices for art_nos that do not have a direct GRN link (e.g. opening stock SE00003)
-        $artNos = $stockItems->pluck('art_no')->filter()->unique()->toArray();
-        $artInvoices = [];
-        if (!empty($artNos)) {
-            $artInvoices = DB::table('grn_entry_items as gei')
-                ->join('grn_entries as ge', 'gei.grn_entry_id', '=', 'ge.id')
-                ->join('purchase_invoices as pi', 'ge.purchase_invoice_id', '=', 'pi.id')
-                ->whereIn('gei.art_no', $artNos)
-                ->whereNull('gei.deleted_at')
-                ->whereNull('ge.deleted_at')
-                ->whereNull('pi.deleted_at')
-                ->whereNotNull('pi.invoice_no')
-                ->where('pi.invoice_no', '!=', '')
-                ->orderBy('pi.id', 'desc')
-                ->pluck('pi.invoice_no', 'gei.art_no')
-                ->toArray();
-        }
-
         $stockItemIds = $stockItems->pluck('id')->toArray();
 
         $jcIssuesByStockItem = [];
+        $adjOutwardsByStockItem = [];
         if (!empty($stockItemIds)) {
             $jcIssuesByStockItem = DB::table('job_card_issue_items as jcii')
                 ->join('job_card_entries as jce', 'jcii.job_card_entry_id', '=', 'jce.id')
@@ -2339,6 +2322,14 @@ class PurchaseReportController extends Controller
                     'jcii.unit_price',
                     'jcii.total_cost'
                 )
+                ->get()
+                ->groupBy('stock_entry_item_id');
+
+            $adjOutwardsByStockItem = DB::table('stock_entry_adjustments')
+                ->whereIn('stock_entry_item_id', $stockItemIds)
+                ->where('qty', '<', 0)
+                ->whereNull('deleted_at')
+                ->select('stock_entry_item_id', 'adjustment_no', 'qty')
                 ->get()
                 ->groupBy('stock_entry_item_id');
         }
@@ -2390,11 +2381,6 @@ class PurchaseReportController extends Controller
                 }
             }
 
-            // Fallback: If no direct invoice found, check if this art_no has a Purchase Invoice in the database
-            if (!$invoiceNo && !empty($item->art_no) && isset($artInvoices[$item->art_no])) {
-                $invoiceNo = $artInvoices[$item->art_no];
-            }
-            
             $qtyIn = (float)$item->qty_in;
             $date = $item->created_at ? $item->created_at->format('Y-m-d') : '';
             $remarks = strtolower($item->stockEntry ? ($item->stockEntry->remarks ?? '') : '');
@@ -2405,6 +2391,8 @@ class PurchaseReportController extends Controller
             if ($invoiceNo) {
                 $docType = 'INVOICE';
                 $docNumber = $invoiceNo;
+            } elseif ($rawEntryType === 'stock adjustment') {
+                $docType = 'ADJUSTMENT';
             } else {
                 $docType = $isOpening ? 'OPENING' : 'RECEIPTS';
             }
@@ -2415,46 +2403,77 @@ class PurchaseReportController extends Controller
             $inwardQty = !$isOpening ? $qtyIn : 0;
             $inwardVal = !$isOpening ? ($inwardQty * $rate) : 0;
 
-            // Batch-loaded Jobcard Outward Issues
+            // Batch-loaded Jobcard & Adjustment Outward Issues (merged per stock entry item)
             $jcIssues = $jcIssuesByStockItem[$item->id] ?? collect();
+            $adjOutwards = $adjOutwardsByStockItem[$item->id] ?? collect();
                 
-            if (count($jcIssues) > 0) {
-                foreach ($jcIssues as $jc) {
-                    $outwardQty = (float)$jc->qty_issue;
-                    $outwardUnitPrice = (float)($jc->unit_price ?: $rate);
-                    $outwardVal = (float)($jc->total_cost ?: ($outwardQty * $outwardUnitPrice));
-                    $outwardDate = $jc->job_card_date ? date('d-m-Y', strtotime($jc->job_card_date)) : '-';
-                    
-                    $closingBal = max(0, $qtyIn - $outwardQty);
-                    $closingVal = $closingBal * $rate;
+            if (count($jcIssues) > 0 || count($adjOutwards) > 0) {
+                $outwardQty = 0;
+                $outwardVal = 0;
+                $outwardDocTypes = [];
+                $outwardDocNos = [];
 
-                    $totOpeningQty += $openingQty; $totOpeningVal += $openingVal;
-                    $totInwardQty += $inwardQty;   $totInwardVal += $inwardVal;
-                    $totOutwardQty += $outwardQty; $totOutwardVal += $outwardVal;
-                    $totClosingQty += $closingBal; $totClosingVal += $closingVal;
-                    
-                    $drilldownRows[] = [
-                        'sno' => $sno++,
-                        'width' => $width,
-                        'location' => $location,
-                        'art_no' => $artNo,
-                        'uom' => $uom,
-                        'inward_date' => $inwardDate,
-                        'doc_type' => $docType,
-                        'doc_number' => $docNumber,
-                        'opening_qty' => number_format($openingQty, 2),
-                        'opening_value' => '₹ ' . number_format($openingVal, 2),
-                        'inward_qty' => number_format($inwardQty, 2),
-                        'inward_value' => '₹ ' . number_format($inwardVal, 2),
-                        'outward_doc_type' => 'Jobcard',
-                        'outward_doc_number' => $jc->job_card_no,
-                        'outward_date' => $outwardDate,
-                        'outward_qty' => number_format($outwardQty, 2),
-                        'outward_value' => '₹ ' . number_format($outwardVal, 2),
-                        'closing_qty' => number_format($closingBal, 2),
-                        'closing_value' => '₹ ' . number_format($closingVal, 2),
-                    ];
+                if (count($jcIssues) > 0) {
+                    $outwardDocTypes[] = 'Jobcard';
+                    foreach ($jcIssues as $jc) {
+                        $qty = (float)$jc->qty_issue;
+                        $unitPrice = (float)($jc->unit_price ?: $rate);
+                        $val = (float)($jc->total_cost ?: ($qty * $unitPrice));
+
+                        $outwardQty += $qty;
+                        $outwardVal += $val;
+                        if (!empty($jc->job_card_no)) {
+                            $outwardDocNos[] = $jc->job_card_no;
+                        }
+                    }
                 }
+
+                if (count($adjOutwards) > 0) {
+                    $outwardDocTypes[] = 'Adjustment';
+                    foreach ($adjOutwards as $adj) {
+                        $qty = abs((float)$adj->qty);
+                        $outwardQty += $qty;
+                        $outwardVal += ($qty * $rate);
+                        if (!empty($adj->adjustment_no)) {
+                            $outwardDocNos[] = $adj->adjustment_no;
+                        }
+                    }
+                }
+
+                $outwardDocType = implode(', ', array_unique($outwardDocTypes));
+                $outwardDocNumber = !empty($outwardDocNos)
+                    ? implode(', ', array_values(array_unique($outwardDocNos)))
+                    : '-';
+
+                $closingBal = max(0, $qtyIn - $outwardQty);
+                $closingVal = $closingBal * $rate;
+
+                $totOpeningQty += $openingQty; $totOpeningVal += $openingVal;
+                $totInwardQty += $inwardQty;   $totInwardVal += $inwardVal;
+                $totOutwardQty += $outwardQty; $totOutwardVal += $outwardVal;
+                $totClosingQty += $closingBal; $totClosingVal += $closingVal;
+                
+                $drilldownRows[] = [
+                    'sno' => $sno++,
+                    'width' => $width,
+                    'location' => $location,
+                    'art_no' => $artNo,
+                    'uom' => $uom,
+                    'inward_date' => $inwardDate,
+                    'doc_type' => $docType,
+                    'doc_number' => $docNumber,
+                    'opening_qty' => number_format($openingQty, 2),
+                    'opening_value' => '₹ ' . number_format($openingVal, 2),
+                    'inward_qty' => number_format($inwardQty, 2),
+                    'inward_value' => '₹ ' . number_format($inwardVal, 2),
+                    'outward_doc_type' => $outwardDocType,
+                    'outward_doc_number' => $outwardDocNumber,
+                    'outward_date' => '-',
+                    'outward_qty' => number_format($outwardQty, 2),
+                    'outward_value' => '₹ ' . number_format($outwardVal, 2),
+                    'closing_qty' => number_format($closingBal, 2),
+                    'closing_value' => '₹ ' . number_format($closingVal, 2),
+                ];
             } else {
                 $closingBal = (float)($item->qty_in - $item->qty_out);
                 $closingVal = $closingBal * $rate;
@@ -2552,6 +2571,7 @@ class PurchaseReportController extends Controller
         $stockItemIds = $stockItems->pluck('id')->toArray();
 
         $jcIssuesByStockItem = [];
+        $adjOutwardsByStockItem = [];
         if (!empty($stockItemIds)) {
             $jcIssuesByStockItem = DB::table('job_card_issue_items as jcii')
                 ->join('job_card_entries as jce', 'jcii.job_card_entry_id', '=', 'jce.id')
@@ -2565,6 +2585,14 @@ class PurchaseReportController extends Controller
                     'jcii.unit_price',
                     'jcii.total_cost'
                 )
+                ->get()
+                ->groupBy('stock_entry_item_id');
+
+            $adjOutwardsByStockItem = DB::table('stock_entry_adjustments')
+                ->whereIn('stock_entry_item_id', $stockItemIds)
+                ->where('qty', '<', 0)
+                ->whereNull('deleted_at')
+                ->select('stock_entry_item_id', 'adjustment_no', 'qty')
                 ->get()
                 ->groupBy('stock_entry_item_id');
         }

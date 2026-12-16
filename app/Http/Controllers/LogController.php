@@ -171,10 +171,49 @@ class LogController extends Controller
             return ['type' => 'string', 'display' => (string) $value];
         };
 
+        $extractPermissionLabels = function ($perms) {
+            if (is_string($perms)) {
+                $decoded = json_decode($perms, true);
+                if (json_last_error() === JSON_ERROR_NONE) {
+                    $perms = $decoded;
+                }
+            }
+            if (!is_array($perms) || empty($perms)) {
+                return [];
+            }
+
+            $labels = [];
+            foreach ($perms as $perm) {
+                if (is_array($perm)) {
+                    $label = $perm['label'] ?? (isset($perm['name']) ? ucwords((string) $perm['name']) : null);
+                } else {
+                    $label = ucwords((string) $perm);
+                }
+                if (!empty($label)) {
+                    $labels[] = $label;
+                }
+            }
+            return array_values(array_unique($labels));
+        };
+
+        $formatTags = function (array $tags, ?string $note = null) {
+            if (empty($tags)) {
+                return ['type' => 'empty', 'display' => '-', 'note' => $note];
+            }
+            return [
+                'type' => 'tags',
+                'tags' => $tags,
+                'display' => implode(', ', $tags),
+                'note' => $note,
+            ];
+        };
+
         if ($log->action_type == 'create') {
             foreach (($newValues ?: []) as $key => $value) {
                 if (in_array($key, $excludeFields)) continue;
-                $processed = $processValue($value);
+                $processed = $key === 'permissions'
+                    ? $formatTags($extractPermissionLabels($value))
+                    : $processValue($value);
                 $changedFields[] = [
                     'field' => ucwords(str_replace('_', ' ', $key)),
                     'raw_field' => $key,
@@ -186,7 +225,9 @@ class LogController extends Controller
         } elseif ($log->action_type == 'delete') {
             foreach (($oldValues ?: []) as $key => $value) {
                 if (in_array($key, $excludeFields)) continue;
-                $processed = $processValue($value);
+                $processed = $key === 'permissions'
+                    ? $formatTags($extractPermissionLabels($value))
+                    : $processValue($value);
                 $changedFields[] = [
                     'field' => ucwords(str_replace('_', ' ', $key)),
                     'raw_field' => $key,
@@ -201,6 +242,29 @@ class LogController extends Controller
                 if (in_array($key, $excludeFields)) continue;
                 $oldVal = $oldValues[$key] ?? null;
                 $newVal = $newValues[$key] ?? null;
+
+                if ($key === 'permissions') {
+                    $oldLabels = $extractPermissionLabels($oldVal);
+                    $newLabels = $extractPermissionLabels($newVal);
+                    $removed = array_values(array_diff($oldLabels, $newLabels));
+                    $added = array_values(array_diff($newLabels, $oldLabels));
+
+                    if (empty($removed) && empty($added)) {
+                        continue;
+                    }
+
+                    $unchangedCount = count(array_intersect($oldLabels, $newLabels));
+                    $note = $unchangedCount > 0 ? $unchangedCount . ' unchanged permission(s)' : null;
+
+                    $changedFields[] = [
+                        'field' => 'Permissions',
+                        'raw_field' => $key,
+                        'old' => $formatTags($removed),
+                        'new' => $formatTags($added, $note),
+                        'status' => 'modified'
+                    ];
+                    continue;
+                }
 
                 if ($oldVal != $newVal) {
                     $changedFields[] = [
