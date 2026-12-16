@@ -40,6 +40,7 @@ class PurchaseOrder extends Model
         'round_off',
         'total_amount',
         'additional_attachments',
+        'show_fields',
         'is_self_closed',
         'created_by',
         'updated_by',
@@ -65,6 +66,7 @@ class PurchaseOrder extends Model
         'round_off' => 'decimal:2',
         'total_amount' => 'decimal:2',
         'additional_attachments' => 'array',
+        'show_fields' => 'array',
         'is_self_closed' => 'boolean',
     ];
 

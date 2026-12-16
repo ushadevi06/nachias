@@ -233,7 +233,40 @@
         $isOtherState = (bool)($purchaseOrder->other_state ?? false)
             || in_array(strtolower((string)($purchaseOrder->other_state ?? '')), ['yes', 'y', '1', 'true'], true)
             || ($purchaseOrder->items->sum('igst_amount') > 0);
-        $totalCols = $isFabricStore ? 14 : ($isOtherState ? 11 : 13);
+
+        $defaultShowFields = [
+            'store_category', 'brand', 'raw_material',
+            'style', 'fabric_width', 'fabric_type', 'supplier_design', 'color',
+            'uom', 'quantity', 'rate', 'tax', 'amount', 'image',
+            'discount', 'subtotal', 'grandtotal',
+        ];
+        $showFields = is_array($purchaseOrder->show_fields) ? $purchaseOrder->show_fields : $defaultShowFields;
+        $showStoreCategory = in_array('store_category', $showFields);
+        $showBrand = in_array('brand', $showFields);
+        $showRawMaterial = in_array('raw_material', $showFields);
+        $showStyle = in_array('style', $showFields);
+        $showFabricWidth = in_array('fabric_width', $showFields);
+        $showFabricType = in_array('fabric_type', $showFields);
+        $showSupplierDesign = in_array('supplier_design', $showFields);
+        $showColor = in_array('color', $showFields);
+        $showUom = in_array('uom', $showFields);
+        $showQuantity = in_array('quantity', $showFields);
+        $showAmount = in_array('amount', $showFields);
+        $showDiscount = in_array('discount', $showFields);
+        $showTax = in_array('tax', $showFields);
+        $showSubTotal = in_array('subtotal', $showFields);
+        $showGrandTotal = in_array('grandtotal', $showFields);
+        $showRate = in_array('rate', $showFields);
+        $showImage = in_array('image', $showFields);
+
+        $beforeQtyColspan = 1
+            + ($showStoreCategory ? 1 : 0)
+            + ($showBrand ? 1 : 0)
+            + ($showRawMaterial ? 1 : 0)
+            + ($isFabricStore ? (($showStyle ? 1 : 0) + ($showFabricWidth ? 1 : 0) + ($showFabricType ? 1 : 0) + ($showSupplierDesign ? 1 : 0) + ($showColor ? 1 : 0)) : 0)
+            + ($showUom ? 1 : 0);
+        $taxColsCount = (!$isFabricStore && $showTax) ? ($isOtherState ? 2 : 4) : 0;
+        $totalCols = $beforeQtyColspan + ($showQuantity ? 1 : 0) + ($showRate ? 1 : 0) + $taxColsCount + ($showAmount ? 1 : 0) + ($showImage ? 1 : 0);
 
         $rowHeight = 46;
 
@@ -248,24 +281,22 @@
         $headerHeight = 175 + ($extraAddrLines * 12) + $thHeight;
 
         // Summary lines count
-        $summaryLines = 3; // Total Qty, Sub Total, Taxable Amount
-        if (($purchaseOrder->discount_amount ?? 0) > 0) $summaryLines++;
+        $summaryLines = 1; // Total Qty
+        if ($showSubTotal) $summaryLines++;
+        if ($showDiscount && ($purchaseOrder->discount_amount ?? 0) > 0) $summaryLines++;
         if (($purchaseOrder->commission ?? 0) > 0) $summaryLines++;
-        if ($isAccessoriesStore) {
-            if ($isOtherState) {
-                $summaryLines += 1;
+        if ($showTax) {
+            $summaryLines++; // Taxable Amount
+            if ($isAccessoriesStore) {
+                $summaryLines += $isOtherState ? 1 : 3;
             } else {
-                $summaryLines += 3;
-            }
-        } else {
-            if ($isOtherState) {
-                $summaryLines += 1;
-            } else {
-                $summaryLines += 2;
+                $summaryLines += $isOtherState ? 1 : 2;
             }
         }
-        if (($purchaseOrder->round_off ?? 0) != 0 || !empty($purchaseOrder->round_off_type)) $summaryLines++;
-        $summaryLines++; // Grand Total
+        if ($showGrandTotal) {
+            if (($purchaseOrder->round_off ?? 0) != 0 || !empty($purchaseOrder->round_off_type)) $summaryLines++;
+            $summaryLines++; // Grand Total
+        }
 
         $remarksLen = strlen($purchaseOrder->remarks ?? '');
         $remarksLines = !empty($purchaseOrder->remarks) ? max(1, (int)ceil($remarksLen / 40)) : 0;
@@ -490,45 +521,49 @@
                 <tr>
                     @if($isFabricStore)
                         <th width="3.5%">S.No</th>
-                        <th width="7.5%">Store Category</th>
-                        <th width="7.5%">Brand</th>
-                        <th width="10%">Raw Material</th>
-                        <th width="7.5%">Style</th>
-                        <th width="5%">Fabric Width</th>
-                        <th width="6.5%">Fabric Type</th>
-                        <th width="7.5%">Supplier Design</th>
-                        <th width="6%">Color</th>
-                        <th width="3.5%">UOM</th>
-                        <th width="7.5%">Quantity</th>
-                        <th width="6%">Rate</th>
-                        <th width="11%">Amount</th>
-                        <th width="10.5%">Image</th>
+                        @if($showStoreCategory)<th width="7.5%">Store Category</th>@endif
+                        @if($showBrand)<th width="7.5%">Brand</th>@endif
+                        @if($showRawMaterial)<th width="10%">Raw Material</th>@endif
+                        @if($showStyle)<th width="7.5%">Style</th>@endif
+                        @if($showFabricWidth)<th width="5%">Fabric Width</th>@endif
+                        @if($showFabricType)<th width="6.5%">Fabric Type</th>@endif
+                        @if($showSupplierDesign)<th width="7.5%">Supplier Design</th>@endif
+                        @if($showColor)<th width="6%">Color</th>@endif
+                        @if($showUom)<th width="3.5%">UOM</th>@endif
+                        @if($showQuantity)<th width="7.5%">Quantity</th>@endif
+                        @if($showRate)<th width="6%">Rate</th>@endif
+                        @if($showAmount)<th width="11%">Amount</th>@endif
+                        @if($showImage)<th width="10.5%">Image</th>@endif
                     @elseif($isOtherState)
                         <th width="4%">S.No</th>
-                        <th width="12%">Store Category</th>
-                        <th width="13%">Brand</th>
-                        <th width="19%">Raw Material</th>
-                        <th width="4.5%">UOM</th>
-                        <th width="9%">Quantity</th>
-                        <th width="6.5%">Rate</th>
-                        <th width="5%">IGST %</th>
-                        <th width="9%">IGST Amt</th>
-                        <th width="13%">Amount</th>
-                        <th width="5%">Image</th>
+                        @if($showStoreCategory)<th width="12%">Store Category</th>@endif
+                        @if($showBrand)<th width="13%">Brand</th>@endif
+                        @if($showRawMaterial)<th width="19%">Raw Material</th>@endif
+                        @if($showUom)<th width="4.5%">UOM</th>@endif
+                        @if($showQuantity)<th width="9%">Quantity</th>@endif
+                        @if($showRate)<th width="6.5%">Rate</th>@endif
+                        @if($showTax)
+                            <th width="5%">IGST %</th>
+                            <th width="9%">IGST Amt</th>
+                        @endif
+                        @if($showAmount)<th width="13%">Amount</th>@endif
+                        @if($showImage)<th width="5%">Image</th>@endif
                     @else
                         <th width="4%">S.No</th>
-                        <th width="11%">Store Category</th>
-                        <th width="12%">Brand</th>
-                        <th width="17%">Raw Material</th>
-                        <th width="4%">UOM</th>
-                        <th width="8.5%">Quantity</th>
-                        <th width="5.5%">Rate</th>
-                        <th width="4.5%">CGST %</th>
-                        <th width="8%">CGST Amt</th>
-                        <th width="4.5%">SGST %</th>
-                        <th width="8%">SGST Amt</th>
-                        <th width="12%">Amount</th>
-                        <th width="5.5%">Image</th>
+                        @if($showStoreCategory)<th width="11%">Store Category</th>@endif
+                        @if($showBrand)<th width="12%">Brand</th>@endif
+                        @if($showRawMaterial)<th width="17%">Raw Material</th>@endif
+                        @if($showUom)<th width="4%">UOM</th>@endif
+                        @if($showQuantity)<th width="8.5%">Quantity</th>@endif
+                        @if($showRate)<th width="5.5%">Rate</th>@endif
+                        @if($showTax)
+                            <th width="4.5%">CGST %</th>
+                            <th width="8%">CGST Amt</th>
+                            <th width="4.5%">SGST %</th>
+                            <th width="8%">SGST Amt</th>
+                        @endif
+                        @if($showAmount)<th width="12%">Amount</th>@endif
+                        @if($showImage)<th width="5.5%">Image</th>@endif
                     @endif
                 </tr>
             </thead>
@@ -564,23 +599,25 @@
 
                 <tr class="item-row">
                     <td class="text-center no-wrap">{{ $globalIndex }}</td>
-                    <td class="text-center">{{ $item->storeCategory->category_name ?? '-' }}</td>
-                    <td class="text-center">{{ $item->brand->brand_name ?? '-' }}</td>
-                    <td><strong>{{ $item->rawMaterial->name ?? '' }}</strong></td>
+                    @if($showStoreCategory)<td class="text-center">{{ $item->storeCategory->category_name ?? '-' }}</td>@endif
+                    @if($showBrand)<td class="text-center">{{ $item->brand->brand_name ?? '-' }}</td>@endif
+                    @if($showRawMaterial)<td><strong>{{ $item->rawMaterial->name ?? '' }}</strong></td>@endif
 
                     @if($isFabricStore)
-                        <td class="text-center no-wrap">{{ $item->style->style_name ?? '-' }}</td>
-                        <td class="text-center no-wrap">{{ $item->fabricWidth->width ?? '-' }}</td>
-                        <td class="text-center">{{ $item->fabricType->fabric_type ?? '-' }}</td>
-                        <td class="text-center bold">{{ $item->supplier_design_name ?? '-' }}</td>
-                        <td class="text-center">{{ $item->color->color_name ?? '-' }}</td>
+                        @if($showStyle)<td class="text-center no-wrap">{{ $item->style->style_name ?? '-' }}</td>@endif
+                        @if($showFabricWidth)<td class="text-center no-wrap">{{ $item->fabricWidth->width ?? '-' }}</td>@endif
+                        @if($showFabricType)<td class="text-center">{{ $item->fabricType->fabric_type ?? '-' }}</td>@endif
+                        @if($showSupplierDesign)<td class="text-center bold">{{ $item->supplier_design_name ?? '-' }}</td>@endif
+                        @if($showColor)<td class="text-center">{{ $item->color->color_name ?? '-' }}</td>@endif
                     @endif
 
-                    <td class="text-center no-wrap">{{ $item->uom->uom_code ?? '-' }}</td>
-                    <td class="text-center no-wrap">{{ number_format($item->quantity, 2) }}</td>
-                    <td class="text-right no-wrap">{{ number_format($item->rate, 2) }}</td>
+                    @if($showUom)<td class="text-center no-wrap">{{ $item->uom->uom_code ?? '-' }}</td>@endif
+                    @if($showQuantity)<td class="text-center no-wrap">{{ number_format($item->quantity, 2) }}</td>@endif
+                    @if($showRate)
+                        <td class="text-right no-wrap">{{ number_format($item->rate, 2) }}</td>
+                    @endif
 
-                    @if(!$isFabricStore)
+                    @if(!$isFabricStore && $showTax)
                         @if($isOtherState)
                             <td class="text-center no-wrap">{{ number_format($item->igst_percent ?? 0, 2) }}%</td>
                             <td class="text-right no-wrap">{{ number_format($item->igst_amount ?? 0, 2) }}</td>
@@ -592,8 +629,11 @@
                         @endif
                     @endif
 
-                    <td class="text-right no-wrap">{{ number_format($item->amount, 2) }}</td>
+                    @if($showAmount)
+                        <td class="text-right no-wrap">{{ number_format($item->amount, 2) }}</td>
+                    @endif
 
+                    @if($showImage)
                     <td class="text-center" style="padding: 1px;">
                         <div class="img-container">
                             @if($imageSrc)
@@ -603,6 +643,7 @@
                             @endif
                         </div>
                     </td>
+                    @endif
                 </tr>
                 @endforeach
 
@@ -623,49 +664,42 @@
                 </tr>
                 @endif
 
-                @if($isLastPage)
+                @if($isLastPage && $totalCols > 0)
                 <tr class="total-row">
-                    @if($isFabricStore)
-                        <td colspan="10" class="text-right bold">Total</td>
+                    @if($beforeQtyColspan > 0)
+                        <td colspan="{{ $beforeQtyColspan }}" class="text-right bold">Total</td>
+                    @endif
+                    @if($showQuantity)
                         <td class="text-center bold no-wrap">
                             {{ number_format($purchaseOrder->total_qty, 2) }}
                         </td>
+                    @endif
+                    @if($showRate)
                         <td></td>
+                    @endif
+                    @if(!$isFabricStore && $showTax)
+                        @if($isOtherState)
+                            <td></td>
+                            <td class="text-right bold no-wrap">
+                                {{ number_format($purchaseOrder->items->sum('igst_amount'), 2) }}
+                            </td>
+                        @else
+                            <td></td>
+                            <td class="text-right bold no-wrap">
+                                {{ number_format($purchaseOrder->items->sum('cgst_amount'), 2) }}
+                            </td>
+                            <td></td>
+                            <td class="text-right bold no-wrap">
+                                {{ number_format($purchaseOrder->items->sum('sgst_amount'), 2) }}
+                            </td>
+                        @endif
+                    @endif
+                    @if($showAmount)
                         <td class="text-right bold no-wrap">
-                            {{ number_format($purchaseOrder->sub_total, 2) }}
+                            {{ $showSubTotal ? number_format($purchaseOrder->sub_total, 2) : '' }}
                         </td>
-                        <td></td>
-                    @elseif($isOtherState)
-                        <td colspan="5" class="text-right bold">Total</td>
-                        <td class="text-center bold no-wrap">
-                            {{ number_format($purchaseOrder->total_qty, 2) }}
-                        </td>
-                        <td></td>
-                        <td></td>
-                        <td class="text-right bold no-wrap">
-                            {{ number_format($purchaseOrder->items->sum('igst_amount'), 2) }}
-                        </td>
-                        <td class="text-right bold no-wrap">
-                            {{ number_format($purchaseOrder->sub_total, 2) }}
-                        </td>
-                        <td></td>
-                    @else
-                        <td colspan="5" class="text-right bold">Total</td>
-                        <td class="text-center bold no-wrap">
-                            {{ number_format($purchaseOrder->total_qty, 2) }}
-                        </td>
-                        <td></td>
-                        <td></td>
-                        <td class="text-right bold no-wrap">
-                            {{ number_format($purchaseOrder->items->sum('cgst_amount'), 2) }}
-                        </td>
-                        <td></td>
-                        <td class="text-right bold no-wrap">
-                            {{ number_format($purchaseOrder->items->sum('sgst_amount'), 2) }}
-                        </td>
-                        <td class="text-right bold no-wrap">
-                            {{ number_format($purchaseOrder->sub_total, 2) }}
-                        </td>
+                    @endif
+                    @if($showImage)
                         <td></td>
                     @endif
                 </tr>
@@ -678,9 +712,11 @@
         <table class="summary-box-table">
             <tr>
                 <td style="width: 55%; vertical-align: top; border-right: 1px solid #000; padding: 4px 6px; font-size: 11.5px; line-height: 1.35; color: #000; border-top: none; border-bottom: none; border-left: none;">
+                    @if($showGrandTotal)
                     <div>Amount in Words: <strong>{{ strtoupper($totalInWords) }}</strong></div>
+                    @endif
                     @if(isset($purchaseOrder->remarks) && $purchaseOrder->remarks != '')
-                    <div style="margin-top: 6px;">
+                    <div style="{{ $showGrandTotal ? 'margin-top: 6px;' : '' }}">
                         <strong>Remarks:</strong> {{ $purchaseOrder->remarks }}
                     </div>
                     @endif
@@ -691,11 +727,13 @@
                             <td class="text-left">Total Qty:</td>
                             <td class="text-right">{{ number_format($purchaseOrder->total_qty, 2) }}</td>
                         </tr>
+                        @if($showSubTotal)
                         <tr>
                             <td class="text-left">Sub Total:</td>
                             <td class="text-right">{{ number_format($purchaseOrder->sub_total, 2) }}</td>
                         </tr>
-                        @if($purchaseOrder->discount_amount > 0)
+                        @endif
+                        @if($showDiscount && $purchaseOrder->discount_amount > 0)
                         <tr>
                             <td class="text-left">Discount ({{ number_format($purchaseOrder->discount_percent, 2) }}%):</td>
                             <td class="text-right">-{{ number_format($purchaseOrder->discount_amount, 2) }}</td>
@@ -707,6 +745,7 @@
                             <td class="text-right">-{{ number_format((($purchaseOrder->sub_total * $purchaseOrder->commission) / 100), 2) }}</td>
                         </tr>
                         @endif
+                        @if($showTax)
                         <tr>
                             <td class="text-left">Taxable Amount:</td>
                             <td class="text-right">{{ number_format($purchaseOrder->taxable_amount, 2) }}</td>
@@ -748,6 +787,8 @@
                             </tr>
                             @endif
                         @endif
+                        @endif
+                        @if($showGrandTotal)
                         <tr>
                             <td class="text-left">Round Off ({{ $purchaseOrder->round_off_type }}):</td>
                             <td class="text-right">{{ $purchaseOrder->round_off_type == 'Less' ? '-' : '+' }}{{ number_format($purchaseOrder->round_off, 2) }}</td>
@@ -756,6 +797,7 @@
                             <td class="text-left" style="border-top: 1px solid #000 !important;">Grand Total:</td>
                             <td class="text-right" style="border-top: 1px solid #000 !important;">{{ number_format($purchaseOrder->total_amount, 2) }}</td>
                         </tr>
+                        @endif
                     </table>
                 </td>
             </tr>

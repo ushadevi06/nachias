@@ -292,6 +292,7 @@ class PurchaseOrderController extends Controller
                 'existing_additional_attachments' => 'nullable|array',
                 'round_off_type' => 'nullable|in:Add,Less',
                 'round_off' => 'nullable|numeric|min:0|max:99.99',
+                'show_fields' => 'nullable|array',
             ];
 
             $messages = [
@@ -446,6 +447,7 @@ class PurchaseOrderController extends Controller
                     'round_off_type' => $roundOffType,
                     'round_off' => $roundOffAmount,
                     'total_amount' => $finalTotal,
+                    'show_fields' => $request->show_fields ?? [],
                     'is_self_closed' => $request->has('is_self_closed'),
                 ];
 

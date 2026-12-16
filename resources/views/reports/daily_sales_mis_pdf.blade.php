@@ -503,7 +503,7 @@
                                             <span class="text-success fw-bold" style="font-size: 8.5px;">Today: {{ number_format($br['today_qty']) }} pcs (&#8377;{{ number_format($br['today_wot'], 0) }})</span>
                                             <span class="text-muted">|</span>
                                         @endif
-                                        {{ number_format($br['mtd_qty']) }} pcs <span style="color: #1e293b; font-weight: bold;">(&#8377;{{ number_format($br['mtd_wot'], 0) }})</span>
+                                        Monthly: {{ number_format($br['mtd_qty']) }} pcs <span style="color: #1e293b; font-weight: bold;">(&#8377;{{ number_format($br['mtd_wot'], 0) }})</span>
                                     </td>
                                 </tr>
                             </table>

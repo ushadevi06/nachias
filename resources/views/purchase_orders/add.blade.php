@@ -135,8 +135,9 @@
                 </div>
                 <div class="card mb-4">
                     <div class="card-body">
-                        <div class="card-header-box">
+                        <div class="card-header-box d-flex justify-content-between align-items-center">
                             <h4>Item Details</h4>
+                            <small class="text-muted fw-medium">Note: <kbd>ALT</kbd> + <kbd>A</kbd> &rarr; Add New Row</small>
                         </div>
                         @error('items')
                             <div class="alert alert-danger mt-2">{{ $message }}</div>
@@ -789,6 +790,49 @@
                                             </div>
                                             <small class="text-muted d-block mt-2">Max file size: 2MB per file.
                                                 Supported: JPG, PNG, WEBP, PDF, DOC, DOCX</small>
+                                        </div>
+                                    </div>
+                                    <div class="col-12">
+                                        <div class="border-top pt-4 mt-2">
+                                            <h6 class="fw-bold mb-2">Show in Purchase Order PDF</h6>
+                                            @php
+                                                $poFieldOptions = [
+                                                    'store_category' => 'Show Store Category',
+                                                    'brand' => 'Show Brand',
+                                                    'raw_material' => 'Show Raw Material',
+                                                    'style' => 'Show Style',
+                                                    'fabric_width' => 'Show Fabric Width',
+                                                    'fabric_type' => 'Show Fabric Type',
+                                                    'supplier_design' => 'Show Supplier Design',
+                                                    'color' => 'Show Color',
+                                                    'uom' => 'Show UOM',
+                                                    'quantity' => 'Show Quantity',
+                                                    'rate' => 'Show Rate',
+                                                    'tax' => 'Show Tax (GST/IGST)',
+                                                    'amount' => 'Show Amount',
+                                                    'image' => 'Show Image',
+                                                    'discount' => 'Show Discount',
+                                                    'subtotal' => 'Show Sub Total',
+                                                    'grandtotal' => 'Show Grand Total',
+                                                ];
+                                                $defaultShowFields = array_keys($poFieldOptions);
+                                                $selectedShowFields = old(
+                                                    'show_fields',
+                                                    (isset($purchaseOrder) && is_array($purchaseOrder->show_fields))
+                                                        ? $purchaseOrder->show_fields
+                                                        : $defaultShowFields
+                                                );
+                                            @endphp
+                                            <div class="row g-2">
+                                                @foreach($poFieldOptions as $fieldKey => $fieldLabel)
+                                                    <div class="col-md-6 col-lg-4">
+                                                        <div class="form-check">
+                                                            <input class="form-check-input" type="checkbox" id="show_{{ $fieldKey }}" name="show_fields[]" value="{{ $fieldKey }}" {{ in_array($fieldKey, $selectedShowFields) ? 'checked' : '' }}>
+                                                            <label class="form-check-label" for="show_{{ $fieldKey }}">{{ $fieldLabel }}</label>
+                                                        </div>
+                                                    </div>
+                                                @endforeach
+                                            </div>
                                         </div>
                                     </div>
                                 </div>

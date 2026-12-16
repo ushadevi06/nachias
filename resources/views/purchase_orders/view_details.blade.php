@@ -285,6 +285,48 @@
                         </div>
                     </div>
                     @endif
+
+                    @php
+                        $poFieldOptions = [
+                            'store_category' => 'Show Store Category',
+                            'brand' => 'Show Brand',
+                            'raw_material' => 'Show Raw Material',
+                            'style' => 'Show Style',
+                            'fabric_width' => 'Show Fabric Width',
+                            'fabric_type' => 'Show Fabric Type',
+                            'supplier_design' => 'Show Supplier Design',
+                            'color' => 'Show Color',
+                            'uom' => 'Show UOM',
+                            'quantity' => 'Show Quantity',
+                            'rate' => 'Show Rate',
+                            'tax' => 'Show Tax (GST/IGST)',
+                            'amount' => 'Show Amount',
+                            'image' => 'Show Image',
+                            'discount' => 'Show Discount',
+                            'subtotal' => 'Show Sub Total',
+                            'grandtotal' => 'Show Grand Total',
+                        ];
+                        $poShowFields = is_array($purchaseOrder->show_fields)
+                            ? $purchaseOrder->show_fields
+                            : array_keys($poFieldOptions);
+                    @endphp
+                    <div class="card border-0 shadow-sm mt-4" style="border-radius: 12px;">
+                        <div class="card-header bg-light py-3">
+                            <h5 class="mb-0 fw-bold text-dark text-uppercase small">Show in Purchase Order PDF</h5>
+                        </div>
+                        <div class="card-body p-4">
+                            <div class="row g-3">
+                                @foreach($poFieldOptions as $fieldKey => $fieldLabel)
+                                    <div class="col-md-4 col-lg-3">
+                                        <div class="form-check form-check-inline">
+                                            <input class="form-check-input" type="checkbox" id="view_show_{{ $fieldKey }}" {{ in_array($fieldKey, $poShowFields) ? 'checked' : '' }} disabled>
+                                            <label class="form-check-label" for="view_show_{{ $fieldKey }}">{{ $fieldLabel }}</label>
+                                        </div>
+                                    </div>
+                                @endforeach
+                            </div>
+                        </div>
+                    </div>
                 </div>
 
                 <div class="col-lg-4">
