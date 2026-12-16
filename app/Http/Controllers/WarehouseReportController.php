@@ -1577,45 +1577,13 @@ class WarehouseReportController extends Controller
                     ];
                 }
 
-                $returnQuery = DB::table('credit_note_items')
-                    ->join('credit_notes', 'credit_note_items.credit_note_id', '=', 'credit_notes.id')
-                    ->leftJoin('sales_invoice_items', 'credit_note_items.sales_invoice_item_id', '=', 'sales_invoice_items.id')
-                    ->leftJoin('stock_entry_items', 'sales_invoice_items.stock_entry_item_id', '=', 'stock_entry_items.id')
-                    ->leftJoin('brands', function($join) {
-                        $join->on(function($query) {
-                            $query->on('stock_entry_items.brand_id', '=', 'brands.id')
-                                ->orOn(function($sub) {
-                                    $sub->whereNull('stock_entry_items.brand_id')
-                                        ->on('sales_invoice_items.art_no', 'LIKE', DB::raw("CONCAT(brands.code, '%')"))
-                                        ->whereRaw("NOT EXISTS (
-                                            SELECT 1 FROM brands b2 
-                                            WHERE sales_invoice_items.art_no LIKE CONCAT(b2.code, '%') 
-                                            AND LENGTH(b2.code) > LENGTH(brands.code)
-                                        )");
-                                });
-                        });
-                    })
-                    ->whereNull('credit_notes.deleted_at')
-                    ->whereNull('credit_note_items.deleted_at')
-                    ->whereBetween('credit_notes.note_date', [$fromDate, $toDate]);
-
-                if ($brandIdFilter) {
-                    $returnQuery->where('brands.id', $brandIdFilter);
-                }
-                if ($storeIdFilter) {
-                    $returnQuery->where('stock_entry_items.store_location_id', $storeIdFilter);
-                }
-                if ($warehouseIdFilter) {
-                    $returnQuery->where('stock_entry_items.warehouse_id', $warehouseIdFilter);
-                }
-                if ($storeTypeIdFilter) {
-                    $this->applyFgStoreTypeFilter($returnQuery, (int) $storeTypeIdFilter);
-                }
-
-                $returnPerBrand = $returnQuery->select(
-                    'brands.id as brand_id',
-                    DB::raw('SUM(credit_note_items.quantity) as return_qty')
-                )->groupBy('brands.id')->pluck('return_qty', 'brand_id');
+                $returnPerBrand = $this->getStockInwardReturnsPerBrand(
+                    $brandIdFilter,
+                    $storeIdFilter,
+                    $warehouseIdFilter,
+                    $storeTypeIdFilter,
+                    fn ($q) => $q->whereBetween('credit_notes.note_date', [$fromDate, $toDate])
+                );
 
                 $currentStockQuery = DB::table('stock_entry_items')
                     ->leftJoin('brands', function($join) {
@@ -1729,44 +1697,13 @@ class WarehouseReportController extends Controller
                     DB::raw('SUM(sales_invoice_items.quantity) as sales_qty')
                 )->groupBy('brands.id')->pluck('sales_qty', 'brand_id');
 
-                $returnsFromDateTillNowQuery = DB::table('credit_note_items')
-                    ->join('credit_notes', 'credit_note_items.credit_note_id', '=', 'credit_notes.id')
-                    ->leftJoin('sales_invoice_items', 'credit_note_items.sales_invoice_item_id', '=', 'sales_invoice_items.id')
-                    ->leftJoin('stock_entry_items', 'sales_invoice_items.stock_entry_item_id', '=', 'stock_entry_items.id')
-                    ->leftJoin('brands', function($join) {
-                        $join->on(function($query) {
-                            $query->on('stock_entry_items.brand_id', '=', 'brands.id')
-                                ->orOn(function($sub) {
-                                    $sub->whereNull('stock_entry_items.brand_id')
-                                        ->on('sales_invoice_items.art_no', 'LIKE', DB::raw("CONCAT(brands.code, '%')"))
-                                        ->whereRaw("NOT EXISTS (
-                                            SELECT 1 FROM brands b2 
-                                            WHERE sales_invoice_items.art_no LIKE CONCAT(b2.code, '%') 
-                                            AND LENGTH(b2.code) > LENGTH(brands.code)
-                                        )");
-                                });
-                        });
-                    })
-                    ->whereNull('credit_notes.deleted_at')
-                    ->whereNull('credit_note_items.deleted_at')
-                    ->where('credit_notes.note_date', '>=', $fromDate);
-
-                if ($brandIdFilter) {
-                    $returnsFromDateTillNowQuery->where('brands.id', $brandIdFilter);
-                }
-                if ($storeIdFilter) {
-                    $returnsFromDateTillNowQuery->where('stock_entry_items.store_location_id', $storeIdFilter);
-                }
-                if ($warehouseIdFilter) {
-                    $returnsFromDateTillNowQuery->where('stock_entry_items.warehouse_id', $warehouseIdFilter);
-                }
-                if ($storeTypeIdFilter) {
-                    $this->applyFgStoreTypeFilter($returnsFromDateTillNowQuery, (int) $storeTypeIdFilter);
-                }
-                $returnsTillNowPerBrand = $returnsFromDateTillNowQuery->select(
-                    'brands.id as brand_id',
-                    DB::raw('SUM(credit_note_items.quantity) as return_qty')
-                )->groupBy('brands.id')->pluck('return_qty', 'brand_id');
+                $returnsTillNowPerBrand = $this->getStockInwardReturnsPerBrand(
+                    $brandIdFilter,
+                    $storeIdFilter,
+                    $warehouseIdFilter,
+                    $storeTypeIdFilter,
+                    fn ($q) => $q->where('credit_notes.note_date', '>=', $fromDate)
+                );
 
                 $data = [];
                 $totOpStock = 0;
@@ -7679,6 +7616,61 @@ class WarehouseReportController extends Controller
         $pdf->setPaper('A4', 'landscape');
 
         return $pdf->download('Brandwise_Finalized_Stock_' . date('Ymd_His') . '.pdf');
+    }
+
+    /**
+     * Aggregate credit note return quantities by brand, resolving brand/stock from either the linked invoice item or directly from the credit note item.
+     */
+    private function getStockInwardReturnsPerBrand($brandIdFilter, $storeIdFilter, $warehouseIdFilter, ?int $storeTypeIdFilter, callable $dateFilter)
+    {
+        $query = DB::table('credit_note_items')
+            ->join('credit_notes', 'credit_note_items.credit_note_id', '=', 'credit_notes.id')
+            ->leftJoin('sales_invoice_items', 'credit_note_items.sales_invoice_item_id', '=', 'sales_invoice_items.id')
+            ->leftJoin('stock_entry_items', DB::raw('COALESCE(sales_invoice_items.stock_entry_item_id, credit_note_items.stock_entry_item_id)'), '=', 'stock_entry_items.id')
+            ->leftJoin('brands', function ($join) {
+                $join->on(function ($q) {
+                    $q->on('stock_entry_items.brand_id', '=', 'brands.id')
+                        ->orOn(function ($sub) {
+                            $sub->whereNull('stock_entry_items.brand_id')
+                                ->whereRaw("COALESCE(sales_invoice_items.art_no, credit_note_items.art_no) LIKE CONCAT(brands.code, '%')")
+                                ->whereRaw("NOT EXISTS (
+                                    SELECT 1 FROM brands b2
+                                    WHERE COALESCE(sales_invoice_items.art_no, credit_note_items.art_no) LIKE CONCAT(b2.code, '%')
+                                    AND LENGTH(b2.code) > LENGTH(brands.code)
+                                )");
+                        });
+                });
+            })
+            ->whereNull('credit_notes.deleted_at')
+            ->whereNull('credit_note_items.deleted_at')
+            ->where(function ($sq) {
+                $sq->whereNull('credit_notes.status')
+                    ->orWhereRaw('LOWER(credit_notes.status) != ?', ['cancelled']);
+            })
+            ->where(function ($sq) {
+                $sq->whereNull('credit_notes.einvoice_status')
+                    ->orWhereRaw('LOWER(credit_notes.einvoice_status) != ?', ['cancelled']);
+            });
+
+        $dateFilter($query);
+
+        if ($brandIdFilter) {
+            $query->where('brands.id', $brandIdFilter);
+        }
+        if ($storeIdFilter) {
+            $query->where('stock_entry_items.store_location_id', $storeIdFilter);
+        }
+        if ($warehouseIdFilter) {
+            $query->where('stock_entry_items.warehouse_id', $warehouseIdFilter);
+        }
+        if ($storeTypeIdFilter) {
+            $this->applyFgStoreTypeFilter($query, $storeTypeIdFilter);
+        }
+
+        return $query->select(
+            'brands.id as brand_id',
+            DB::raw('SUM(credit_note_items.quantity) as return_qty')
+        )->groupBy('brands.id')->pluck('return_qty', 'brand_id');
     }
 
     /**

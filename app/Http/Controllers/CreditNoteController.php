@@ -96,14 +96,19 @@ class CreditNoteController extends Controller
 
             $filteredRecords = $query->count();
 
-            $overallSubTotal = (float) ((clone $query)->reorder()->sum('sub_total') ?? 0);
-            $overallDiscount = (float) ((clone $query)->reorder()->sum('discount') ?? 0);
-            $overallGrandTotal = (float) ((clone $query)->reorder()->sum('grand_total') ?? 0);
-            $overallTaxable = (float) ((clone $query)->reorder()
-                ->selectRaw('COALESCE(SUM(GREATEST(0, COALESCE(sub_total, 0) - COALESCE(discount, 0))), 0) as total_taxable')
-                ->value('total_taxable') ?? 0);
+            $totals = (clone $query)->reorder()->toBase()->select(DB::raw(
+                'COALESCE(SUM(sub_total), 0) as total_sub_total, ' .
+                'COALESCE(SUM(discount), 0) as total_discount, ' .
+                'COALESCE(SUM(grand_total), 0) as total_grand_total, ' .
+                'COALESCE(SUM(GREATEST(0, COALESCE(sub_total, 0) - COALESCE(discount, 0))), 0) as total_taxable'
+            ))->first();
 
-            $filteredIds = (clone $query)->reorder()->pluck('id');
+            $overallSubTotal = (float) ($totals->total_sub_total ?? 0);
+            $overallDiscount = (float) ($totals->total_discount ?? 0);
+            $overallGrandTotal = (float) ($totals->total_grand_total ?? 0);
+            $overallTaxable = (float) ($totals->total_taxable ?? 0);
+
+            $filteredIds = (clone $query)->reorder()->toBase()->select('id')->pluck('id');
             $overallTotalQty = $filteredIds->isNotEmpty()
                 ? (float) CreditNoteItem::whereIn('credit_note_id', $filteredIds)->sum('quantity')
                 : 0.0;
