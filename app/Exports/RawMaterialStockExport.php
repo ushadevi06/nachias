@@ -15,6 +15,7 @@ class RawMaterialStockExport implements FromCollection, WithHeadings, WithMappin
 {
     protected $count = 0;
     protected $filters;
+    protected $priorShortages = [];
 
     public function __construct(array $filters = [])
     {
@@ -25,7 +26,7 @@ class RawMaterialStockExport implements FromCollection, WithHeadings, WithMappin
     {
         $filters = $this->filters;
 
-        return StockEntryItem::with([
+        $items = StockEntryItem::with([
             'stockEntry.grnEntry',
             'rawMaterial.storeCategory',
             'storeCategory',
@@ -53,6 +54,12 @@ class RawMaterialStockExport implements FromCollection, WithHeadings, WithMappin
                 } catch (\Exception $e) {}
             }
         })->orderBy('id', 'desc')->get();
+
+        $this->priorShortages = \App\Services\FabricStockAdjustmentService::getPriorShortagesByStockItemIds(
+            $items->pluck('id')->all()
+        );
+
+        return $items;
     }
 
     public function headings(): array
@@ -78,6 +85,8 @@ class RawMaterialStockExport implements FromCollection, WithHeadings, WithMappin
         $this->count++;
         $entry = $item->stockEntry;
 
+        $effectiveOut = (float) ($item->qty_out ?? 0) + (float) ($this->priorShortages[$item->id] ?? 0.0);
+
         return [
             $this->count,
             $entry->stock_entry_no ?? '-',
@@ -88,8 +97,8 @@ class RawMaterialStockExport implements FromCollection, WithHeadings, WithMappin
             $item->art_no ?? '-',
             $item->uom->uom_code ?? '-',
             number_format($item->qty_in, 2),
-            number_format($item->qty_out ?? 0, 2),
-            number_format($item->qty_in - ($item->qty_out ?? 0), 2),
+            number_format($effectiveOut, 2),
+            number_format(max(0, round((float) $item->qty_in - $effectiveOut, 2)), 2),
             $item->storeLocation->store_location ?? '-',
         ];
     }

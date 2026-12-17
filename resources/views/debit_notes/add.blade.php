@@ -148,13 +148,22 @@
                     </div>
                     <div class="card-body">
                         <!-- Sales Order Style Search (visible when Debit Note Against = Stock) -->
-                        <div class="row mb-4" id="stock_item_search_container" style="{{ $currentType == 'stock' ? '' : 'display: none;' }}">
+                        <div class="row mb-4 align-items-center" id="stock_item_search_container" style="{{ $currentType == 'stock' ? '' : 'display: none;' }}">
                             <div class="col-md-6">
                                 <div class="form-floating form-floating-outline">
                                     <input type="text" id="global_item_search" class="form-control border-primary" placeholder="Search Raw Materials, Art No" autocomplete="off" style="border-width: 2px;">
                                     <label for="global_item_search" class="text-primary fw-bold">SEARCH RAW MATERIALS / ART NO</label>
                                 </div>
                                 <small class="text-muted"><i class="ri ri-information-line me-1"></i> Search Raw Materials or Art No to quickly add items.</small>
+                            </div>
+                            <div class="col-md-5">
+                                <div class="form-check form-switch mt-1">
+                                    <input class="form-check-input" type="checkbox" id="include_open_stock_toggle" value="1">
+                                    <label class="form-check-label fw-semibold" for="include_open_stock_toggle">
+                                        Include Opening Stock
+                                    </label>
+                                    <div class="small text-muted">Also show non-GRN / opening stock items in search</div>
+                                </div>
                             </div>
                         </div>
 
@@ -849,7 +858,8 @@
                     }
                     $.getJSON("{{ url('debit_notes/search-stock-items') }}", {
                         term: codeToSearch,
-                        supplier_id: selectedSuppId
+                        supplier_id: selectedSuppId,
+                        include_open_stock: $('#include_open_stock_toggle').is(':checked') ? 1 : 0
                     }, function(data) {
                         const results = Array.isArray(data) ? data : [];
                         if (request.term && results.length === 0) {
@@ -887,12 +897,20 @@
                 }
 
                 let skuInfo = item.sku ? ` | SKU: ${item.sku}` : '';
+                let openBadge = item.is_opening_stock
+                    ? `<span class="badge bg-label-warning me-1">Opening Stock${item.stock_entry_no ? ' (' + item.stock_entry_no + ')' : ''}</span>`
+                    : `<span class="badge bg-label-info me-1">${item.stock_entry_no || 'GRN Stock'}</span>`;
+                let dateInfo = item.stock_date ? ` | Date: ${item.stock_date}` : '';
+                let titleText = (item.label || '').split(' | Stock:')[0];
                 return $("<li>")
                     .append(`<div class="ui-menu-item-wrapper p-2 border-bottom">
-                        <span class="search-item-title fw-bold text-dark d-block">${item.label}</span>
-                        <span class="search-item-balance text-success small fw-semibold">Stock: ${parseFloat(item.balance || item.quantity || 0).toFixed(2)} ${item.uom_code || ''}</span>
-                        <div class="search-item-info text-muted small">
-                            Art No: ${item.art_no || '-'} ${skuInfo} | Price: ₹${parseFloat(item.price || item.rate || 0).toFixed(2)}
+                        <div class="d-flex justify-content-between align-items-start gap-2 mb-1">
+                            <span class="search-item-title fw-bold text-dark">${titleText}</span>
+                            <span class="badge bg-label-success flex-shrink-0">Stock: ${parseFloat(item.balance || item.quantity || 0).toFixed(2)} ${item.uom_code || ''}</span>
+                        </div>
+                        <div class="search-item-info text-muted small d-flex flex-wrap align-items-center gap-1">
+                            ${openBadge}
+                            <span>Art No: ${item.art_no || '-'} ${skuInfo} | Price: ₹${parseFloat(item.price || item.rate || 0).toFixed(2)}${dateInfo}</span>
                         </div>
                     </div>`)
                     .appendTo(ul);
@@ -900,6 +918,13 @@
         }
 
         initStockItemAutocomplete($('#global_item_search'));
+
+        $('#include_open_stock_toggle').on('change', function() {
+            let $search = $('#global_item_search');
+            if ($search.val().trim().length >= 1) {
+                $search.autocomplete('search', $search.val().trim());
+            }
+        });
 
         $('#global_item_search').on('focus keydown', function(e) {
             let selectedSuppId = $('#supplier_id_hidden').val() || $('#stock_supplier_select_id').val();
@@ -1562,22 +1587,6 @@
                 $btn.prop('disabled', false).html('Submit');
             };
             let $checkedBoxes = $('.item-checkbox:checked');
-
-            if ($checkedBoxes.length === 0) {
-                e.preventDefault();
-                resetBtn();
-                if (typeof Swal !== 'undefined') {
-                    Swal.fire({
-                        icon: 'warning',
-                        title: 'Validation Error',
-                        text: 'Please select at least one item.',
-                        confirmButtonColor: '#8c57ff'
-                    });
-                } else {
-                    alert('Please select at least one item.');
-                }
-                return false;
-            }
             let hasExceededQty = false;
             let exceededItemName = '';
             let exceededMaxQty = 0;

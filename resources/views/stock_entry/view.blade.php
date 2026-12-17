@@ -90,7 +90,7 @@
                             </a>
                         @endif
                         @if(auth()->id() == 1 || auth()->user()->can('create stock-entry-raw-materials'))
-                            <a href="{{ route('stock_entries.fabric_adjust_closing_page') }}" class="btn btn-outline-primary" id="adjust-fabric-closing-btn" style="display: none;">
+                            <a href="{{ route('stock_entries.adjustment_logs') }}" class="btn btn-outline-primary" id="adjust-fabric-closing-btn" style="display: none;">
                                 <i class="menu-icon icon-base ri ri-equalizer-line"></i> Adjust Closing
                             </a>
                             <a class="btn btn-primary" id="add-stock-entry-btn" href="{{ url('stock_entries/add') }}"

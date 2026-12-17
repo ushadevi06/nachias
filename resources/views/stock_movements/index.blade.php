@@ -24,7 +24,7 @@
                                     <th>#</th>
                                     <th>Movement No.</th>
                                     <th>Date</th>
-                                    <th>From Locations</th>
+                                    <th>Brand</th>
                                     <th>From → To Store</th>
                                     <th>Remarks</th>
                                     <th>SKUs</th>
@@ -39,17 +39,7 @@
                                         <td>{{ $loop->iteration }}</td>
                                         <td class="fw-semibold text-nowrap">{{ $movement->movement_no }}</td>
                                         <td class="text-nowrap">{{ $movement->movement_date ? $movement->movement_date->format('d-m-Y') : '-' }}</td>
-                                        <td>
-                                            @if(!empty($movement->source_locations))
-                                                <div class="d-flex flex-wrap gap-1">
-                                                    @foreach($movement->source_locations as $locName)
-                                                        <span class="badge bg-label-secondary">{{ $locName }}</span>
-                                                    @endforeach
-                                                </div>
-                                            @else
-                                                <span class="text-muted">-</span>
-                                            @endif
-                                        </td>
+                                        <td>{{ $movement->brand->brand_name ?? 'All / Multiple' }}</td>
                                         <td>
                                             <span class="badge bg-light text-dark border">{{ $movement->fromStoreType->store_type_name ?? '-' }}</span>
                                             <i class="ri ri-arrow-right-line mx-1 text-muted"></i>
@@ -58,7 +48,7 @@
                                                 <span class="badge bg-label-primary ms-1">{{ $movement->toStoreLocation->store_location }}</span>
                                             @endif
                                         </td>
-                                        <td>{{ $movement->remarks ?: '-' }}</td>
+                                        <td title="{{ $movement->remarks ?: '' }}">{{ $movement->remarks ? \Illuminate\Support\Str::limit($movement->remarks, 45) : '-' }}</td>
                                         <td>
                                             <span class="badge bg-label-primary">{{ $movement->total_skus }}</span>
                                         </td>

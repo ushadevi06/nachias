@@ -6,8 +6,8 @@
             <div class="col-lg-12">
                 <div class="table-header-box d-flex justify-content-between align-items-center mb-3">
                     <h4 class="mb-0">Adjust Fabric Closing Stock (FIFO)</h4>
-                    <a href="{{ url('stock_entries') }}" class="btn btn-outline-secondary">
-                        <i class="menu-icon icon-base ri ri-arrow-left-line"></i> Back to Stock Entry
+                    <a href="{{ route('stock_entries.adjustment_logs') }}" class="btn btn-outline-secondary">
+                        <i class="menu-icon icon-base ri ri-arrow-left-line"></i> Back to Adjustment Logs
                     </a>
                 </div>
             </div>
@@ -18,40 +18,30 @@
                 <div class="card shadow-sm">
                     <div class="card-body">
                         <div class="row g-3 mb-3">
-                            <div class="col-md-3">
-                                <label class="form-label fw-semibold">Brand</label>
-                                <select class="form-select" id="adjBrandId">
-                                    <option value="">All Brands</option>
+                            <div class="col-md-4">
+                                <label class="form-label fw-semibold">Brand <span class="text-danger">*</span></label>
+                                <select class="form-select select2" id="adjBrandId" data-placeholder="Select Brand">
+                                    <option value="">Select Brand</option>
                                     @foreach($brands as $b)
                                         <option value="{{ $b->id }}">{{ $b->brand_name }}</option>
                                     @endforeach
                                 </select>
                             </div>
-                            <div class="col-md-3">
-                                <label class="form-label fw-semibold">Style</label>
-                                <select class="form-select" id="adjStyleId">
-                                    <option value="">All Styles</option>
+                            <div class="col-md-4">
+                                <label class="form-label fw-semibold">Style <span class="text-danger    ">*</span></label>
+                                <select class="form-select select2" id="adjStyleId" data-placeholder="Select Style">
+                                    <option value="">Select Style</option>
                                     @foreach($styles as $st)
                                         <option value="{{ $st->id }}">{{ $st->style_name }}</option>
                                     @endforeach
                                 </select>
                             </div>
-                            <div class="col-md-2">
-                                <label class="form-label fw-semibold">Width</label>
-                                <select class="form-select" id="adjFabricWidthId">
-                                    <option value="">All Widths</option>
-                                    @foreach($widths as $w)
-                                        <option value="{{ $w->id }}">{{ $w->width }}</option>
-                                    @endforeach
-                                </select>
-                            </div>
-                            <div class="col-md-2">
-                                <label class="form-label fw-semibold">Art No <span class="text-danger">*</span></label>
-                                <input type="text" class="form-control" id="adjArtNo" autocomplete="off" placeholder="e.g. DHRUV - 03">
-                            </div>
-                            <div class="col-md-2 d-flex align-items-end">
-                                <button type="button" class="btn btn-primary w-100" id="btnFetchClosingSummary">
+                            <div class="col-md-4 d-flex align-items-end gap-2">
+                                <button type="button" class="btn btn-primary flex-fill" id="btnFetchClosingSummary">
                                     <i class="ri ri-search-line me-1"></i> Check
+                                </button>
+                                <button type="button" class="btn btn-secondary flex-fill" id="btnResetAdjustClosing">
+                                    <i class="ri ri-refresh-line me-1"></i> Reset
                                 </button>
                             </div>
                         </div>
@@ -60,56 +50,54 @@
 
                         <div id="adjSummarySection" style="display: none;">
                             <hr class="my-3">
-                            <div class="row g-3 mb-4">
-                                <div class="col-md-4">
-                                    <div class="p-3 rounded bg-light border text-center">
-                                        <div class="small text-muted">Current System Closing</div>
-                                        <div class="fs-4 fw-bold text-dark" id="adjCurrentClosingText">0.00</div>
-                                    </div>
+
+                            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                                <div class="d-flex align-items-center gap-3">
+                                    <span class="fw-semibold text-dark" id="adjRowCountLabel">0 Art Nos</span>
                                 </div>
-                                <div class="col-md-4">
-                                    <label class="form-label fw-semibold mb-1">Target Physical Closing <span class="text-danger">*</span></label>
-                                    <input type="number" step="0.01" min="0" class="form-control form-control-lg" id="adjTargetClosing" placeholder="e.g. 288.30">
-                                </div>
-                                <div class="col-md-4">
-                                    <div class="p-3 rounded bg-light border text-center">
-                                        <div class="small text-muted">Adjustment Difference</div>
-                                        <div class="fs-4 fw-bold" id="adjDiffText">0.00</div>
-                                    </div>
+                                <div style="min-width: 220px;">
+                                    <input type="text" class="form-control form-control-sm" id="adjTableSearch" placeholder="Filter loaded Art No...">
                                 </div>
                             </div>
 
-                            <div class="mb-4">
-                                <div class="small fw-semibold text-muted mb-2">FIFO Lots to be Adjusted (Oldest First)</div>
-                                <div class="table-responsive">
-                                    <table class="table table-sm table-bordered mb-0">
-                                        <thead class="table-light">
-                                            <tr>
-                                                <th>Stock Entry</th>
-                                                <th>Date</th>
-                                                <th class="text-end">Inward</th>
-                                                <th class="text-end">Outward</th>
-                                                <th class="text-end">Balance</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody id="adjLotsTableBody"></tbody>
-                                    </table>
-                                </div>
+                            <div class="table-responsive mb-4">
+                                <table id="adjBulkTable" class="table table-bordered table-hover align-middle mb-0 w-100" style="width: 100%;">
+                                    <thead class="table-light">
+                                        <tr>
+                                            <th style="width: 50px;">#</th>
+                                            <th>Art No</th>
+                                            <th style="width: 120px;">Width</th>
+                                            <th class="text-end" style="width: 180px;">Current System Closing</th>
+                                            <th style="width: 210px;">Target Physical Closing <span class="text-danger">*</span></th>
+                                            <th class="text-end" style="width: 170px;">Adjustment Difference</th>
+                                            <th class="text-center" style="width: 90px;">Lots</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="adjBulkTableBody"></tbody>
+                                </table>
                             </div>
 
-                            <div class="row g-3 align-items-end">
-                                <div class="col-md-5">
-                                    <label class="form-label fw-semibold">Reason <span class="text-danger">*</span></label>
-                                    <input type="text" class="form-control" id="adjReason" value="Physical Stock Audit">
+                            <div class="p-3 rounded bg-light border">
+                                <div class="row g-3 align-items-start">
+                                    <div class="col-md-5">
+                                        <label class="form-label fw-semibold">Reason <span class="text-danger">*</span></label>
+                                        <input type="text" class="form-control" id="adjReason" value="Physical Stock Audit">
+                                        <div class="invalid-feedback"></div>
+                                    </div>
+                                    <div class="col-md-4">
+                                        <label class="form-label fw-semibold">Approved By <span class="text-danger">*</span></label>
+                                        <input type="text" class="form-control bg-light" id="adjApprovedBy" value="{{ auth()->user()->name ?? 'Admin' }}" readonly>
+                                        <div class="invalid-feedback"></div>
+                                    </div>
+                                    <div class="col-md-3">
+                                        <label class="form-label d-none d-md-block">&nbsp;</label>
+                                        <button type="button" class="btn btn-success w-100" id="btnSubmitAdjustClosing" disabled>
+                                            <i class="ri ri-check-line me-1"></i> Save Adjustments (0)
+                                        </button>
+                                    </div>
                                 </div>
-                                <div class="col-md-4">
-                                    <label class="form-label fw-semibold">Approved By <span class="text-danger">*</span></label>
-                                    <input type="text" class="form-control" id="adjApprovedBy" value="{{ auth()->user()->name ?? 'Admin' }}">
-                                </div>
-                                <div class="col-md-3">
-                                    <button type="button" class="btn btn-success w-100" id="btnSubmitAdjustClosing" disabled>
-                                        <i class="ri ri-check-line me-1"></i> Save Adjustment
-                                    </button>
+                                <div class="small text-muted mt-2">
+                                    <i class="ri ri-information-line me-1"></i> Leave Target Physical Closing blank for Art Nos that do not need adjustment.
                                 </div>
                             </div>
                         </div>
@@ -119,133 +107,460 @@
         </div>
     </div>
 
+    <!-- FIFO Lots Modal -->
+    <div class="modal fade" id="adjLotsModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-centered">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="adjLotsModalTitle">FIFO Lots</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="table-responsive">
+                        <table class="table table-sm table-bordered mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Stock Entry</th>
+                                    <th>Date</th>
+                                    <th class="text-end">Inward</th>
+                                    <th class="text-end">Outward</th>
+                                    <th class="text-end">Balance</th>
+                                </tr>
+                            </thead>
+                            <tbody id="adjLotsModalBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <style>
+        #adjBulkTable_wrapper .dataTables_processing {
+            top: 62%;
+            z-index: 10;
+        }
+    </style>
     <script>
         document.addEventListener('DOMContentLoaded', function() {
-            let adjCurrentClosing = 0;
-            const adjArtNos = @json($artNos->values());
+            let adjDataTable = null;
+            let pendingTargets = {};
+            let currentPageRowsByKey = {};
+            let searchTimer = null;
+            let isExplicitCheck = false;
 
-            if ($.fn.autocomplete) {
-                $('#adjArtNo').autocomplete({
-                    source: function(request, response) {
-                        const term = (request.term || '').toLowerCase();
-                        const matches = $.grep(adjArtNos, function(item) {
-                            return String(item).toLowerCase().indexOf(term) !== -1;
-                        });
-                        response(matches.slice(0, 30));
+            function destroyAdjDataTable() {
+                if ($.fn.DataTable && $.fn.DataTable.isDataTable('#adjBulkTable')) {
+                    $('#adjBulkTable').DataTable().destroy();
+                }
+                adjDataTable = null;
+            }
+
+            if ($.fn.select2) {
+                $('#adjBrandId, #adjStyleId').each(function() {
+                    $(this).select2({
+                        width: '100%',
+                        allowClear: true,
+                        placeholder: $(this).data('placeholder') || 'Select'
+                    });
+                });
+            }
+
+            function clearAdjustFieldErrors() {
+                $('#adjReason, #adjApprovedBy')
+                    .removeClass('is-invalid')
+                    .siblings('.invalid-feedback')
+                    .text('');
+            }
+
+            $('#adjReason, #adjApprovedBy').on('input change', function() {
+                $(this).removeClass('is-invalid').siblings('.invalid-feedback').text('');
+            });
+
+            function escapeHtml(str) {
+                return String(str ?? '')
+                    .replace(/&/g, '&amp;')
+                    .replace(/</g, '&lt;')
+                    .replace(/>/g, '&gt;')
+                    .replace(/"/g, '&quot;');
+            }
+
+            function getRowKey(row) {
+                return row.row_key || ((row.art_no ?? '') + '::' + (row.fabric_width_id ?? ''));
+            }
+
+            function getPendingAdjustmentsCount() {
+                let count = 0;
+                Object.keys(pendingTargets).forEach(function(key) {
+                    const entry = pendingTargets[key];
+                    if (entry && entry.target_input !== '' && entry.target_input !== null && !isNaN(parseFloat(entry.target_input))) {
+                        const target = parseFloat(entry.target_input);
+                        if (target >= 0 && Math.abs(target - parseFloat(entry.current_closing || 0)) >= 0.005) {
+                            count++;
+                        }
+                    }
+                });
+                return count;
+            }
+
+            function updateSubmitButtonState() {
+                const count = getPendingAdjustmentsCount();
+                const $btn = $('#btnSubmitAdjustClosing');
+                $btn.prop('disabled', count === 0);
+                $btn.html(`<i class="ri ri-check-line me-1"></i> Save Adjustments (${count})`);
+            }
+
+            function formatDiff(currentClosing, targetVal) {
+                if (targetVal === '' || targetVal === null || isNaN(parseFloat(targetVal))) {
+                    return { text: '0.00', cls: 'text-muted' };
+                }
+                const diff = parseFloat(targetVal) - parseFloat(currentClosing || 0);
+                if (Math.abs(diff) < 0.005) {
+                    return { text: '0.00', cls: 'text-muted' };
+                }
+                return {
+                    text: (diff > 0 ? '+' : '') + diff.toFixed(2),
+                    cls: diff > 0 ? 'text-success fw-bold' : 'text-danger fw-bold'
+                };
+            }
+
+            function initAdjDataTable() {
+                if (adjDataTable) {
+                    adjDataTable.ajax.reload();
+                    return;
+                }
+
+                const $checkBtn = $('#btnFetchClosingSummary');
+
+                adjDataTable = $('#adjBulkTable').DataTable({
+                    processing: true,
+                    serverSide: true,
+                    paging: true,
+                    pageLength: 10,
+                    lengthMenu: [10, 25, 50, 100],
+                    lengthChange: true,
+                    searching: true,
+                    ordering: true,
+                    order: [],
+                    info: true,
+                    autoWidth: false,
+                    dom: 'lrtip',
+                    ajax: {
+                        url: "{{ route('stock_entries.fabric_bulk_closing_summary') }}",
+                        type: 'GET',
+                        data: function(d) {
+                            d.brand_id = $('#adjBrandId').val();
+                            d.style_id = $('#adjStyleId').val();
+                            d.fresh = isExplicitCheck ? 1 : 0;
+                        },
+                        beforeSend: function() {
+                            if (isExplicitCheck) {
+                                $checkBtn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1"></span> Checking...');
+                            }
+                        },
+                        dataSrc: function(json) {
+                            if (isExplicitCheck) {
+                                $checkBtn.prop('disabled', false).html('<i class="ri ri-search-line me-1"></i> Check');
+                                isExplicitCheck = false;
+                            }
+
+                            const totalAll = parseInt(json.total_all ?? 0, 10);
+                            if (totalAll === 0) {
+                                $('#adjSummarySection').hide();
+                                $('#adjFeedback').html('<div class="alert alert-info py-2 mb-0">No fabric stock items found for the selected Brand and Style.</div>');
+                                return [];
+                            }
+
+                            const shownCount = parseInt(json.recordsFiltered ?? 0, 10);
+                            $('#adjRowCountLabel').text(`${shownCount} Art No(s) shown (${totalAll} total)`);
+                            $('#adjSummarySection').show();
+                            setTimeout(function() {
+                                if (adjDataTable) {
+                                    adjDataTable.columns.adjust();
+                                }
+                            }, 0);
+
+                            currentPageRowsByKey = {};
+                            const rows = json.data || [];
+                            rows.forEach(function(r) {
+                                currentPageRowsByKey[getRowKey(r)] = r;
+                            });
+                            return rows;
+                        },
+                        error: function(xhr) {
+                            if (isExplicitCheck) {
+                                $checkBtn.prop('disabled', false).html('<i class="ri ri-search-line me-1"></i> Check');
+                                isExplicitCheck = false;
+                            }
+                            const msg = xhr.responseJSON?.message || 'Failed to fetch closing summary.';
+                            $('#adjFeedback').html(`<div class="alert alert-danger py-2 mb-0">${escapeHtml(msg)}</div>`);
+                            $('#adjSummarySection').hide();
+                        }
                     },
-                    minLength: 1,
-                    select: function(event, ui) {
-                        $('#adjArtNo').val(ui.item.value);
-                        $('#btnFetchClosingSummary').trigger('click');
-                        return false;
+                    columns: [
+                        {
+                            data: 'DT_RowIndex',
+                            name: 'DT_RowIndex',
+                            width: '50px',
+                            searchable: false
+                        },
+                        {
+                            data: 'art_no',
+                            name: 'art_no',
+                            className: 'fw-semibold',
+                            render: function(data) {
+                                return escapeHtml(data);
+                            }
+                        },
+                        {
+                            data: 'width',
+                            name: 'width',
+                            width: '120px',
+                            render: function(data) {
+                                return escapeHtml(data);
+                            }
+                        },
+                        {
+                            data: 'current_closing',
+                            name: 'current_closing',
+                            width: '180px',
+                            className: 'text-end fw-semibold',
+                            render: function(data) {
+                                return parseFloat(data || 0).toFixed(2);
+                            }
+                        },
+                        {
+                            data: null,
+                            width: '210px',
+                            orderable: false,
+                            searchable: false,
+                            render: function(data, type, row) {
+                                const key = getRowKey(row);
+                                const targetVal = pendingTargets[key] ? pendingTargets[key].target_input : '';
+                                return `<input type="number" step="0.01" min="0"
+                                    class="form-control form-control-sm text-end adj-row-target"
+                                    data-row-key="${escapeHtml(key)}"
+                                    value="${escapeHtml(targetVal)}"
+                                    placeholder="Leave blank to skip">`;
+                            }
+                        },
+                        {
+                            data: null,
+                            width: '170px',
+                            orderable: false,
+                            searchable: false,
+                            className: 'text-end adj-row-diff',
+                            render: function(data, type, row) {
+                                const key = getRowKey(row);
+                                const targetVal = pendingTargets[key] ? pendingTargets[key].target_input : '';
+                                const diff = formatDiff(row.current_closing, targetVal);
+                                return `<span class="${diff.cls}">${diff.text}</span>`;
+                            }
+                        },
+                        {
+                            data: null,
+                            width: '90px',
+                            orderable: false,
+                            searchable: false,
+                            className: 'text-center',
+                            render: function(data, type, row) {
+                                const key = getRowKey(row);
+                                return row.total_lots > 0
+                                    ? `<button type="button" class="btn btn-sm btn-outline-info btn-view-lots" data-row-key="${escapeHtml(key)}">${row.total_lots} Lot(s)</button>`
+                                    : `<span class="text-muted small">0</span>`;
+                            }
+                        }
+                    ],
+                    language: {
+                        processing: 'Loading items...',
+                        emptyTable: 'No matching Art Nos to display.',
+                        zeroRecords: 'No matching Art Nos to display.',
+                        info: 'Showing _START_ to _END_ of _TOTAL_ entries',
+                        infoEmpty: 'Showing 0 to 0 of 0 entries'
                     }
                 });
             }
 
-            function resetAdjustClosingForm() {
-                $('#adjBrandId').val('');
-                $('#adjStyleId').val('');
-                $('#adjFabricWidthId').val('');
-                $('#adjArtNo').val('');
-                $('#adjTargetClosing').val('');
-                $('#adjReason').val('Physical Stock Audit');
-                $('#adjCurrentClosingText').text('0.00');
-                $('#adjDiffText').text('0.00').removeClass('text-danger text-success');
-                $('#adjLotsTableBody').empty();
-                $('#adjSummarySection').hide();
-                $('#adjFeedback').empty();
-                $('#btnSubmitAdjustClosing').prop('disabled', true);
-            }
+            $(document).on('input', '.adj-row-target', function() {
+                const key = String($(this).data('row-key') ?? '');
+                const row = currentPageRowsByKey[key];
+                if (!row) return;
 
-            $('#btnFetchClosingSummary').on('click', function() {
-                const artNo = ($('#adjArtNo').val() || '').trim();
-                if (!artNo) {
-                    $('#adjFeedback').html('<div class="alert alert-warning py-2 mb-0">Please enter an Art No.</div>');
-                    return;
+                const rawVal = $(this).val();
+                if (rawVal === '') {
+                    delete pendingTargets[key];
+                } else {
+                    pendingTargets[key] = {
+                        art_no: row.art_no,
+                        fabric_width_id: row.fabric_width_id,
+                        width: row.width,
+                        current_closing: parseFloat(row.current_closing || 0),
+                        target_input: rawVal
+                    };
                 }
-                $('#adjFeedback').empty();
 
-                $.get("{{ route('stock_entries.fabric_closing_summary') }}", {
-                    brand_id: $('#adjBrandId').val(),
-                    style_id: $('#adjStyleId').val(),
-                    fabric_width_id: $('#adjFabricWidthId').val(),
-                    art_no: artNo
-                }).done(function(res) {
-                    const d = res.data || {};
-                    adjCurrentClosing = parseFloat(d.current_closing || 0);
-                    $('#adjCurrentClosingText').text(adjCurrentClosing.toFixed(2));
-                    $('#adjDiffText').text('0.00').removeClass('text-danger text-success');
+                const diff = formatDiff(row.current_closing, rawVal);
+                $(this).closest('tr').find('.adj-row-diff')
+                    .html(`<span class="${diff.cls}">${diff.text}</span>`);
 
-                    const $tbody = $('#adjLotsTableBody').empty();
-                    if (d.lots && d.lots.length > 0) {
-                        d.lots.forEach(l => {
-                            $tbody.append(`<tr>
-                                <td>${l.stock_entry_no}</td>
-                                <td>${l.stock_date}</td>
+                updateSubmitButtonState();
+            });
+
+            $(document).on('click', '.btn-view-lots', function() {
+                const key = String($(this).data('row-key') ?? '');
+                const row = currentPageRowsByKey[key];
+                if (!row) return;
+
+                $('#adjLotsModalTitle').text(`FIFO Lots — ${row.art_no} (Width: ${row.width})`);
+                const $body = $('#adjLotsModalBody').empty();
+
+                if (row.lots && row.lots.length > 0) {
+                    row.lots.forEach(function(l) {
+                        $body.append(`
+                            <tr>
+                                <td>${escapeHtml(l.stock_entry_no)}</td>
+                                <td>${escapeHtml(l.stock_date)}</td>
                                 <td class="text-end">${parseFloat(l.qty_in).toFixed(2)}</td>
                                 <td class="text-end">${parseFloat(l.qty_out).toFixed(2)}</td>
                                 <td class="text-end fw-bold">${parseFloat(l.balance).toFixed(2)}</td>
-                            </tr>`);
-                        });
-                    } else {
-                        $tbody.append('<tr><td colspan="5" class="text-center text-muted">No positive-balance lots found (excess will create a new adjustment entry).</td></tr>');
-                    }
-                    $('#adjSummarySection').show();
-                    $('#btnSubmitAdjustClosing').prop('disabled', false);
-                }).fail(function(xhr) {
-                    const msg = xhr.responseJSON?.message || 'Failed to fetch closing summary.';
-                    $('#adjFeedback').html(`<div class="alert alert-danger py-2 mb-0">${msg}</div>`);
-                });
+                            </tr>
+                        `);
+                    });
+                } else {
+                    $body.append('<tr><td colspan="5" class="text-center text-muted">No positive-balance lots found.</td></tr>');
+                }
+
+                const modalEl = document.getElementById('adjLotsModal');
+                if (window.bootstrap && bootstrap.Modal) {
+                    bootstrap.Modal.getOrCreateInstance(modalEl).show();
+                } else {
+                    $('#adjLotsModal').modal('show');
+                }
             });
 
-            $('#adjTargetClosing').on('input', function() {
-                const val = parseFloat($(this).val());
-                if (isNaN(val)) {
-                    $('#adjDiffText').text('0.00').removeClass('text-danger text-success');
+            $('#adjTableSearch').on('input', function() {
+                if (!adjDataTable) return;
+                const val = $(this).val();
+                clearTimeout(searchTimer);
+                searchTimer = setTimeout(function() {
+                    adjDataTable.search(val).draw();
+                }, 250);
+            });
+
+            $('#btnFetchClosingSummary').on('click', function() {
+                const brandId = $('#adjBrandId').val();
+                const styleId = $('#adjStyleId').val();
+
+                $('#adjFeedback').empty();
+                clearAdjustFieldErrors();
+
+                if (!brandId || !styleId) {
+                    $('#adjFeedback').html('<div class="alert alert-warning py-2 mb-0">Please select both Brand and Style before checking.</div>');
                     return;
                 }
-                const diff = val - adjCurrentClosing;
-                const sign = diff > 0 ? '+' : '';
-                $('#adjDiffText')
-                    .text(sign + diff.toFixed(2))
-                    .toggleClass('text-danger', diff < 0)
-                    .toggleClass('text-success', diff > 0);
+
+                pendingTargets = {};
+                currentPageRowsByKey = {};
+                isExplicitCheck = true;
+                $('#adjTableSearch').val('');
+                updateSubmitButtonState();
+
+                if (adjDataTable) {
+                    adjDataTable.search('');
+                }
+                initAdjDataTable();
+            });
+
+            $('#btnResetAdjustClosing').on('click', function() {
+                $('#adjBrandId').val('').trigger('change');
+                $('#adjStyleId').val('').trigger('change');
+                $('#adjFeedback').empty();
+                $('#adjPageAlert').empty();
+                clearAdjustFieldErrors();
+
+                pendingTargets = {};
+                currentPageRowsByKey = {};
+                isExplicitCheck = false;
+                $('#adjTableSearch').val('');
+                $('#adjReason').val('Physical Stock Audit');
+                updateSubmitButtonState();
+
+                destroyAdjDataTable();
+                $('#adjBulkTableBody').empty();
+                $('#adjSummarySection').hide();
             });
 
             $('#btnSubmitAdjustClosing').on('click', function() {
                 const $btn = $(this);
-                const target = $('#adjTargetClosing').val();
-                const reason = $('#adjReason').val().trim();
-                const approvedBy = $('#adjApprovedBy').val().trim();
+                const reason = ($('#adjReason').val() || '').trim();
+                const approvedBy = ($('#adjApprovedBy').val() || '').trim();
 
-                if (target === '' || !reason || !approvedBy) {
-                    $('#adjFeedback').html('<div class="alert alert-warning py-2 mb-0">Please fill Target Closing, Reason, and Approved By.</div>');
+                clearAdjustFieldErrors();
+                $('#adjFeedback').empty();
+
+                const itemsToAdjust = [];
+                Object.keys(pendingTargets).forEach(function(key) {
+                    const row = pendingTargets[key];
+                    if (row && row.target_input !== '' && row.target_input !== null && !isNaN(parseFloat(row.target_input))) {
+                        const target = parseFloat(row.target_input);
+                        if (target >= 0 && Math.abs(target - parseFloat(row.current_closing || 0)) >= 0.005) {
+                            itemsToAdjust.push({
+                                art_no: row.art_no,
+                                fabric_width_id: row.fabric_width_id,
+                                width: row.width,
+                                target_closing: target.toFixed(2)
+                            });
+                        }
+                    }
+                });
+
+                if (itemsToAdjust.length === 0) {
+                    $('#adjFeedback').html('<div class="alert alert-warning py-2 mb-0">Please enter a Target Physical Closing different from Current System Closing for at least one Art No.</div>');
                     return;
                 }
 
+                let isRedirecting = false;
                 $btn.prop('disabled', true).text('Saving...');
-                $.post("{{ route('stock_entries.fabric_adjust_closing') }}", {
+
+                $.post("{{ route('stock_entries.fabric_adjust_closing_bulk') }}", {
                     _token: "{{ csrf_token() }}",
                     brand_id: $('#adjBrandId').val(),
                     style_id: $('#adjStyleId').val(),
-                    fabric_width_id: $('#adjFabricWidthId').val(),
-                    art_no: ($('#adjArtNo').val() || '').trim(),
-                    target_closing: target,
                     reason: reason,
-                    approved_by: approvedBy
+                    approved_by: approvedBy,
+                    items: itemsToAdjust
                 }).done(function(res) {
-                    resetAdjustClosingForm();
-                    $('#adjPageAlert').html(`
-                        <div class="alert alert-success alert-dismissible fade show" role="alert">
-                            <i class="ri ri-checkbox-circle-line me-1"></i> ${res.message}
-                            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
-                        </div>
-                    `);
+                    isRedirecting = true;
+                    $btn.prop('disabled', true).text('Redirecting...');
+                    window.location.replace(res.redirect_url || "{{ route('stock_entries.adjustment_logs') }}");
                 }).fail(function(xhr) {
-                    const msg = xhr.responseJSON?.message || 'Adjustment failed.';
-                    $('#adjFeedback').html(`<div class="alert alert-danger py-2 mb-0">${msg}</div>`);
+                    const errors = xhr.responseJSON?.errors;
+                    if (xhr.status === 422 && errors) {
+                        const fieldMap = {
+                            reason: '#adjReason',
+                            approved_by: '#adjApprovedBy'
+                        };
+                        let shownOnField = false;
+                        $.each(errors, function(field, messages) {
+                            const selector = fieldMap[field];
+                            const errMsg = Array.isArray(messages) ? messages[0] : messages;
+                            if (selector && $(selector).length) {
+                                $(selector).addClass('is-invalid').siblings('.invalid-feedback').text(errMsg);
+                                shownOnField = true;
+                            }
+                        });
+                        if (!shownOnField) {
+                            const msg = xhr.responseJSON?.message || 'Validation failed.';
+                            $('#adjFeedback').html(`<div class="alert alert-danger py-2 mb-0">${escapeHtml(msg)}</div>`);
+                        }
+                    } else {
+                        const msg = xhr.responseJSON?.message || 'Adjustment failed.';
+                        $('#adjFeedback').html(`<div class="alert alert-danger py-2 mb-0">${escapeHtml(msg)}</div>`);
+                    }
                 }).always(function() {
-                    $btn.prop('disabled', false).html('<i class="ri ri-check-line me-1"></i> Save Adjustment');
+                    if (!isRedirecting) {
+                        updateSubmitButtonState();
+                    }
                 });
             });
         });

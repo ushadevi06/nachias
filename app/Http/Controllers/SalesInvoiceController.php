@@ -1510,7 +1510,7 @@ class SalesInvoiceController extends Controller
             $brandCodeUpper = strtoupper(trim($selectedBrand->code ?? ''));
 
             $mergeRules = [
-                ['match_names' => ['CASINO FORMAL'], 'match_codes' => ['CF'], 'extra_names' => ['CASINO FORMAL CORE'], 'extra_codes' => ['CFC']],
+                ['match_names' => ['CASINO FORMAL'], 'match_codes' => ['CF'], 'extra_names' => ['CASINO FORMAL CORE', 'CASINO DHOTI SHIRT'], 'extra_codes' => ['CFC', 'CDC']],
                 ['match_names' => ['CASINO BRAVO'], 'match_codes' => ['CB'], 'extra_names' => ['CASINO BRAVO CORE', 'CASINO GOLD'], 'extra_codes' => ['CBC', 'CG']],
                 ['match_names' => ['CASINO CORE'], 'match_codes' => ['CC'], 'extra_names' => ['CASINO DHOTI SHIRT'], 'extra_codes' => ['CDC']],
             ];

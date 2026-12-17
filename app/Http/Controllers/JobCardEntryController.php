@@ -1825,7 +1825,14 @@ class JobCardEntryController extends Controller
                 });
         });
 
-        return round(floatval($query->sum(DB::raw('qty_in - COALESCE(qty_out, 0)'))), 2);
+        $items = $query->select('id', 'qty_in', 'qty_out')->get();
+        $priorShortages = \App\Services\FabricStockAdjustmentService::getPriorShortagesByStockItemIds($items->pluck('id')->all());
+        $total = $items->sum(function ($it) use ($priorShortages) {
+            $shortage = (float) ($priorShortages[$it->id] ?? 0.0);
+            return max(0, round((float) $it->qty_in - (float) ($it->qty_out ?? 0) - $shortage, 2));
+        });
+
+        return round(floatval($total), 2);
     }
 
     /**
@@ -3123,7 +3130,10 @@ class JobCardEntryController extends Controller
                     });
             });
 
-        $entries = $entries->orderBy('id', 'desc')->limit(30)->get();
+        $entries = $entries->where('entry_type', '!=', 'Stock Adjustment')->orderBy('id', 'desc')->limit(30)->get();
+
+        $allItemIds = $entries->flatMap(fn ($e) => $e->stockEntryItems->pluck('id'))->all();
+        $priorShortages = \App\Services\FabricStockAdjustmentService::getPriorShortagesByStockItemIds($allItemIds);
 
         $results = [];
         foreach ($entries as $entry) {
@@ -3164,7 +3174,8 @@ class JobCardEntryController extends Controller
                         'uom' => $item->uom->uom_code ?? '',
                     ];
                 }
-                $materialGroups[$groupKey]['net_qty'] += ($item->qty_in - ($item->qty_out ?? 0));
+                $shortage = (float) ($priorShortages[$item->id] ?? 0.0);
+                $materialGroups[$groupKey]['net_qty'] += max(0, (float) $item->qty_in - (float) ($item->qty_out ?? 0) - $shortage);
             }
 
             foreach ($materialGroups as $key => $group) {
@@ -3347,13 +3358,15 @@ class JobCardEntryController extends Controller
             });
 
             $stockCandidates = $candQuery->orderBy('id', 'asc')->get();
+            $priorShortages = \App\Services\FabricStockAdjustmentService::getPriorShortagesByStockItemIds($stockCandidates->pluck('id')->all());
 
             foreach ($stockCandidates as $stockItem) {
                 if ($remainingToDeduct <= 0) {
                     break;
                 }
 
-                $available = $stockItem->qty_in - (float) ($stockItem->qty_out ?? 0);
+                $shortage = (float) ($priorShortages[$stockItem->id] ?? 0.0);
+                $available = max(0, round((float) $stockItem->qty_in - (float) ($stockItem->qty_out ?? 0) - $shortage, 4));
                 if ($available <= 0) {
                     continue;
                 }
@@ -3524,8 +3537,9 @@ class JobCardEntryController extends Controller
         $finalKeys = array_values(array_unique(array_merge($allKeys, $savedKeys)));
 
         $groupedItems = $filteredItems->groupBy('composite_key');
+        $priorShortages = \App\Services\FabricStockAdjustmentService::getPriorShortagesByStockItemIds($filteredItems->pluck('id')->all());
 
-        $artData = collect($finalKeys)->map(function ($artNo) use ($groupedItems, $issuedQtys, $savedFabricDetails) {
+        $artData = collect($finalKeys)->map(function ($artNo) use ($groupedItems, $issuedQtys, $savedFabricDetails, $priorShortages) {
             $items = $groupedItems->get($artNo) ?? collect();
             $firstItem = $items->first();
 
@@ -3538,8 +3552,9 @@ class JobCardEntryController extends Controller
             } elseif ($rawMaterial && $rawMaterial->uom) {
                 $uomCode = $rawMaterial->uom->uom_code;
             }
-            $netQty = $items->sum(function ($item) {
-                return ($item->qty_in ?? 0) - ($item->qty_out ?? 0);
+            $netQty = $items->sum(function ($item) use ($priorShortages) {
+                $shortage = (float) ($priorShortages[$item->id] ?? 0.0);
+                return max(0, (float) ($item->qty_in ?? 0) - (float) ($item->qty_out ?? 0) - $shortage);
             });
 
             $alreadyIssued = (float) ($issuedQtys[$artNo] ?? 0);
@@ -3603,15 +3618,19 @@ class JobCardEntryController extends Controller
                 $rawMaterial = $firstItem->purchaseInvoiceItem->rawMaterial ?? null;
                 $catId = $rawMaterial ? $rawMaterial->store_category_id : 1;
 
+                $grnStockItems = $items->filter(function ($item) {
+                    return $item->stockEntryItems->isNotEmpty();
+                })->flatMap(function ($item) {
+                    return $item->stockEntryItems;
+                });
+                $grnPriorShortages = \App\Services\FabricStockAdjustmentService::getPriorShortagesByStockItemIds($grnStockItems->pluck('id')->all());
+
                 return [
                     'art_no' => $artNo,
                     'art_name' => $firstItem->purchaseInvoiceItem->rawMaterial->name ?? ($firstItem->fabricType->name ?? null),
-                    'mtr' => $items->filter(function ($item) {
-                        return $item->stockEntryItems->isNotEmpty();
-                    })->flatMap(function ($item) {
-                        return $item->stockEntryItems;
-                    })->sum(function ($stockItem) {
-                        return $stockItem->qty_in - ($stockItem->qty_out ?? 0);
+                    'mtr' => $grnStockItems->sum(function ($stockItem) use ($grnPriorShortages) {
+                        $shortage = (float) ($grnPriorShortages[$stockItem->id] ?? 0.0);
+                        return max(0, (float) $stockItem->qty_in - (float) ($stockItem->qty_out ?? 0) - $shortage);
                     }),
                     'uom_code' => $uom,
                     'store_category_id' => $catId,

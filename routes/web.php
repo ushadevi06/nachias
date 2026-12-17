@@ -537,9 +537,12 @@ Route::middleware(['auth.admin', 'auth.session', 'role.active', 'employee.active
     Route::match(['get', 'post'], 'stock_entries/add/{id?}', [StockEntryController::class, 'add']);
     Route::post('stock_entries/quick-adjustment', [StockEntryController::class, 'quickAdjustment'])->name('stock_entries.quick_adjustment');
     Route::get('stock_entries/adjustment-logs/{id?}', [StockEntryController::class, 'adjustmentLogs'])->name('stock_entries.adjustment_logs');
+    Route::get('stock_entries/adjustment-logs/view/{id}', [StockEntryController::class, 'adjustmentLogView'])->name('stock_entries.adjustment_log_view');
     Route::get('stock_entries/fabric-adjust-closing', [StockEntryController::class, 'adjustFabricClosingPage'])->name('stock_entries.fabric_adjust_closing_page');
     Route::get('stock_entries/fabric-closing-summary', [StockEntryController::class, 'getFabricClosingSummary'])->name('stock_entries.fabric_closing_summary');
+    Route::get('stock_entries/fabric-bulk-closing-summary', [StockEntryController::class, 'getFabricBulkClosingSummary'])->name('stock_entries.fabric_bulk_closing_summary');
     Route::post('stock_entries/fabric-adjust-closing', [StockEntryController::class, 'adjustFabricClosing'])->name('stock_entries.fabric_adjust_closing');
+    Route::post('stock_entries/fabric-adjust-closing-bulk', [StockEntryController::class, 'adjustFabricClosingBulk'])->name('stock_entries.fabric_adjust_closing_bulk');
     Route::get('stock_entries/view/{id}/{entry_type?}', [StockEntryController::class, 'view']);
     Route::post('stock_entries/import-raw-materials', [StockEntryController::class, 'importRawMaterials']);
     Route::post('stock_entries/import-finished-goods', [StockEntryController::class, 'importFinishedGoods']);

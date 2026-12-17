@@ -13,6 +13,20 @@
         min-width: 220px;
         text-align: center;
     }
+
+    #stockLevel1Container,
+    #stockLevel2Container .table-responsive {
+        max-height: 70vh;
+        overflow: auto;
+    }
+
+    #stockLevel1Container table thead th,
+    #stockStylesTable thead th {
+        position: sticky;
+        top: 0;
+        z-index: 10;
+        background-color: #f1f5f9;
+    }
 </style>
 
 <!-- Breadcrumb Bar for Drilldown -->
@@ -303,6 +317,7 @@
                 const dtStyles = $('#stockStylesTable').DataTable({
                     data: items,
                     autoWidth: false,
+                    search: { smart: false },
                     columns: [
                         { data: 'style', className: 'fw-bold ps-4 text-dark', width: '70%' },
                         { data: 'total_qty', className: 'text-center fw-semibold pe-4', width: '30%' }
@@ -351,7 +366,9 @@
             processing: true,
             autoWidth: false,
             scrollX: true,
+            scrollY: '65vh',
             scrollCollapse: true,
+            search: { smart: false },
             ajax: {
                 url: window.location.pathname,
                 type: 'GET',
@@ -395,7 +412,7 @@
                 { data: 'inward_qty', className: 'text-end text-success fw-semibold' },
                 { data: 'inward_value', className: 'text-end text-success fw-semibold' },
                 { data: 'outward_doc_type' },
-                { data: 'outward_doc_number', className: 'fw-semibold text-danger' },
+                { data: 'outward_doc_number', className: 'fw-semibold text-danger text-nowrap' },
                 { data: 'outward_date', className: 'text-center' },
                 { data: 'outward_qty', className: 'text-end text-danger fw-semibold' },
                 { data: 'outward_value', className: 'text-end text-danger fw-semibold' },
@@ -466,7 +483,9 @@
                     data: items,
                     autoWidth: false,
                     scrollX: true,
+                    scrollY: '65vh',
                     scrollCollapse: true,
+                    search: { smart: false },
                     columns: [
                         { data: 'sno', className: 'text-center' },
                         { data: 'description', className: 'fw-bold text-dark' },

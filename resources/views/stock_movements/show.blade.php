@@ -28,12 +28,20 @@
 
     <div class="card shadow-sm border-0 mb-4">
         <div class="card-body">
+            @php
+                $brandDisplay = $movement->brand->brand_name
+                    ?? ($movement->items->pluck('brand.brand_name')->filter()->unique()->implode(', ') ?: 'All / Multiple');
+            @endphp
             <div class="row g-3">
+                <div class="col-md-3">
+                    <small class="text-muted d-block">Brand</small>
+                    <strong>{{ $brandDisplay }}</strong>
+                </div>
                 <div class="col-md-3">
                     <small class="text-muted d-block">From → To Store Type</small>
                     <strong>{{ $movement->fromStoreType->store_type_name ?? '-' }} → {{ $movement->toStoreType->store_type_name ?? '-' }}</strong>
                 </div>
-                <div class="col-md-3">
+                <div class="col-md-2">
                     <small class="text-muted d-block">Warehouse</small>
                     <strong>{{ $movement->warehouse->warehouse_name ?? 'All / Multiple' }}</strong>
                 </div>
@@ -45,12 +53,12 @@
                     <small class="text-muted d-block">Total Moved Qty</small>
                     <strong class="text-primary">{{ rtrim(rtrim(number_format((float) $movement->total_qty, 2, '.', ''), '0'), '.') }} Pcs</strong>
                 </div>
-                <div class="col-md-2">
+                <div class="col-md-3">
                     <small class="text-muted d-block">Created By</small>
                     <strong>{{ $movement->createdBy->name ?? '-' }}</strong>
                 </div>
                 @if($movement->remarks)
-                    <div class="col-12">
+                    <div class="col-md-9">
                         <small class="text-muted d-block">Remarks</small>
                         <span>{{ $movement->remarks }}</span>
                     </div>

@@ -3,35 +3,40 @@
 @section('content')
 <div class="container-xxl section-padding">
     <div class="row">
-        <div class="col-12 text-end mb-3">
-            <a href="{{ url('/stock_entries') }}" class="btn btn-outline-secondary">
-                <i class="ri ri-arrow-left-line back-arrow"></i> Back
-            </a>
+        <div class="col-12 d-flex justify-content-between align-items-center mb-3">
+            <h4 class="mb-0">Stock Adjustment Logs</h4>
+            <div class="d-flex gap-2">
+                <a href="{{ url('/stock_entries') }}" class="btn btn-outline-secondary">
+                    <i class="ri ri-arrow-left-line back-arrow"></i> Back
+                </a>
+                @if(auth()->id() == 1 || auth()->user()->can('create stock-entry-raw-materials'))
+                    <a href="{{ route('stock_entries.fabric_adjust_closing_page') }}" class="btn btn-primary">
+                        <i class="menu-icon icon-base ri ri-add-circle-line"></i> Add Adjustment
+                    </a>
+                @endif
+            </div>
         </div>
     </div>
 
+    @include('flash_messages')
+
     <div class="row">
         <div class="col-lg-12">
-            <div class="table-header-box">
-                <h4>Stock Adjustment Logs</h4>
-            </div>
-            
             <div class="card">
                 <div class="card-body">
-                    <div class="card-datatable table-responsive text-nowrap">
-                        <table class="table table-hover table-striped datatables-logs">
+                    <div class="card-datatable table-responsive">
+                        <table class="table table-hover datatables-logs w-100">
                             <thead>
                                 <tr>
                                     <th>#</th>
+                                    <th>Adjustment No</th>
                                     <th>Date & Time</th>
-                                    <th>Adj. No</th>
-                                    <th>Stock Entry</th>
-                                    <th>Material</th>
-                                    <th>Prev. Stock</th>
-                                    <th>Added Qty</th>
-                                    <th>New Stock</th>
+                                    <th>Brand</th>
+                                    <th>Style</th>
+                                    <th>Created By</th>
                                     <th>Approved By</th>
                                     <th>Reason</th>
+                                    <th>Actions</th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -39,32 +44,30 @@
                                 @foreach($logs as $index => $log)
                                 <tr>
                                     <td>{{ $index + 1 }}</td>
-                                    <td>
+                                    <td><span class="badge bg-label-primary">{{ preg_replace('/(-A\d+)?(-L\d+)?$/', '', $log->adjustment_no) }}</span></td>
+                                    <td data-order="{{ $log->created_at->timestamp }}">
                                         <span class="fw-medium">{{ $log->created_at->format('d-m-Y') }}</span><br>
                                         <small class="text-muted">{{ $log->created_at->format('h:i A') }}</small>
                                     </td>
-                                    <td><span class="badge bg-label-primary">{{ $log->adjustment_no }}</span></td>
-                                    <td>
-                                        <a href="{{ url('stock_entries/view/' . ($log->stockEntryItem->stock_entry_id ?? '')) }}" class="fw-medium">
-                                            {{ $log->stockEntryItem->stockEntry->stock_entry_no ?? '-' }}
-                                        </a>
-                                    </td>
-                                    <td>
-                                        {{ $log->rawMaterial->name ?? '-' }}<br>
-                                        <small class="text-muted">{{ $log->rawMaterial->code ?? '' }}</small>
-                                    </td>
-                                    <td>{{ number_format($log->previous_stock, 2) }}</td>
-                                    <td><span class="text-success fw-bold">+{{ number_format($log->qty, 2) }}</span></td>
-                                    <td>{{ number_format($log->new_stock, 2) }}</td>
+                                    <td>{{ $log->stockEntryItem->brand->brand_name ?? '-' }}</td>
+                                    <td>{{ $log->stockEntryItem->style->style_name ?? '-' }}</td>
+                                    <td>{{ $log->creator->name ?? '-' }}</td>
                                     <td>{{ $log->approved_by }}</td>
                                     <td>
-                                        <span class="text-wrap d-inline-block" style="max-width: 250px;">{{ $log->reason }}</span>
+                                        <span class="text-wrap d-inline-block" style="max-width: 240px;">{{ $log->reason }}</span>
+                                    </td>
+                                    <td>
+                                        <div class="button-box">
+                                            <a href="{{ route('stock_entries.adjustment_log_view', $log->id) }}" class="btn btn-view" title="View Details">
+                                                <i class="icon-base ri ri-eye-line"></i>
+                                            </a>
+                                        </div>
                                     </td>
                                 </tr>
                                 @endforeach
                                 @else
                                 <tr>
-                                    <td colspan="10" class="text-center py-4">
+                                    <td colspan="9" class="text-center py-4">
                                         <div class="empty-state">
                                             <i class="ri-history-line ri-48px text-muted mb-3 d-block"></i>
                                             <p class="mb-0">No adjustment logs found.</p>
@@ -87,16 +90,22 @@
     $(function() {
         const $table = $('.datatables-logs');
         const hasData = $table.find('tbody tr').length > 0 && !$table.find('tbody tr td[colspan]').length;
-        
+
         if (hasData) {
-            $table.DataTable({
-                responsive: true,
-                serverSide: false, 
-                ajax: null,     
+            const dt = $table.DataTable({
+                responsive: false,
+                scrollX: false,
+                autoWidth: false,
+                serverSide: false,
+                ajax: null,
                 paging: true,
                 searching: true,
-                order: [[1, 'desc']],
+                order: [[2, 'desc']],
                 pageLength: 25,
+                columnDefs: [
+                    { targets: 0, orderable: false, searchable: false },
+                    { targets: -1, orderable: false, searchable: false }
+                ],
                 buttons: [
                     {
                         extend: 'collection',
@@ -122,6 +131,16 @@
                     }
                 ]
             });
+
+            const updateRowNumbers = function() {
+                let i = 1;
+                dt.cells(null, 0, { search: 'applied', order: 'applied' }).every(function() {
+                    this.data(i++);
+                });
+            };
+            dt.on('order.dt search.dt', updateRowNumbers);
+            updateRowNumbers();
+
             $('div.head-label').html('<h6 class="mb-0">History of Adjustments</h6>');
         } else {
             console.log('No adjustment logs found - DataTable not initialized');
@@ -134,6 +153,12 @@
     }
     .badge {
         text-transform: none;
+    }
+    .card-datatable.table-responsive {
+        overflow-x: visible;
+    }
+    table.datatables-logs {
+        width: 100% !important;
     }
 </style>
 @endsection

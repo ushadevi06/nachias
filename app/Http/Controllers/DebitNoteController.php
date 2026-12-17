@@ -176,7 +176,7 @@ class DebitNoteController extends Controller
                 'stock_entry_id' => 'nullable',
                 'supplier_id' => 'required|exists:suppliers,id',
                 'reason' => 'required|string|min:5|max:255',
-                'items' => 'required|array|min:1',
+                'items' => 'nullable|array',
                 'items.*.quantity' => 'required_if:items.*.selected,1|numeric|gt:0',
                 'sub_total' => 'required|numeric|min:0',
                 'discount_percent' => 'nullable|numeric|min:0|max:100',
@@ -266,11 +266,9 @@ class DebitNoteController extends Controller
             }
 
             $itemErrors = [];
-            $hasSelectedItem = false;
             if ($request->has('items') && is_array($request->items)) {
                 foreach ($request->items as $index => $item) {
                     if (isset($item['selected']) && $item['selected'] == '1') {
-                        $hasSelectedItem = true;
                         $qty = floatval($item['quantity'] ?? 0);
                         if ($qty <= 0) {
                             $itemErrors["items.$index.quantity"] = "Quantity must be greater than 0.";
@@ -295,16 +293,17 @@ class DebitNoteController extends Controller
                         } elseif (!empty($item['stock_entry_item_id'])) {
                             $dbStockItem = \App\Models\StockEntryItem::find($item['stock_entry_item_id']);
                             if ($dbStockItem) {
-                                $currentStock = floatval($dbStockItem->qty_in - $dbStockItem->qty_out);
-                                // If editing an already approved DN, add back this DN's existing item qty to available
-                                if ($id && $debitNote && $debitNote->status === 'Approved') {
+                                $priorShortages = \App\Services\FabricStockAdjustmentService::getPriorShortagesByStockItemIds([$dbStockItem->id]);
+                                $currentStock = floatval($dbStockItem->qty_in - $dbStockItem->qty_out - ($priorShortages[$dbStockItem->id] ?? 0.0));
+                                // Stock is deducted whenever DN is active (not Cancelled), so add back existing qty when editing
+                                if ($id && $debitNote && $debitNote->status !== 'Cancelled') {
                                     $existingItemQty = floatval(\App\Models\DebitNoteItem::where('debit_note_id', $id)
                                         ->where('stock_entry_item_id', $item['stock_entry_item_id'])
                                         ->value('quantity') ?? 0);
                                     $currentStock += $existingItemQty;
                                 }
 
-                                $availableQty = max(0, $currentStock);
+                                $availableQty = max(0, round($currentStock, 2));
                                 if ($availableQty > 0 && $qty > $availableQty) {
                                     $itemErrors["items.$index.quantity"] = "Quantity exceeds available stock quantity ($availableQty).";
                                 }
@@ -312,10 +311,6 @@ class DebitNoteController extends Controller
                         }
                     }
                 }
-            }
-
-            if (!$hasSelectedItem) {
-                $itemErrors['items'] = "Please select at least one item.";
             }
 
             if (!empty($itemErrors)) {
@@ -390,14 +385,9 @@ class DebitNoteController extends Controller
                 ];
 
                 if ($id) {
-                    // If previously approved, revert old stock deductions first
-                    if ($debitNote->status === 'Approved') {
-                        foreach ($debitNote->items as $oldItem) {
-                            if (!empty($oldItem->stock_entry_item_id)) {
-                                StockEntryItem::where('id', $oldItem->stock_entry_item_id)
-                                    ->decrement('qty_out', (float)$oldItem->quantity);
-                            }
-                        }
+                    // Revert old stock deductions if the existing Debit Note was active (not Cancelled)
+                    if ($debitNote->status !== 'Cancelled') {
+                        $this->adjustStockOut($debitNote->items, false);
                     }
 
                     $debitNote->update($debitNoteData);
@@ -412,7 +402,7 @@ class DebitNoteController extends Controller
                     addLog('create', 'Debit Note', 'debit_notes', $debitNote->id, null, $debitNoteData);
                 }
 
-                foreach ($request->items as $item) {
+                foreach (($request->items ?? []) as $item) {
                     if (isset($item['selected']) && $item['selected'] == '1') {
                         $stkEntryItemId = $item['stock_entry_item_id'] ?? null;
                         $itemQty = floatval($item['quantity'] ?? 0);
@@ -428,8 +418,8 @@ class DebitNoteController extends Controller
                             'amount' => $item['amount'],
                         ]);
 
-                        // Deduct stock if Debit Note is Approved
-                        if ($newStatus === 'Approved' && !empty($stkEntryItemId) && $itemQty > 0) {
+                        // Deduct stock immediately when Debit Note is issued/active (any status except Cancelled)
+                        if ($newStatus !== 'Cancelled' && !empty($stkEntryItemId) && $itemQty > 0) {
                             StockEntryItem::where('id', $stkEntryItemId)->increment('qty_out', $itemQty);
                         }
                     }
@@ -590,8 +580,13 @@ class DebitNoteController extends Controller
         $supplier = $stockEntry->grnEntry?->supplier ?? null;
         $purchaseInvoice = $stockEntry->grnEntry?->purchaseInvoice ?? null;
 
-        $items = collect($stockEntry->stockEntryItems)->map(function ($item) {
-            $availableQty = max(0, floatval($item->qty_in - $item->qty_out));
+        $priorShortages = \App\Services\FabricStockAdjustmentService::getPriorShortagesByStockItemIds(
+            $stockEntry->stockEntryItems->pluck('id')->all()
+        );
+
+        $items = collect($stockEntry->stockEntryItems)->map(function ($item) use ($priorShortages) {
+            $shortage = (float) ($priorShortages[$item->id] ?? 0.0);
+            $availableQty = max(0, round(floatval($item->qty_in - $item->qty_out - $shortage), 2));
             $rate = floatval($item->price ?? 0);
             $categoryName = $item->rawMaterial?->storeCategory?->store_category_name ?? '-';
             $artNo = $item->art_no ?? '-';
@@ -631,6 +626,7 @@ class DebitNoteController extends Controller
     public function searchStockItems(Request $request)
     {
         $term = trim($request->get('term', $request->get('q', '')));
+        $includeOpenStock = filter_var($request->get('include_open_stock', false), FILTER_VALIDATE_BOOLEAN);
 
         $query = \App\Models\StockEntryItem::with([
             'rawMaterial.storeCategory',
@@ -650,13 +646,19 @@ class DebitNoteController extends Controller
 
         if ($request->has('supplier_id') && !empty($request->supplier_id)) {
             $supplierId = $request->supplier_id;
-            $query->where(function ($sq) use ($supplierId) {
+            $query->where(function ($sq) use ($supplierId, $includeOpenStock) {
                 $sq->whereHas('stockEntry.grnEntry', function ($q) use ($supplierId) {
                     $q->where('supplier_id', $supplierId)
                       ->orWhereHas('purchaseInvoice', function ($pi) use ($supplierId) {
                           $pi->where('supplier_id', $supplierId);
                       });
                 });
+
+                if ($includeOpenStock) {
+                    $sq->orWhereHas('stockEntry', function ($q) {
+                        $q->whereNull('grn_entry_id');
+                    });
+                }
             });
         }
 
@@ -679,11 +681,13 @@ class DebitNoteController extends Controller
         }
 
         $items = $query->orderBy('id', 'desc')->limit(30)->get();
+        $priorShortages = \App\Services\FabricStockAdjustmentService::getPriorShortagesByStockItemIds($items->pluck('id')->all());
 
         $results = [];
         foreach ($items as $item) {
-            $currentStock = floatval($item->qty_in - $item->qty_out);
-            $availableQty = max(0, $currentStock);
+            $shortage = (float) ($priorShortages[$item->id] ?? 0.0);
+            $currentStock = floatval($item->qty_in - $item->qty_out - $shortage);
+            $availableQty = max(0, round($currentStock, 2));
 
             if ($availableQty <= 0) {
                 continue;
@@ -696,6 +700,8 @@ class DebitNoteController extends Controller
             $uomId = $item->uom_id ?: ($item->rawMaterial?->uom_id ?: ($item->item?->uom_id ?? null));
             $rate = floatval($item->price ?? 0);
             $stockEntryNo = $item->stockEntry?->stock_entry_no ?: ('STK-' . $item->stock_entry_id);
+            $isOpeningStock = empty($item->stockEntry?->grn_entry_id);
+            $stockDate = $item->stockEntry?->stock_date ? $item->stockEntry->stock_date->format('d-m-Y') : '';
 
             $supplier = $item->stockEntry?->grnEntry?->supplier ?? null;
             $purchaseInvoice = $item->stockEntry?->grnEntry?->purchaseInvoice ?? null;
@@ -734,6 +740,8 @@ class DebitNoteController extends Controller
                 'amount' => round($availableQty * $rate, 2),
                 'supplier_id' => $supplierId,
                 'supplier_name' => $supplierName,
+                'is_opening_stock' => $isOpeningStock,
+                'stock_date' => $stockDate,
                 'label' => $label,
                 'value' => $rawMatName . ($artNo != '-' ? ' (' . $artNo . ')' : '')
             ];
@@ -757,12 +765,8 @@ class DebitNoteController extends Controller
             return unauthorizedRedirect();
         }
         $debitNote = DebitNote::with('items')->findOrFail($id);
-        if ($debitNote->status === 'Approved') {
-            foreach ($debitNote->items as $itm) {
-                if (!empty($itm->stock_entry_item_id) && $itm->quantity > 0) {
-                    StockEntryItem::where('id', $itm->stock_entry_item_id)->decrement('qty_out', (float)$itm->quantity);
-                }
-            }
+        if ($debitNote->status !== 'Cancelled') {
+            $this->adjustStockOut($debitNote->items, false);
         }
         $debitNote->delete();
         return redirect('debit_notes')->with('success', 'Debit Note deleted successfully');
@@ -855,19 +859,30 @@ class DebitNoteController extends Controller
         $oldStatus = $debitNote->status;
         $newStatus = $request->status;
 
-        // Stock qty_out handling on status change
-        if ($oldStatus !== 'Approved' && $newStatus === 'Approved') {
+        // Stock is deducted on issue (any status except Cancelled); Approval does not deduct again.
+        $wasDeducted = $oldStatus !== 'Cancelled';
+        $shouldDeduct = $newStatus !== 'Cancelled';
+
+        if (!$wasDeducted && $shouldDeduct) {
+            $itemIds = $debitNote->items->pluck('stock_entry_item_id')->filter()->all();
+            $priorShortages = \App\Services\FabricStockAdjustmentService::getPriorShortagesByStockItemIds($itemIds);
             foreach ($debitNote->items as $itm) {
                 if (!empty($itm->stock_entry_item_id) && $itm->quantity > 0) {
-                    StockEntryItem::where('id', $itm->stock_entry_item_id)->increment('qty_out', (float)$itm->quantity);
+                    $stk = StockEntryItem::find($itm->stock_entry_item_id);
+                    if ($stk) {
+                        $avail = max(0, round((float) $stk->qty_in - (float) $stk->qty_out - ($priorShortages[$stk->id] ?? 0.0), 2));
+                        if ((float) $itm->quantity > $avail) {
+                            return response()->json([
+                                'success' => false,
+                                'message' => "Cannot reactivate Debit Note: quantity ({$itm->quantity}) exceeds available stock ({$avail}).",
+                            ], 422);
+                        }
+                    }
                 }
             }
-        } elseif ($oldStatus === 'Approved' && $newStatus !== 'Approved') {
-            foreach ($debitNote->items as $itm) {
-                if (!empty($itm->stock_entry_item_id) && $itm->quantity > 0) {
-                    StockEntryItem::where('id', $itm->stock_entry_item_id)->decrement('qty_out', (float)$itm->quantity);
-                }
-            }
+            $this->adjustStockOut($debitNote->items, true);
+        } elseif ($wasDeducted && !$shouldDeduct) {
+            $this->adjustStockOut($debitNote->items, false);
         }
 
         $debitNote->status = $newStatus;
@@ -914,5 +929,28 @@ class DebitNoteController extends Controller
         $pdf->setPaper('A4', 'portrait');
 
         return $pdf->stream('DebitNote_' . $debitNote->debit_note_no . '.pdf');
+    }
+
+    /**
+     * Adjust StockEntryItem qty_out for Debit Note items (increment on issue, decrement on revert/cancel).
+     */
+    private function adjustStockOut(iterable $items, bool $deduct): void
+    {
+        foreach ($items as $itm) {
+            $qty = (float) ($itm->quantity ?? 0);
+            if (!empty($itm->stock_entry_item_id) && $qty > 0) {
+                $stockItem = StockEntryItem::find($itm->stock_entry_item_id);
+                if (!$stockItem) {
+                    continue;
+                }
+                if ($deduct) {
+                    $stockItem->qty_out = (float) ($stockItem->qty_out ?? 0) + $qty;
+                } else {
+                    $revert = min((float) ($stockItem->qty_out ?? 0), $qty);
+                    $stockItem->qty_out = (float) ($stockItem->qty_out ?? 0) - $revert;
+                }
+                $stockItem->save();
+            }
+        }
     }
 }

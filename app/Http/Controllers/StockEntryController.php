@@ -19,6 +19,7 @@ use App\Models\ItemPrice;
 use App\Models\BarcodeMaster;
 use App\Models\Log;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log as LaravelLog;
 use Illuminate\Validation\ValidationException;
@@ -787,6 +788,26 @@ class StockEntryController extends Controller
 
         try {
             $result = $service->adjustClosing($validated);
+            $firstAdjId = StockEntryAdjustment::where('adjustment_no', $result['adjustment_no'])->value('id') ?? 0;
+            addLog(
+                'create',
+                'Stock Adjustment',
+                'stock_entry_adjustments',
+                $firstAdjId,
+                ['previous_closing' => $result['previous_closing']],
+                [
+                    'adjustment_no' => $result['adjustment_no'],
+                    'art_no' => $validated['art_no'],
+                    'width' => $validated['width'] ?? '-',
+                    'target_closing' => $result['target_closing'],
+                    'difference' => $result['difference'],
+                    'reason' => $validated['reason'],
+                    'approved_by' => $validated['approved_by'],
+                    'affected_lots' => $result['affected_lots'],
+                ],
+                "Adjusted closing stock for {$validated['art_no']} ({$result['adjustment_no']}) from {$result['previous_closing']} to {$result['target_closing']}"
+            );
+
             return response()->json([
                 'success' => true,
                 'message' => "Closing stock adjusted ({$result['adjustment_no']}). New closing: {$result['target_closing']}",
@@ -802,13 +823,197 @@ class StockEntryController extends Controller
         }
     }
 
+    public function getFabricBulkClosingSummary(Request $request, \App\Services\FabricStockAdjustmentService $service)
+    {
+        $request->validate([
+            'brand_id' => 'required',
+            'style_id' => 'required',
+            'fabric_width_id' => 'nullable',
+            'art_no' => 'nullable|string',
+        ], [
+            'brand_id.required' => 'Please select a Brand.',
+            'style_id.required' => 'Please select a Style.',
+        ]);
+
+        $filters = $request->only([
+            'brand_id',
+            'style_id',
+            'fabric_width_id',
+            'art_no',
+        ]);
+        $cacheKey = 'fabric_bulk_closing_' . (auth()->id() ?? 'guest') . '_' . md5(json_encode($filters));
+
+        if ($request->boolean('fresh')) {
+            Cache::forget($cacheKey);
+        }
+
+        $rows = Cache::remember($cacheKey, now()->addMinutes(5), function () use ($service, $filters) {
+            return $service->getBulkClosingSummary($filters);
+        });
+
+        if (!$request->has('draw')) {
+            return response()->json(['success' => true, 'data' => $rows]);
+        }
+
+        $totalAll = count($rows);
+        $positiveRows = array_values(array_filter($rows, function ($row) {
+            return (float) ($row['current_closing'] ?? 0) > 0;
+        }));
+        $positiveCount = count($positiveRows);
+
+        $showZeroParam = $request->input('show_zero', 'auto');
+        if ($showZeroParam === 'auto') {
+            $autoShowZero = $positiveCount === 0 && $totalAll > 0;
+            $baseRows = $autoShowZero ? $rows : $positiveRows;
+        } else {
+            $autoShowZero = filter_var($showZeroParam, FILTER_VALIDATE_BOOLEAN);
+            $baseRows = $autoShowZero ? $rows : $positiveRows;
+        }
+
+        $recordsTotal = count($baseRows);
+
+        $searchValue = trim((string) $request->input('search.value', ''));
+        if ($searchValue !== '') {
+            $needle = mb_strtolower($searchValue);
+            $filteredRows = array_values(array_filter($baseRows, function ($row) use ($needle) {
+                $artNo = mb_strtolower((string) ($row['art_no'] ?? ''));
+                $width = mb_strtolower((string) ($row['width'] ?? ''));
+                return str_contains($artNo, $needle) || str_contains($width, $needle);
+            }));
+        } else {
+            $filteredRows = $baseRows;
+        }
+
+        $recordsFiltered = count($filteredRows);
+
+        $orderColIdx = $request->input('order.0.column');
+        $orderDir = strtolower((string) $request->input('order.0.dir', 'asc')) === 'desc' ? 'desc' : 'asc';
+        if ($orderColIdx !== null && $orderColIdx !== '') {
+            $colIdx = (int) $orderColIdx;
+            if ($colIdx === 1 || $colIdx === 2 || $colIdx === 3) {
+                usort($filteredRows, function ($a, $b) use ($colIdx, $orderDir) {
+                    if ($colIdx === 1) {
+                        $cmp = strnatcasecmp((string) ($a['art_no'] ?? ''), (string) ($b['art_no'] ?? ''));
+                    } elseif ($colIdx === 2) {
+                        $cmp = strnatcasecmp((string) ($a['width'] ?? ''), (string) ($b['width'] ?? ''));
+                    } else {
+                        $cmp = ((float) ($a['current_closing'] ?? 0)) <=> ((float) ($b['current_closing'] ?? 0));
+                    }
+                    return $orderDir === 'desc' ? -$cmp : $cmp;
+                });
+            } elseif ($colIdx === 0 && $orderDir === 'desc') {
+                $filteredRows = array_reverse($filteredRows);
+            }
+        }
+
+        $start = max(0, (int) $request->input('start', 0));
+        $length = (int) $request->input('length', 10);
+        $pagedRows = $length > 0
+            ? array_slice($filteredRows, $start, $length)
+            : array_slice($filteredRows, $start);
+
+        foreach ($pagedRows as $i => &$row) {
+            $row['DT_RowIndex'] = $start + $i + 1;
+            $row['row_key'] = ($row['art_no'] ?? '') . '::' . ($row['fabric_width_id'] ?? '');
+        }
+        unset($row);
+
+        return response()->json([
+            'draw' => (int) $request->input('draw', 1),
+            'recordsTotal' => $recordsTotal,
+            'recordsFiltered' => $recordsFiltered,
+            'total_all' => $totalAll,
+            'positive_count' => $positiveCount,
+            'auto_show_zero' => $autoShowZero,
+            'data' => array_values($pagedRows),
+        ]);
+    }
+
+    public function adjustFabricClosingBulk(Request $request, \App\Services\FabricStockAdjustmentService $service)
+    {
+        $validated = $request->validate([
+            'brand_id' => 'required',
+            'style_id' => 'required',
+            'reason' => 'required|string|max:255',
+            'approved_by' => 'required|string|max:120',
+            'items' => 'required|array|min:1',
+            'items.*.art_no' => 'required|string',
+            'items.*.fabric_width_id' => 'nullable',
+            'items.*.width' => 'nullable|string',
+            'items.*.target_closing' => 'required|numeric|min:0',
+        ], [
+            'brand_id.required' => 'Please select a Brand.',
+            'style_id.required' => 'Please select a Style.',
+            'items.required' => 'Please enter Target Physical Closing for at least one Art No.',
+            'items.min' => 'Please enter Target Physical Closing for at least one Art No.',
+        ]);
+
+        try {
+            $results = $service->adjustBulkClosing(
+                $validated['items'],
+                $validated['reason'],
+                $validated['approved_by'],
+                [
+                    'brand_id' => $validated['brand_id'],
+                    'style_id' => $validated['style_id'],
+                ]
+            );
+
+            foreach ($results as $res) {
+                $firstAdjId = StockEntryAdjustment::where('adjustment_no', $res['adjustment_no'])->value('id') ?? 0;
+                addLog(
+                    'create',
+                    'Stock Adjustment',
+                    'stock_entry_adjustments',
+                    $firstAdjId,
+                    ['previous_closing' => $res['previous_closing']],
+                    [
+                        'adjustment_no' => $res['adjustment_no'],
+                        'art_no' => $res['art_no'],
+                        'width' => $res['width'],
+                        'target_closing' => $res['target_closing'],
+                        'difference' => $res['difference'],
+                        'reason' => $validated['reason'],
+                        'approved_by' => $validated['approved_by'],
+                        'affected_lots' => $res['affected_lots'],
+                    ],
+                    "Adjusted closing stock for {$res['art_no']} ({$res['adjustment_no']}) from {$res['previous_closing']} to {$res['target_closing']}"
+                );
+            }
+
+            Cache::forget('fabric_bulk_closing_' . (auth()->id() ?? 'guest') . '_' . md5(json_encode([
+                'brand_id' => (string) $validated['brand_id'],
+                'style_id' => (string) $validated['style_id'],
+            ])));
+
+            $count = count($results);
+            $successMsg = "Stock Adjusted — Successfully adjusted {$count} Art No(s).";
+            session()->flash('success', $successMsg);
+
+            return response()->json([
+                'success' => true,
+                'message' => $successMsg,
+                'redirect_url' => route('stock_entries.adjustment_logs'),
+                'data' => $results,
+            ]);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return response()->json([
+                'success' => false,
+                'message' => collect($e->errors())->flatten()->first() ?: 'Validation failed.',
+                'errors' => $e->errors(),
+            ], 422);
+        } catch (\Exception $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 500);
+        }
+    }
+
     public function adjustmentLogs($id = null)
     {
         if (auth()->id() != 1 && !auth()->user()->can('view stock-entry-raw-materials') && !auth()->user()->can('view stock-entry-finished-goods')) {
             return unauthorizedRedirect();
         }
 
-        $query = StockEntryAdjustment::with(['stockEntryItem.stockEntry', 'rawMaterial', 'creator']);
+        $query = StockEntryAdjustment::with(['stockEntryItem.stockEntry', 'stockEntryItem.brand', 'stockEntryItem.style', 'rawMaterial', 'creator']);
 
         if ($id) {
             $query->whereHas('stockEntryItem', function ($q) use ($id) {
@@ -816,9 +1021,113 @@ class StockEntryController extends Controller
             });
         }
 
-        $logs = $query->orderBy('created_at', 'desc')->get();
+        $logs = $query->orderBy('created_at', 'desc')
+            ->orderBy('id', 'desc')
+            ->get()
+            ->groupBy(function ($item) {
+                return preg_replace('/(-A\d+)?(-L\d+)?$/', '', $item->adjustment_no);
+            })
+            ->map(function ($group) {
+                return $group->sortBy('id')->first();
+            })
+            ->values();
 
         return view('stock_entry.adjustment_logs', compact('logs'));
+    }
+
+    public function adjustmentLogView($id)
+    {
+        if (auth()->id() != 1 && !auth()->user()->can('view stock-entry-raw-materials') && !auth()->user()->can('view stock-entry-finished-goods')) {
+            return unauthorizedRedirect();
+        }
+
+        $log = StockEntryAdjustment::with([
+            'stockEntryItem.brand',
+            'stockEntryItem.style',
+            'stockEntryItem.fabricWidth',
+            'stockEntryItem.stockEntry',
+            'rawMaterial',
+            'creator',
+        ])->findOrFail($id);
+
+        $baseAdjNo = preg_replace('/(-A\d+)?(-L\d+)?$/', '', $log->adjustment_no);
+
+        $allAdjustments = StockEntryAdjustment::with([
+            'stockEntryItem.fabricWidth',
+            'stockEntryItem.stockEntry',
+            'rawMaterial',
+        ])
+            ->where(function ($q) use ($baseAdjNo) {
+                $q->where('adjustment_no', $baseAdjNo)
+                  ->orWhere('adjustment_no', 'like', $baseAdjNo . '-A%')
+                  ->orWhere('adjustment_no', 'like', $baseAdjNo . '-L%');
+            })
+            ->orderBy('id', 'asc')
+            ->get();
+
+        $activityLogsByRecordId = \App\Models\Log::where('table_name', 'stock_entry_adjustments')
+            ->whereIn('record_id', $allAdjustments->pluck('id')->all())
+            ->get()
+            ->keyBy('record_id');
+
+        $groupedItems = $allAdjustments->groupBy(function ($adj) {
+            return preg_replace('/-L\d+$/', '', $adj->adjustment_no);
+        })->map(function ($itemLots) use ($activityLogsByRecordId) {
+            $first = $itemLots->first();
+            $stItem = $first->stockEntryItem;
+            $artNo = $stItem && $stItem->art_no ? $stItem->art_no : '-';
+            $width = $stItem && $stItem->fabricWidth
+                ? $stItem->fabricWidth->width
+                : ($stItem && $stItem->size ? $stItem->size : '-');
+
+            $activityLog = $itemLots->map(fn ($lot) => $activityLogsByRecordId->get($lot->id))->filter()->first();
+            $oldValues = $activityLog && $activityLog->old_values ? json_decode($activityLog->old_values, true) : null;
+            $newValues = $activityLog && $activityLog->new_values ? json_decode($activityLog->new_values, true) : null;
+
+            $prevStock = isset($oldValues['previous_closing'])
+                ? round((float) $oldValues['previous_closing'], 2)
+                : round((float) $itemLots->sum('previous_stock'), 2);
+            $newStock = isset($newValues['target_closing'])
+                ? round((float) $newValues['target_closing'], 2)
+                : round((float) $itemLots->sum('new_stock'), 2);
+            $diff = isset($newValues['difference'])
+                ? round((float) $newValues['difference'], 2)
+                : round((float) $itemLots->sum('qty'), 2);
+
+            return [
+                'art_no' => $artNo,
+                'width' => $width,
+                'prev_stock' => $prevStock,
+                'new_stock' => $newStock,
+                'diff' => $diff,
+                'lots' => $itemLots->map(function ($lot) {
+                    $lotItem = $lot->stockEntryItem;
+                    $lotEntry = $lotItem ? $lotItem->stockEntry : null;
+                    $lotMaterial = $lot->rawMaterial
+                        ? $lot->rawMaterial->name . ($lot->rawMaterial->code ? ' (' . $lot->rawMaterial->code . ')' : '')
+                        : '-';
+                    $lotInward = $lotItem ? (float) $lotItem->qty_in : 0;
+                    $lotPrevOutward = $lot->qty < 0
+                        ? max(0, $lotInward - (float) $lot->previous_stock)
+                        : ($lotItem ? (float) $lotItem->qty_out : 0);
+
+                    return [
+                        'stock_entry_id' => $lotEntry ? $lotEntry->id : null,
+                        'stock_entry_no' => $lotEntry ? $lotEntry->stock_entry_no : '-',
+                        'stock_date' => $lotEntry && $lotEntry->stock_date ? \Carbon\Carbon::parse($lotEntry->stock_date)->format('d-m-Y') : '-',
+                        'material' => $lotMaterial,
+                        'inward' => $lotItem ? number_format($lotInward, 2) : '-',
+                        'prev_outward' => $lotItem ? number_format($lotPrevOutward, 2) : '-',
+                        'prev_balance' => number_format((float) $lot->previous_stock, 2),
+                        'adjusted_qty' => ($lot->qty >= 0 ? '+' : '') . number_format((float) $lot->qty, 2),
+                        'is_positive' => $lot->qty >= 0,
+                        'new_balance' => number_format((float) $lot->new_stock, 2),
+                    ];
+                })->values(),
+            ];
+        })->values();
+
+        return view('stock_entry.adjustment_log_view', compact('log', 'baseAdjNo', 'groupedItems'));
     }
 
     public function exportFinishedGoods(Request $request)

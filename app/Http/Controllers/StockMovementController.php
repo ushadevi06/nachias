@@ -161,21 +161,10 @@ class StockMovementController extends Controller
                 'toStoreLocation',
                 'outStockEntry',
                 'inStockEntry',
-                'items.fromStoreLocation',
             ])
             ->orderByDesc('id')
             ->limit(250)
             ->get();
-
-        foreach ($movements as $movement) {
-            $locs = $movement->items
-                ->map(fn ($item) => $item->fromStoreLocation->store_location ?? null)
-                ->filter()
-                ->unique()
-                ->values()
-                ->all();
-            $movement->source_locations = $locs;
-        }
 
         return view('stock_movements.index', compact('movements'));
     }
