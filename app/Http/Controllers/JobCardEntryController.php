@@ -3130,7 +3130,13 @@ class JobCardEntryController extends Controller
                     });
             });
 
-        $entries = $entries->where('entry_type', '!=', 'Stock Adjustment')->orderBy('id', 'desc')->limit(30)->get();
+        $entries = $entries->where(function ($q) {
+            $q->where('entry_type', '!=', 'Stock Adjustment')
+              ->orWhereNull('entry_type')
+              ->orWhereHas('stockEntryItems', function ($sei) {
+                  $sei->where('qty_in', '>', 0);
+              });
+        })->orderBy('id', 'desc')->limit(30)->get();
 
         $allItemIds = $entries->flatMap(fn ($e) => $e->stockEntryItems->pluck('id'))->all();
         $priorShortages = \App\Services\FabricStockAdjustmentService::getPriorShortagesByStockItemIds($allItemIds);
@@ -3140,6 +3146,9 @@ class JobCardEntryController extends Controller
             $materialGroups = [];
             foreach ($entry->stockEntryItems as $item) {
                 if (!$item->raw_material_id || !$item->rawMaterial) {
+                    continue;
+                }
+                if ($entry->entry_type === 'Stock Adjustment' && (float) $item->qty_in <= 0) {
                     continue;
                 }
 
