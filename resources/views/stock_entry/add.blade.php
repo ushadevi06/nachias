@@ -26,7 +26,7 @@
                             </div>
                             <div class="col-lg-4 mb-4">
                                 <div class="form-floating form-floating-outline">
-                                    <input type="text" name="stock_date" class="form-control stock_date" placeholder="Enter Stock Date" value="{{ old('stock_date', $stockEntry ? $stockEntry->stock_date->format('d-m-Y') : date('d-m-Y')) }}" {{ $stockEntry ? 'readonly' : '' }} />
+                                    <input type="text" name="stock_date" class="form-control" placeholder="Enter Stock Date" value="{{ old('stock_date', $stockEntry ? $stockEntry->stock_date->format('d-m-Y') : date('d-m-Y')) }}" readonly />
                                     <label for="stock_date">Stock Date <span class="text-danger">*</span></label>
                                     @error('stock_date')
                                         <div class="text-danger small">{{ $message }}</div>

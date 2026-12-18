@@ -306,6 +306,12 @@ class PurchaseReportController extends Controller
             : ['rawMaterial.artNos', 'item.brand', 'brand', 'style', 'color', 'fabricType', 'fabricWidth'];
         $query = \App\Models\StockEntryItem::with($relations)->where('store_category_id', $storeCategoryId);
 
+        if ($isStockReport && (int) $storeCategoryId !== 1) {
+            $query->whereHas('rawMaterial', function ($q) use ($storeCategoryId) {
+                $q->where('store_category_id', $storeCategoryId);
+            });
+        }
+
         if ($request->supplier_id) {
             $query->whereHas('grnEntryItem.grnEntry', function($q) use ($request) {
                 $q->where('supplier_id', $request->supplier_id);

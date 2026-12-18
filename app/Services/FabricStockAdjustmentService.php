@@ -35,6 +35,12 @@ class FabricStockAdjustmentService
             })
             ->select('stock_entry_items.*', 'se.stock_entry_no', 'se.stock_date');
 
+        if ($storeCategoryId !== 1) {
+            $query->join('raw_materials as rm', 'stock_entry_items.raw_material_id', '=', 'rm.id')
+                ->where('rm.store_category_id', $storeCategoryId)
+                ->whereNull('rm.deleted_at');
+        }
+
         if (!empty($filters['brand_id'])) {
             $query->where('stock_entry_items.brand_id', (int)$filters['brand_id']);
         } elseif (!empty($filters['brand']) && $filters['brand'] !== 'N/A') {
@@ -188,7 +194,6 @@ class FabricStockAdjustmentService
 
         if ($storeCategoryId !== 1) {
             $items = $this->buildMatchingQuery($filters)
-                ->leftJoin('raw_materials as rm', 'stock_entry_items.raw_material_id', '=', 'rm.id')
                 ->addSelect('rm.name as rm_name', 'rm.code as rm_code')
                 ->orderBy('rm.name', 'asc')
                 ->orderByRaw('COALESCE(se.stock_date, DATE(stock_entry_items.created_at)) ASC')

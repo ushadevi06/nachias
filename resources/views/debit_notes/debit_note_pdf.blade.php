@@ -122,7 +122,7 @@
   $preGstCharges = $debitNote->charges ? $debitNote->charges->where('tax_type', 'Pre-GST')->sum('charge_amount') : 0;
   $postGstCharges = $debitNote->charges ? $debitNote->charges->where('tax_type', 'Post-GST')->sum('charge_amount') : 0;
 
-  $extraSummaryLines = 0;
+  $extraSummaryLines = 1; // 1 for Total Meters row
   if ($preGstCharges > 0) $extraSummaryLines++;
   if (($debitNote->discount_percent ?? 0) > 0) $extraSummaryLines++;
   if ($preGstCharges > 0 || ($debitNote->discount_percent ?? 0) > 0) $extraSummaryLines++;
@@ -252,7 +252,7 @@
           </table>
           <table width="100%" cellpadding="6" cellspacing="0" style="border-collapse:collapse; line-height:1.4;">
             <tr>
-              <td width="50%" style="border-right: 1px solid #000;">
+              <td width="50%" style="border-right: 1px solid #000; font-size: 11px;">
                 Debit Note No: <strong>{{ $debitNote->debit_note_no }}</strong><br>
                 Reference No: <strong>{{ $debitNote->reference_no ?? '-' }}</strong><br>
                 @if(($debitNote->debit_note_type ?? '') == 'stock' || $debitNote->stock_entry_id)
@@ -262,7 +262,7 @@
                 @endif
                 Reason: <strong>{{ $debitNote->reason ?? '-' }}</strong>
               </td>
-              <td width="50%" style="padding:6px; line-height:1.4;">
+              <td width="50%" style="padding:6px; line-height:1.4; font-size: 11px;">
                 Date: <strong>{{ $debitNote->debit_note_date ? $debitNote->debit_note_date->format('d/m/Y') : '-' }}</strong><br>
                 Destination: <strong>{{ $supplier?->city?->city_name ?? '-' }}</strong><br>
                 Place of Supply: <strong>{{ $supplier?->state?->state_name ?? '-' }}</strong>
@@ -392,14 +392,25 @@
 
           @if($isLastPage)
             @php
+              $totalMeters = $allItems->sum('quantity');
               $preGstCharges = $debitNote->charges ? $debitNote->charges->where('tax_type', 'Pre-GST')->sum('charge_amount') : 0;
               $postGstCharges = $debitNote->charges ? $debitNote->charges->where('tax_type', 'Post-GST')->sum('charge_amount') : 0;
               $discountAmt = $debitNote->discount_amount ?? (($debitNote->sub_total + $preGstCharges) * ($debitNote->discount_percent ?? 0) / 100);
               $taxableAmt = $debitNote->taxable_amount ?? (($debitNote->sub_total + $preGstCharges) - $discountAmt);
             @endphp
             <tr style="border-top:1px solid #000; font-weight:bold;">
-              <td colspan="6" style="border-right:1px solid #000; padding:6px; text-align:right;">Sub Total</td>
-              <td colspan="2" style="text-align:right; padding:6px; border-top:1px solid #000;">
+              <td colspan="4" style="border-right:1px solid #000; padding:5px; text-align:right; font-size:11px;">Total</td>
+              <td style="border-right:1px solid #000; padding:5px; text-align:right; font-size:11px;">
+                {{ number_format($totalMeters, 2) }}
+              </td>
+              <td style="border-right:1px solid #000; padding:5px;">&nbsp;</td>
+              <td style="border-right:1px solid #000; padding:5px;">&nbsp;</td>
+              <td style="padding:5px;">&nbsp;</td>
+            </tr>
+
+            <tr style="border-top:1px solid #000; font-weight:bold;">
+              <td colspan="6" style="border-right:1px solid #000; padding:6px; text-align:right; font-size:11px;">Sub Total</td>
+              <td colspan="2" style="text-align:right; padding:6px; border-top:1px solid #000; font-size:11px;">
                 {{ number_format($debitNote->sub_total, 2) }}
               </td>
             </tr>
@@ -408,52 +419,52 @@
               @foreach($debitNote->charges->where('tax_type', 'Pre-GST') as $ch)
                 @if($ch->charge_amount > 0)
                   <tr>
-                    <td colspan="6" style="border-right:1px solid #000; padding:4px; text-align:right;">{{ $ch->charge_name }}</td>
-                    <td colspan="2" style="text-align:right; padding:4px;">{{ number_format($ch->charge_amount, 2) }}</td>
+                    <td colspan="6" style="border-right:1px solid #000; padding:4px; text-align:right; font-size:11px;">{{ $ch->charge_name }}</td>
+                    <td colspan="2" style="text-align:right; padding:4px; font-size:11px;">{{ number_format($ch->charge_amount, 2) }}</td>
                   </tr>
                 @endif
               @endforeach
             @elseif($preGstCharges > 0)
               <tr>
-                <td colspan="6" style="border-right:1px solid #000; padding:4px; text-align:right;">Pre-GST Charges</td>
-                <td colspan="2" style="text-align:right; padding:4px;">{{ number_format($preGstCharges, 2) }}</td>
+                <td colspan="6" style="border-right:1px solid #000; padding:4px; text-align:right; font-size:11px;">Pre-GST Charges</td>
+                <td colspan="2" style="text-align:right; padding:4px; font-size:11px;">{{ number_format($preGstCharges, 2) }}</td>
               </tr>
             @endif
 
             @if(($debitNote->discount_percent ?? 0) > 0)
               <tr>
-                <td colspan="6" style="border-right:1px solid #000; padding:6px; text-align:right;">Discount ({{ number_format($debitNote->discount_percent, 2) }}%)</td>
-                <td colspan="2" style="text-align:right; padding:6px;">-{{ number_format($discountAmt, 2) }}</td>
+                <td colspan="6" style="border-right:1px solid #000; padding:6px; text-align:right; font-size:11px;">Discount ({{ number_format($debitNote->discount_percent, 2) }}%)</td>
+                <td colspan="2" style="text-align:right; padding:6px; font-size:11px;">-{{ number_format($discountAmt, 2) }}</td>
               </tr>
             @endif
 
             @if($preGstCharges > 0 || ($debitNote->discount_percent ?? 0) > 0)
               <tr style="font-weight:bold;">
-                <td colspan="6" style="border-right:1px solid #000; padding:6px; text-align:right;">Taxable Total</td>
-                <td colspan="2" style="text-align:right; padding:6px;">{{ number_format($taxableAmt, 2) }}</td>
+                <td colspan="6" style="border-right:1px solid #000; padding:6px; text-align:right; font-size:11px;">Taxable Total</td>
+                <td colspan="2" style="text-align:right; padding:6px; font-size:11px;">{{ number_format($taxableAmt, 2) }}</td>
               </tr>
             @endif
 
             @if($debitNote->other_state == 'Y')
               <tr>
-                <td colspan="6" style="border-right:1px solid #000; padding:4px; text-align:right;">IGST
+                <td colspan="6" style="border-right:1px solid #000; padding:4px; text-align:right; font-size:11px;">IGST
                   ({{ $debitNote->igst_percent }}%)</td>
-                <td colspan="2" style="text-align:right; padding:4px;">
+                <td colspan="2" style="text-align:right; padding:4px; font-size:11px;">
                   {{ number_format($taxableAmt * ($debitNote->igst_percent / 100), 2) }}
                 </td>
               </tr>
             @else
               <tr>
-                <td colspan="6" style="border-right:1px solid #000; padding:4px; text-align:right;">CGST
+                <td colspan="6" style="border-right:1px solid #000; padding:4px; text-align:right; font-size:11px;">CGST
                   ({{ $debitNote->cgst_percent }}%)</td>
-                <td colspan="2" style="text-align:right; padding:4px;">
+                <td colspan="2" style="text-align:right; padding:4px; font-size:11px;">
                   {{ number_format($taxableAmt * ($debitNote->cgst_percent / 100), 2) }}
                 </td>
               </tr>
               <tr>
-                <td colspan="6" style="border-right:1px solid #000; padding:4px; text-align:right;">SGST
+                <td colspan="6" style="border-right:1px solid #000; padding:4px; text-align:right; font-size:11px;">SGST
                   ({{ $debitNote->sgst_percent }}%)</td>
-                <td colspan="2" style="text-align:right; padding:4px;">
+                <td colspan="2" style="text-align:right; padding:4px; font-size:11px;">
                   {{ number_format($taxableAmt * ($debitNote->sgst_percent / 100), 2) }}
                 </td>
               </tr>
@@ -463,23 +474,23 @@
               @foreach($debitNote->charges->where('tax_type', 'Post-GST') as $ch)
                 @if($ch->charge_amount > 0)
                   <tr>
-                    <td colspan="6" style="border-right:1px solid #000; padding:4px; text-align:right;">{{ $ch->charge_name }}</td>
-                    <td colspan="2" style="text-align:right; padding:4px;">{{ number_format($ch->charge_amount, 2) }}</td>
+                    <td colspan="6" style="border-right:1px solid #000; padding:4px; text-align:right; font-size:11px;">{{ $ch->charge_name }}</td>
+                    <td colspan="2" style="text-align:right; padding:4px; font-size:11px;">{{ number_format($ch->charge_amount, 2) }}</td>
                   </tr>
                 @endif
               @endforeach
             @elseif($postGstCharges > 0)
               <tr>
-                <td colspan="6" style="border-right:1px solid #000; padding:4px; text-align:right;">Post-GST Charges</td>
-                <td colspan="2" style="text-align:right; padding:4px;">{{ number_format($postGstCharges, 2) }}</td>
+                <td colspan="6" style="border-right:1px solid #000; padding:4px; text-align:right; font-size:11px;">Post-GST Charges</td>
+                <td colspan="2" style="text-align:right; padding:4px; font-size:11px;">{{ number_format($postGstCharges, 2) }}</td>
               </tr>
             @endif
 
             @if($debitNote->round_off != 0)
               <tr>
-                <td colspan="6" style="border-right:1px solid #000; padding:4px; text-align:right;">Round Off
+                <td colspan="6" style="border-right:1px solid #000; padding:4px; text-align:right; font-size:11px;">Round Off
                   ({{ $debitNote->round_off_type }})</td>
-                <td colspan="2" style="text-align:right; padding:4px;">
+                <td colspan="2" style="text-align:right; padding:4px; font-size:11px;">
                   {{ $debitNote->round_off_type == 'Less' ? '-' : '' }}{{ number_format($debitNote->round_off, 2) }}
                 </td>
               </tr>
