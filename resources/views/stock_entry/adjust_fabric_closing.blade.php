@@ -1,11 +1,11 @@
 @extends('layouts.common')
-@section('title', 'Adjust Fabric Closing Stock - ' . env('WEBSITE_NAME'))
+@section('title', 'Adjust Closing Stock - ' . env('WEBSITE_NAME'))
 @section('content')
     <div class="container-xxl section-padding">
         <div class="row">
             <div class="col-lg-12">
                 <div class="table-header-box d-flex justify-content-between align-items-center mb-3">
-                    <h4 class="mb-0">Adjust Fabric Closing Stock (FIFO)</h4>
+                    <h4 class="mb-0">Adjust Closing Stock (FIFO)</h4>
                     <a href="{{ route('stock_entries.adjustment_logs') }}" class="btn btn-outline-secondary">
                         <i class="menu-icon icon-base ri ri-arrow-left-line"></i> Back to Adjustment Logs
                     </a>
@@ -18,7 +18,15 @@
                 <div class="card shadow-sm">
                     <div class="card-body">
                         <div class="row g-3 mb-3">
-                            <div class="col-md-4">
+                            <div class="col-md-3">
+                                <label class="form-label fw-semibold">Store Category <span class="text-danger">*</span></label>
+                                <select class="form-select select2" id="adjStoreCategoryId" data-placeholder="Select Store Category">
+                                    @foreach($storeCategories as $sc)
+                                        <option value="{{ $sc->id }}" {{ (int)$sc->id === 1 ? 'selected' : '' }}>{{ $sc->category_name }}</option>
+                                    @endforeach
+                                </select>
+                            </div>
+                            <div class="col-md-3">
                                 <label class="form-label fw-semibold">Brand <span class="text-danger">*</span></label>
                                 <select class="form-select select2" id="adjBrandId" data-placeholder="Select Brand">
                                     <option value="">Select Brand</option>
@@ -27,8 +35,8 @@
                                     @endforeach
                                 </select>
                             </div>
-                            <div class="col-md-4">
-                                <label class="form-label fw-semibold">Style <span class="text-danger    ">*</span></label>
+                            <div class="col-md-3" id="adjStyleCol">
+                                <label class="form-label fw-semibold">Style <span class="text-danger">*</span></label>
                                 <select class="form-select select2" id="adjStyleId" data-placeholder="Select Style">
                                     <option value="">Select Style</option>
                                     @foreach($styles as $st)
@@ -36,7 +44,7 @@
                                     @endforeach
                                 </select>
                             </div>
-                            <div class="col-md-4 d-flex align-items-end gap-2">
+                            <div class="col-md-3 d-flex align-items-end gap-2">
                                 <button type="button" class="btn btn-primary flex-fill" id="btnFetchClosingSummary">
                                     <i class="ri ri-search-line me-1"></i> Check
                                 </button>
@@ -143,11 +151,20 @@
     </style>
     <script>
         document.addEventListener('DOMContentLoaded', function() {
+            const brandsByCategory = @json($brandsByCategory ?? []);
             let adjDataTable = null;
             let pendingTargets = {};
             let currentPageRowsByKey = {};
             let searchTimer = null;
             let isExplicitCheck = false;
+
+            function getSelectedCategoryId() {
+                return parseInt($('#adjStoreCategoryId').val() || '1', 10);
+            }
+
+            function isFabricCategory() {
+                return getSelectedCategoryId() === 1;
+            }
 
             function destroyAdjDataTable() {
                 if ($.fn.DataTable && $.fn.DataTable.isDataTable('#adjBulkTable')) {
@@ -156,7 +173,44 @@
                 adjDataTable = null;
             }
 
+            function renderTableHeader(isFabric) {
+                const headerHtml = isFabric
+                    ? `<tr>
+                            <th style="width: 50px;">#</th>
+                            <th>Art No</th>
+                            <th style="width: 120px;">Width</th>
+                            <th class="text-end" style="width: 180px;">Current System Closing</th>
+                            <th style="width: 210px;">Target Physical Closing <span class="text-danger">*</span></th>
+                            <th class="text-end" style="width: 170px;">Adjustment Difference</th>
+                            <th class="text-center" style="width: 90px;">Lots</th>
+                        </tr>`
+                    : `<tr>
+                            <th style="width: 50px;">#</th>
+                            <th>Material Name</th>
+                            <th class="text-end" style="width: 180px;">Current System Closing</th>
+                            <th style="width: 210px;">Target Physical Closing <span class="text-danger">*</span></th>
+                            <th class="text-end" style="width: 170px;">Adjustment Difference</th>
+                            <th class="text-center" style="width: 90px;">Lots</th>
+                        </tr>`;
+                $('#adjBulkTable thead').html(headerHtml);
+            }
+
+            function populateBrandsForCategory(catId) {
+                const list = brandsByCategory[catId] || [];
+                const $brand = $('#adjBrandId');
+                $brand.empty().append('<option value="">Select Brand</option>');
+                list.forEach(function(b) {
+                    $brand.append(`<option value="${b.id}">${escapeHtml(b.brand_name)}</option>`);
+                });
+                $brand.val('').trigger('change');
+            }
+
             if ($.fn.select2) {
+                $('#adjStoreCategoryId').select2({
+                    width: '100%',
+                    allowClear: false,
+                    placeholder: 'Select Store Category'
+                });
                 $('#adjBrandId, #adjStyleId').each(function() {
                     $(this).select2({
                         width: '100%',
@@ -165,6 +219,31 @@
                     });
                 });
             }
+
+            $('#adjStoreCategoryId').on('change', function() {
+                const catId = getSelectedCategoryId();
+                const isFabric = catId === 1;
+
+                if (isFabric) {
+                    $('#adjStyleCol').show();
+                    $('#adjTableSearch').attr('placeholder', 'Filter loaded Art No...');
+                } else {
+                    $('#adjStyleCol').hide();
+                    $('#adjStyleId').val('').trigger('change');
+                    $('#adjTableSearch').attr('placeholder', 'Filter loaded Material...');
+                }
+
+                populateBrandsForCategory(catId);
+                $('#adjFeedback').empty();
+                clearAdjustFieldErrors();
+                pendingTargets = {};
+                currentPageRowsByKey = {};
+                isExplicitCheck = false;
+                updateSubmitButtonState();
+                destroyAdjDataTable();
+                $('#adjBulkTableBody').empty();
+                $('#adjSummarySection').hide();
+            });
 
             function clearAdjustFieldErrors() {
                 $('#adjReason, #adjApprovedBy')
@@ -231,6 +310,102 @@
                 }
 
                 const $checkBtn = $('#btnFetchClosingSummary');
+                const isFabric = isFabricCategory();
+                renderTableHeader(isFabric);
+                $('#adjBulkTableBody').empty();
+
+                const columns = [
+                    {
+                        data: 'DT_RowIndex',
+                        name: 'DT_RowIndex',
+                        width: '50px',
+                        searchable: false
+                    }
+                ];
+
+                if (isFabric) {
+                    columns.push(
+                        {
+                            data: 'art_no',
+                            name: 'art_no',
+                            className: 'fw-semibold',
+                            render: function(data) {
+                                return escapeHtml(data);
+                            }
+                        },
+                        {
+                            data: 'width',
+                            name: 'width',
+                            width: '120px',
+                            render: function(data) {
+                                return escapeHtml(data);
+                            }
+                        }
+                    );
+                } else {
+                    columns.push({
+                        data: 'material_name',
+                        name: 'material_name',
+                        className: 'fw-semibold',
+                        render: function(data, type, row) {
+                            const code = row.material_code ? `<div class="small text-muted">${escapeHtml(row.material_code)}</div>` : '';
+                            return `${escapeHtml(data)}${code}`;
+                        }
+                    });
+                }
+
+                columns.push(
+                    {
+                        data: 'current_closing',
+                        name: 'current_closing',
+                        width: '180px',
+                        className: 'text-end fw-semibold',
+                        render: function(data) {
+                            return parseFloat(data || 0).toFixed(2);
+                        }
+                    },
+                    {
+                        data: null,
+                        width: '210px',
+                        orderable: false,
+                        searchable: false,
+                        render: function(data, type, row) {
+                            const key = getRowKey(row);
+                            const targetVal = pendingTargets[key] ? pendingTargets[key].target_input : '';
+                            return `<input type="number" step="0.01" min="0"
+                                class="form-control form-control-sm text-end adj-row-target"
+                                data-row-key="${escapeHtml(key)}"
+                                value="${escapeHtml(targetVal)}"
+                                placeholder="Leave blank to skip">`;
+                        }
+                    },
+                    {
+                        data: null,
+                        width: '170px',
+                        orderable: false,
+                        searchable: false,
+                        className: 'text-end adj-row-diff',
+                        render: function(data, type, row) {
+                            const key = getRowKey(row);
+                            const targetVal = pendingTargets[key] ? pendingTargets[key].target_input : '';
+                            const diff = formatDiff(row.current_closing, targetVal);
+                            return `<span class="${diff.cls}">${diff.text}</span>`;
+                        }
+                    },
+                    {
+                        data: null,
+                        width: '90px',
+                        orderable: false,
+                        searchable: false,
+                        className: 'text-center',
+                        render: function(data, type, row) {
+                            const key = getRowKey(row);
+                            return row.total_lots > 0
+                                ? `<button type="button" class="btn btn-sm btn-outline-info btn-view-lots" data-row-key="${escapeHtml(key)}">${row.total_lots} Lot(s)</button>`
+                                : `<span class="text-muted small">0</span>`;
+                        }
+                    }
+                );
 
                 adjDataTable = $('#adjBulkTable').DataTable({
                     processing: true,
@@ -249,8 +424,9 @@
                         url: "{{ route('stock_entries.fabric_bulk_closing_summary') }}",
                         type: 'GET',
                         data: function(d) {
+                            d.store_category_id = getSelectedCategoryId();
                             d.brand_id = $('#adjBrandId').val();
-                            d.style_id = $('#adjStyleId').val();
+                            d.style_id = isFabricCategory() ? $('#adjStyleId').val() : '';
                             d.fresh = isExplicitCheck ? 1 : 0;
                         },
                         beforeSend: function() {
@@ -267,12 +443,13 @@
                             const totalAll = parseInt(json.total_all ?? 0, 10);
                             if (totalAll === 0) {
                                 $('#adjSummarySection').hide();
-                                $('#adjFeedback').html('<div class="alert alert-info py-2 mb-0">No fabric stock items found for the selected Brand and Style.</div>');
+                                $('#adjFeedback').html('<div class="alert alert-info py-2 mb-0">No stock items found for the selected filters.</div>');
                                 return [];
                             }
 
                             const shownCount = parseInt(json.recordsFiltered ?? 0, 10);
-                            $('#adjRowCountLabel').text(`${shownCount} Art No(s) shown (${totalAll} total)`);
+                            const unitLabel = isFabricCategory() ? 'Art No(s)' : 'Material(s)';
+                            $('#adjRowCountLabel').text(`${shownCount} ${unitLabel} shown (${totalAll} total)`);
                             $('#adjSummarySection').show();
                             setTimeout(function() {
                                 if (adjDataTable) {
@@ -297,84 +474,11 @@
                             $('#adjSummarySection').hide();
                         }
                     },
-                    columns: [
-                        {
-                            data: 'DT_RowIndex',
-                            name: 'DT_RowIndex',
-                            width: '50px',
-                            searchable: false
-                        },
-                        {
-                            data: 'art_no',
-                            name: 'art_no',
-                            className: 'fw-semibold',
-                            render: function(data) {
-                                return escapeHtml(data);
-                            }
-                        },
-                        {
-                            data: 'width',
-                            name: 'width',
-                            width: '120px',
-                            render: function(data) {
-                                return escapeHtml(data);
-                            }
-                        },
-                        {
-                            data: 'current_closing',
-                            name: 'current_closing',
-                            width: '180px',
-                            className: 'text-end fw-semibold',
-                            render: function(data) {
-                                return parseFloat(data || 0).toFixed(2);
-                            }
-                        },
-                        {
-                            data: null,
-                            width: '210px',
-                            orderable: false,
-                            searchable: false,
-                            render: function(data, type, row) {
-                                const key = getRowKey(row);
-                                const targetVal = pendingTargets[key] ? pendingTargets[key].target_input : '';
-                                return `<input type="number" step="0.01" min="0"
-                                    class="form-control form-control-sm text-end adj-row-target"
-                                    data-row-key="${escapeHtml(key)}"
-                                    value="${escapeHtml(targetVal)}"
-                                    placeholder="Leave blank to skip">`;
-                            }
-                        },
-                        {
-                            data: null,
-                            width: '170px',
-                            orderable: false,
-                            searchable: false,
-                            className: 'text-end adj-row-diff',
-                            render: function(data, type, row) {
-                                const key = getRowKey(row);
-                                const targetVal = pendingTargets[key] ? pendingTargets[key].target_input : '';
-                                const diff = formatDiff(row.current_closing, targetVal);
-                                return `<span class="${diff.cls}">${diff.text}</span>`;
-                            }
-                        },
-                        {
-                            data: null,
-                            width: '90px',
-                            orderable: false,
-                            searchable: false,
-                            className: 'text-center',
-                            render: function(data, type, row) {
-                                const key = getRowKey(row);
-                                return row.total_lots > 0
-                                    ? `<button type="button" class="btn btn-sm btn-outline-info btn-view-lots" data-row-key="${escapeHtml(key)}">${row.total_lots} Lot(s)</button>`
-                                    : `<span class="text-muted small">0</span>`;
-                            }
-                        }
-                    ],
+                    columns: columns,
                     language: {
                         processing: 'Loading items...',
-                        emptyTable: 'No matching Art Nos to display.',
-                        zeroRecords: 'No matching Art Nos to display.',
+                        emptyTable: 'No matching items to display.',
+                        zeroRecords: 'No matching items to display.',
                         info: 'Showing _START_ to _END_ of _TOTAL_ entries',
                         infoEmpty: 'Showing 0 to 0 of 0 entries'
                     }
@@ -392,6 +496,8 @@
                 } else {
                     pendingTargets[key] = {
                         art_no: row.art_no,
+                        raw_material_id: row.raw_material_id || null,
+                        material_name: row.material_name || null,
                         fabric_width_id: row.fabric_width_id,
                         width: row.width,
                         current_closing: parseFloat(row.current_closing || 0),
@@ -411,7 +517,10 @@
                 const row = currentPageRowsByKey[key];
                 if (!row) return;
 
-                $('#adjLotsModalTitle').text(`FIFO Lots — ${row.art_no} (Width: ${row.width})`);
+                const lotTitle = isFabricCategory()
+                    ? `FIFO Lots — ${row.art_no} (Width: ${row.width})`
+                    : `FIFO Lots — ${row.material_name || row.art_no}`;
+                $('#adjLotsModalTitle').text(lotTitle);
                 const $body = $('#adjLotsModalBody').empty();
 
                 if (row.lots && row.lots.length > 0) {
@@ -450,12 +559,16 @@
             $('#btnFetchClosingSummary').on('click', function() {
                 const brandId = $('#adjBrandId').val();
                 const styleId = $('#adjStyleId').val();
+                const isFabric = isFabricCategory();
 
                 $('#adjFeedback').empty();
                 clearAdjustFieldErrors();
 
-                if (!brandId || !styleId) {
-                    $('#adjFeedback').html('<div class="alert alert-warning py-2 mb-0">Please select both Brand and Style before checking.</div>');
+                if (!brandId || (isFabric && !styleId)) {
+                    const msg = isFabric
+                        ? 'Please select both Brand and Style before checking.'
+                        : 'Please select a Brand before checking.';
+                    $('#adjFeedback').html(`<div class="alert alert-warning py-2 mb-0">${msg}</div>`);
                     return;
                 }
 
@@ -506,6 +619,8 @@
                         if (target >= 0 && Math.abs(target - parseFloat(row.current_closing || 0)) >= 0.005) {
                             itemsToAdjust.push({
                                 art_no: row.art_no,
+                                raw_material_id: row.raw_material_id || null,
+                                material_name: row.material_name || null,
                                 fabric_width_id: row.fabric_width_id,
                                 width: row.width,
                                 target_closing: target.toFixed(2)
@@ -515,7 +630,7 @@
                 });
 
                 if (itemsToAdjust.length === 0) {
-                    $('#adjFeedback').html('<div class="alert alert-warning py-2 mb-0">Please enter a Target Physical Closing different from Current System Closing for at least one Art No.</div>');
+                    $('#adjFeedback').html('<div class="alert alert-warning py-2 mb-0">Please enter a Target Physical Closing different from Current System Closing for at least one item.</div>');
                     return;
                 }
 
@@ -524,8 +639,9 @@
 
                 $.post("{{ route('stock_entries.fabric_adjust_closing_bulk') }}", {
                     _token: "{{ csrf_token() }}",
+                    store_category_id: getSelectedCategoryId(),
                     brand_id: $('#adjBrandId').val(),
-                    style_id: $('#adjStyleId').val(),
+                    style_id: isFabricCategory() ? $('#adjStyleId').val() : '',
                     reason: reason,
                     approved_by: approvedBy,
                     items: itemsToAdjust

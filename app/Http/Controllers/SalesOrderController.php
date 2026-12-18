@@ -2261,6 +2261,10 @@ class SalesOrderController extends Controller
                 DB::raw('SUM(stock_entry_items.qty_in - stock_entry_items.qty_out) as balance')
             )->groupBy('stock_entry_items.finished_item_code', 'stock_entry_items.sku', 'items.name', 'brands.brand_name', 'stock_entry_items.art_no', 'stock_entry_items.size', 'stock_entry_items.sleeve_type')
             ->orderByRaw('SUM(stock_entry_items.qty_in - stock_entry_items.qty_out) > 0 DESC')
+            ->orderByRaw(
+                '(CASE WHEN stock_entry_items.finished_item_code LIKE ? OR stock_entry_items.art_no LIKE ? THEN 0 ELSE 1 END) ASC',
+                ["%{$term}%", "%{$term}%"]
+            )
             ->orderBy('stock_entry_items.art_no', 'asc')
             ->orderBy('stock_entry_items.sleeve_type', 'asc')
             ->orderBy('stock_entry_items.size', 'asc')

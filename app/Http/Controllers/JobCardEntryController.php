@@ -620,7 +620,20 @@ class JobCardEntryController extends Controller
                 }
                 $hasTasks = $id ? $jobCard->tasks()->exists() : false;
                 $hasIssuedItems = $id ? $jobCard->issueItems()->exists() : false;
+                $previousFabricMtrs = [];
                 if ($id) {
+                    $previousFabricMtrs = $jobCard->fabricDetails()
+                        ->where(function ($q) {
+                            $q->where('is_additional', 0)->orWhereNull('is_additional');
+                        })
+                        ->get()
+                        ->groupBy(function ($fd) {
+                            return trim($fd->art_no);
+                        })
+                        ->map(function ($fds) {
+                            return (float) $fds->sum('mtr');
+                        })
+                        ->toArray();
                     $jobCard->update($data);
                     if (!$hasTasks && !$hasIssuedItems) {
                         $jobCard->cuttingSizeRatios()->forceDelete();
@@ -937,7 +950,7 @@ class JobCardEntryController extends Controller
                 $grandTotalQty = $jobCard->grand_total_qty ?? 0;
                 $overallAverage = ($grandTotalQty > 0) ? ($totalFabricMtr / $grandTotalQty) : 0;
                 $jobCard->update(['average' => $overallAverage]);
-                $this->syncStockDeduction($jobCard, $request->fabrics ?? []);
+                $this->syncStockDeduction($jobCard, $request->fabrics ?? [], $previousFabricMtrs);
 
                 $this->generateProductionConsumables($jobCard);
 
@@ -3293,7 +3306,7 @@ class JobCardEntryController extends Controller
         }
     }
 
-    private function syncStockDeduction($jobCard, $fabrics)
+    private function syncStockDeduction($jobCard, $fabrics, array $previousFabricMtrs = [])
     {
         $seIds = [];
         if (request()->stock_entry_ids) {
@@ -3391,23 +3404,46 @@ class JobCardEntryController extends Controller
                 $remainingToDeduct = round($remainingToDeduct - $take, 4);
             }
 
+            $deductedQty = round($qtyIssued - $remainingToDeduct, 4);
+            $artKey = trim((string) $artNo);
+            $previousMtr = (float) ($previousFabricMtrs[$artKey] ?? 0);
+
             if ($remainingToDeduct > 0.001) {
-                throw new \Exception("Insufficient stock for $artNo! Shortage: $remainingToDeduct. Please adjust your Stock Entry selection.");
+                $absorbable = max(0, round($previousMtr - $deductedQty, 4));
+                if ($absorbable > 0) {
+                    $absorbed = min($remainingToDeduct, $absorbable);
+                    $remainingToDeduct = round($remainingToDeduct - $absorbed, 4);
+                    $previousFabricMtrs[$artKey] = max(0, round($previousMtr - $deductedQty - $absorbed, 4));
+                }
+                if ($remainingToDeduct > 0.001) {
+                    throw new \Exception("Insufficient stock for $artNo! Shortage: $remainingToDeduct. Please adjust your Stock Entry selection.");
+                }
+            } else {
+                $previousFabricMtrs[$artKey] = max(0, round($previousMtr - $deductedQty, 4));
             }
 
-            $unitPrice = ($qtyIssued > 0) ? ($weightedCost / $qtyIssued) : 0;
+            // Do not create or keep a fake JobCardIssueItem when stock was already written off via prior adjustments
+            if ($deductedQty <= 0.001) {
+                if ($issueItem) {
+                    $issueItem->delete();
+                }
+                continue;
+            }
+
+            $effectiveIssuedQty = $deductedQty;
+            $unitPrice = ($effectiveIssuedQty > 0) ? ($weightedCost / $effectiveIssuedQty) : 0;
             $producedQty = $jobCard->grand_total_qty ?? 0;
-            $totalCost = $qtyIssued * $unitPrice;
+            $totalCost = $effectiveIssuedQty * $unitPrice;
             $costPerPc = ($producedQty > 0) ? ($totalCost / $producedQty) : 0;
 
             $preservedQtyUsed = $issueItem && $issueItem->qty_used !== null && abs(floatval($issueItem->qty_used) - floatval($issueItem->qty_issue)) > 0.001
                 ? $issueItem->qty_used
-                : $qtyIssued;
+                : $effectiveIssuedQty;
 
             $issueData = [
                 'job_card_entry_id' => $jobCard->id,
                 'job_card_article_matrix_id' => $fabricDetail->id,
-                'qty_issue' => $qtyIssued,
+                'qty_issue' => $effectiveIssuedQty,
                 'qty_used' => $preservedQtyUsed,
                 'unit_price' => $unitPrice,
                 'total_cost' => $totalCost,
@@ -3460,10 +3496,10 @@ class JobCardEntryController extends Controller
         $issuedQtys = collect();
         if ($jobCardId) {
             $issuedQtys = JobCardIssueItem::where('job_card_entry_id', $jobCardId)
-                ->with(['fabricDetail', 'rawMaterial'])
+                ->with(['fabricDetail', 'rawMaterial', 'stockEntryItem'])
                 ->get()
                 ->groupBy(function ($item) {
-                    return trim($item->fabricDetail->art_no ?? ($item->rawMaterial->code ?? ''));
+                    return trim($item->fabricDetail->art_no ?? ($item->stockEntryItem->art_no ?? ($item->rawMaterial->code ?? '')));
                 })
                 ->map(function ($items) {
                     return $items->sum('qty_issue');
@@ -3471,12 +3507,17 @@ class JobCardEntryController extends Controller
         }
 
         $savedFabricDetails = collect();
+        $savedFabricMtrs = collect();
         if ($jobCardId) {
-            $savedFabricDetails = JobCardFabricDetail::where('job_card_entry_id', $jobCardId)
-                ->get()
-                ->keyBy(function ($item) {
-                    return trim($item->art_no);
-                });
+            $allSavedFabrics = JobCardFabricDetail::where('job_card_entry_id', $jobCardId)->get();
+            $savedFabricDetails = $allSavedFabrics->keyBy(function ($item) {
+                return trim($item->art_no);
+            });
+            $savedFabricMtrs = $allSavedFabrics->groupBy(function ($item) {
+                return trim($item->art_no);
+            })->map(function ($items) {
+                return $items->sum('mtr');
+            });
         }
 
         $stockEntryIds = [];
@@ -3548,7 +3589,7 @@ class JobCardEntryController extends Controller
         $groupedItems = $filteredItems->groupBy('composite_key');
         $priorShortages = \App\Services\FabricStockAdjustmentService::getPriorShortagesByStockItemIds($filteredItems->pluck('id')->all());
 
-        $artData = collect($finalKeys)->map(function ($artNo) use ($groupedItems, $issuedQtys, $savedFabricDetails, $priorShortages) {
+        $artData = collect($finalKeys)->map(function ($artNo) use ($groupedItems, $issuedQtys, $savedFabricDetails, $savedFabricMtrs, $priorShortages) {
             $items = $groupedItems->get($artNo) ?? collect();
             $firstItem = $items->first();
 
@@ -3561,12 +3602,21 @@ class JobCardEntryController extends Controller
             } elseif ($rawMaterial && $rawMaterial->uom) {
                 $uomCode = $rawMaterial->uom->uom_code;
             }
-            $netQty = $items->sum(function ($item) use ($priorShortages) {
+            $totalPriorShortage = 0.0;
+            $netQty = $items->sum(function ($item) use ($priorShortages, &$totalPriorShortage) {
                 $shortage = (float) ($priorShortages[$item->id] ?? 0.0);
+                $totalPriorShortage += $shortage;
                 return max(0, (float) ($item->qty_in ?? 0) - (float) ($item->qty_out ?? 0) - $shortage);
             });
 
             $alreadyIssued = (float) ($issuedQtys[$artNo] ?? 0);
+            if ($alreadyIssued <= 0) {
+                $savedMtrSum = (float) ($savedFabricMtrs[$artNo] ?? 0);
+                $totalDeducted = (float) $items->sum('qty_out') + $totalPriorShortage;
+                if ($savedMtrSum > 0 && $totalDeducted > 0) {
+                    $alreadyIssued = min($savedMtrSum, $totalDeducted);
+                }
+            }
 
             $savedDetail = $savedFabricDetails->get($artNo);
             $savedStockTotalQty = $savedDetail ? $savedDetail->stock_total_qty : null;
@@ -3700,10 +3750,10 @@ class JobCardEntryController extends Controller
         $issuedQtys = [];
         if ($jobCardId) {
             $issuedQtys = JobCardIssueItem::where('job_card_entry_id', $jobCardId)
-                ->with(['fabricDetail', 'rawMaterial'])
+                ->with(['fabricDetail', 'rawMaterial', 'stockEntryItem'])
                 ->get()
                 ->groupBy(function ($item) {
-                    return trim($item->fabricDetail->art_no ?? ($item->rawMaterial->code ?? ''));
+                    return trim($item->fabricDetail->art_no ?? ($item->stockEntryItem->art_no ?? ($item->rawMaterial->code ?? '')));
                 })
                 ->map(function ($items) {
                     return $items->sum('qty_issue');
@@ -3725,6 +3775,13 @@ class JobCardEntryController extends Controller
             });
 
             $alreadyIssued = (float) ($issuedQtys[$artNo] ?? 0);
+            if ($alreadyIssued <= 0) {
+                $savedMtrSum = (float) ($savedFabricMtrs[$artNo] ?? 0);
+                $totalOut = (float) $items->sum('qty_out');
+                if ($savedMtrSum > 0 && $totalOut > 0) {
+                    $alreadyIssued = min($savedMtrSum, $totalOut);
+                }
+            }
 
             return [
                 'art_no' => $artNo,

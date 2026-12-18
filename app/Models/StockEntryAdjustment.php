@@ -14,6 +14,7 @@ class StockEntryAdjustment extends Model
         'adjustment_no',
         'stock_entry_item_id',
         'raw_material_id',
+        'store_category_id',
         'qty',
         'previous_stock',
         'new_stock',

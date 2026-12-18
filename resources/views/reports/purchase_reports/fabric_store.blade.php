@@ -219,10 +219,72 @@ function getExcelColumnLetter(colIdx) {
     return str;
 }
 
-function formatReportBodyCell(data) {
+function customizeStockReportPdf(doc) {
+    var currentTabId = $('#report_type_select').val() || $('.tab-pane.active').attr('id');
+    if (currentTabId === 'stock-report' && window.lastStockHighlights) {
+        var h = window.lastStockHighlights;
+        var hasMover = (h.top_mover.inward_label !== 'No inward' || h.top_mover.outward_label !== 'No outward');
+        var moverLine = hasMover
+            ? [
+                { text: '• Top Movers (Period): ', bold: true },
+                'Inward: ', { text: h.top_mover.inward_label, bold: true }, ' (' + h.top_mover.inward_value + ') | ',
+                'Outward: ', { text: h.top_mover.outward_label, bold: true }, ' (' + h.top_mover.outward_value + ').'
+              ]
+            : [
+                { text: '• Width Share: ', bold: true },
+                h.width_split
+              ];
+
+        doc.content.push({
+            margin: [0, 12, 0, 0],
+            table: {
+                widths: ['*'],
+                body: [[{
+                    margin: [8, 6, 8, 6],
+                    stack: [
+                        { text: 'Executive Key Highlights', bold: true, fontSize: 10, color: '#0f172a', margin: [0, 0, 0, 5] },
+                        { text: [{ text: '• Top Stock Brand: ', bold: true }, { text: h.top_stock.label, bold: true }, ' is #1 with ', { text: h.top_stock.value, bold: true }, ' (' + h.top_stock.sub + ').'], fontSize: 8.5, color: '#334155', margin: [0, 0, 0, 3] },
+                        { text: [{ text: '• Highest Stock Value: ', bold: true }, { text: h.top_value.label, bold: true }, ' leads at ', { text: h.top_value.value, bold: true }, ' (' + h.top_value.sub + ').'], fontSize: 8.5, color: '#334155', margin: [0, 0, 0, 3] },
+                        { text: [{ text: '• Shirt Capacity (Average Shirts): ', bold: true }, { text: h.top_shirts.label, bold: true }, ' can yield ', { text: h.top_shirts.value, bold: true }, ' (' + h.top_shirts.sub + ').'], fontSize: 8.5, color: '#334155', margin: [0, 0, 0, 3] },
+                        { text: moverLine, fontSize: 8.5, color: '#334155' }
+                    ]
+                }]]
+            },
+            layout: {
+                hLineWidth: function() { return 0.75; },
+                vLineWidth: function() { return 0.75; },
+                hLineColor: function() { return '#94a3b8'; },
+                vLineColor: function() { return '#94a3b8'; }
+            }
+        });
+    }
+}
+
+function formatReportBodyCell(data, row, column, node) {
+    if (node) {
+        var $node = $(node);
+        var splitItems = $node.find('.style-split-item');
+        if (splitItems.length) {
+            var totalText = $node.children().first().text().trim();
+            var lines = [];
+            splitItems.each(function() {
+                lines.push($(this).text().trim());
+            });
+            return totalText + '\n' + lines.join('\n');
+        }
+    }
     if (typeof data === 'string') {
         var temp = $('<div>').html(data);
         temp.find('.no-export, .d-none, button, i, script').remove();
+        var splitItems = temp.find('.style-split-item');
+        if (splitItems.length) {
+            var totalText = temp.children().first().text().trim();
+            var lines = [];
+            splitItems.each(function() {
+                lines.push($(this).text().trim());
+            });
+            return totalText + '\n' + lines.join('\n');
+        }
         return temp.text().trim();
     }
     return data;
@@ -307,8 +369,13 @@ $.extend(true, $.fn.dataTable.defaults, {
             orientation: 'landscape',
             pageSize: 'A4',
             exportOptions: {
-                columns: ':visible:not(.no-export)'
-            }
+                columns: ':visible:not(.no-export)',
+                format: {
+                    body: formatReportBodyCell,
+                    footer: formatReportFooterCell
+                }
+            },
+            customize: customizeStockReportPdf
         },
         {
             extend: 'print',
@@ -319,7 +386,11 @@ $.extend(true, $.fn.dataTable.defaults, {
                 return title.replace(/[^\w\s\-_]/gi, '').trim();
             },
             exportOptions: {
-                columns: ':visible:not(.no-export)'
+                columns: ':visible:not(.no-export)',
+                format: {
+                    body: formatReportBodyCell,
+                    footer: formatReportFooterCell
+                }
             }
         }
     ]
@@ -564,7 +635,14 @@ $(document).ready(function() {
                         },
                         orientation: 'landscape',
                         pageSize: 'A4',
-                        exportOptions: { columns: ':visible:not(.no-export)' }
+                        exportOptions: {
+                            columns: ':visible:not(.no-export)',
+                            format: {
+                                body: formatReportBodyCell,
+                                footer: formatReportFooterCell
+                            }
+                        },
+                        customize: customizeStockReportPdf
                     },
                     {
                         extend: 'print',
@@ -574,7 +652,13 @@ $(document).ready(function() {
                             var title = $('#active_report_title').text().trim() || 'Fabric Store Report';
                             return title.replace(/[^\w\s\-_]/gi, '').trim();
                         },
-                        exportOptions: { columns: ':visible:not(.no-export)' }
+                        exportOptions: {
+                            columns: ':visible:not(.no-export)',
+                            format: {
+                                body: formatReportBodyCell,
+                                footer: formatReportFooterCell
+                            }
+                        }
                     }
                 ]
             });
@@ -677,6 +761,23 @@ $(document).ready(function() {
     $('#btn-pdf').on('click', function(e) {
         e.preventDefault();
         let currentTabId = $('#report_type_select').val() || $('.tab-pane.active').attr('id');
+        if (currentTabId === 'stock-report') {
+            let brandId = $('select[name="brand_id"]').val() || '';
+            let fromDate = $('.start_date').val() || '';
+            let toDate = $('.end_date').val() || '';
+            let supplierId = $('select[name="supplier_id"]').val() || '';
+            let search = $('.datatables-stock_filter input').val() || '';
+
+            let exportUrl = "{{ url('purchase_reports/fabric') }}?export=fabric-stock-pdf"
+                + "&brand_id=" + encodeURIComponent(brandId)
+                + "&from_date=" + encodeURIComponent(fromDate)
+                + "&to_date=" + encodeURIComponent(toDate)
+                + "&supplier_id=" + encodeURIComponent(supplierId)
+                + "&search=" + encodeURIComponent(search);
+
+            window.location.href = exportUrl;
+            return;
+        }
         if (currentTabId === 'brandwise-minstock-report') {
             if ($('#brandwisePoDrilldownContainer').is(':visible')) {
                 triggerFabricExport('.buttons-pdf', $(this));

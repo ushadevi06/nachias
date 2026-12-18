@@ -50,6 +50,9 @@
                 <th>INWARD METERS</th>
                 <th>OUTWARD METERS</th>
                 <th>CLOSING METERS</th>
+                <th>CLOSING VALUE (₹)</th>
+                <th>AVERAGE</th>
+                <th>AVERAGE SHIRTS</th>
             </tr>
         </thead>
         <tbody></tbody>
@@ -60,6 +63,9 @@
                 <td id="footer-stock-inward" class="text-success">0.00</td>
                 <td id="footer-stock-outward" class="text-danger">0.00</td>
                 <td id="footer-stock-closing">0.00</td>
+                <td id="footer-stock-closing-value" class="text-primary">₹ 0.00</td>
+                <td id="footer-stock-average" class="text-center">-</td>
+                <td id="footer-stock-avg-shirts">0.00</td>
             </tr>
         </tfoot>
         @else
@@ -88,6 +94,37 @@
         @endif
     </table>
 </div>
+
+<!-- Executive Key Highlights + Horizontal Bar Chart (Fabric Stock Report) -->
+@if($isFabric)
+<div id="stockKeyHighlights" class="row g-3 mt-3" style="display: none;">
+    <div class="col-lg-6">
+        <div class="card border shadow-none h-100" style="border-radius: 8px; border-color: #cbd5e1 !important;">
+            <div class="card-body py-2 px-3">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <div>
+                        <div class="fw-bold text-dark" style="font-size: 0.92rem;">Closing Stock by Brand</div>
+                        <div class="text-muted" style="font-size: 0.72rem;">Top Brands by Closing Meters &amp; Share</div>
+                    </div>
+                    <div class="d-flex align-items-center gap-2" style="font-size: 0.72rem;">
+                        <span><span class="d-inline-block rounded-1 me-1" style="width:9px;height:9px;background:#6366f1;"></span>58" Width</span>
+                        <span><span class="d-inline-block rounded-1 me-1" style="width:9px;height:9px;background:#f59e0b;"></span>36" / Other</span>
+                    </div>
+                </div>
+                <div id="kh-bar-chart" class="d-flex flex-column gap-2"></div>
+            </div>
+        </div>
+    </div>
+    <div class="col-lg-6">
+        <div class="card border shadow-none h-100" style="border-radius: 8px; border-color: #cbd5e1 !important;">
+            <div class="card-body py-2 px-3">
+                <div class="fw-bold text-dark mb-2" style="font-size: 0.92rem;">Executive Key Highlights</div>
+                <ul class="mb-0 ps-3" id="kh-bullets" style="font-size: 0.80rem; line-height: 1.65; color: #334155;"></ul>
+            </div>
+        </div>
+    </div>
+</div>
+@endif
 
 <!-- Level 2: Style-wise Stock Report Table (Clean UI matching Image 2) -->
 <div id="stockLevel2Container" style="display: none;">
@@ -255,7 +292,7 @@
     function renderStockLevel1() {
         $('#stockDrilldownBreadcrumbs').attr('style', 'display: none !important;');
         $('#stockLevel2Container, #stockLevel3Container, #accDrilldownContainer').hide();
-        $('#stockLevel1Container').show();
+        $('#stockLevel1Container, #stockKeyHighlights').show();
 
         if ($.fn.DataTable.isDataTable('.datatables-stock')) {
             $('.datatables-stock').DataTable().columns.adjust();
@@ -267,7 +304,7 @@
         $('#btnBackToStockReport').attr('onclick', 'renderStockLevel1()');
         $('#stockBreadcrumbText').html(`All Brands &nbsp; <i class="ri ri-arrow-right-s-line"></i> &nbsp; <span class="text-primary fw-bold">${currentBrandName}</span>`);
         
-        $('#stockLevel1Container, #stockLevel3Container').hide();
+        $('#stockLevel1Container, #stockLevel3Container, #stockKeyHighlights').hide();
         $('#stockLevel2Container').show();
 
         if ($.fn.DataTable.isDataTable('#stockStylesTable')) {
@@ -286,7 +323,7 @@
         $('#btnBackToStockReport').attr('onclick', 'renderStockLevel1()');
         $('#stockBreadcrumbText').html(`All Brands &nbsp; <i class="ri ri-arrow-right-s-line"></i> &nbsp; <span class="text-primary fw-bold">${currentBrandName}</span>`);
 
-        $('#stockLevel1Container, #stockLevel3Container').hide();
+        $('#stockLevel1Container, #stockLevel3Container, #stockKeyHighlights').hide();
         $('#stockLevel2Container').show();
 
         if ($.fn.DataTable.isDataTable('#stockStylesTable')) {
@@ -545,10 +582,27 @@
             { data: 'DT_RowIndex', orderable: false, searchable: false, className: 'text-center' },
             { data: 'brand', className: 'text-start ps-3 fw-bold' },
             { data: 'width', className: 'text-center' },
-            { data: 'opening', className: 'text-end' },
+            {
+                data: 'opening',
+                className: 'text-end',
+                render: function(data, type, row) {
+                    if (type !== 'display') return data;
+                    if (!row.opening_styles || !row.opening_styles.length) return data;
+                    const lines = row.opening_styles.map(function(s) {
+                        const safeStyle = $('<div>').text(s.style).html();
+                        return '<div class="text-muted style-split-item" style="font-size: 0.72rem; line-height: 1.35; white-space: nowrap;">'
+                            + safeStyle + ': ' + s.qty
+                            + '</div>';
+                    }).join('');
+                    return '<div class="fw-semibold text-dark">' + data + '</div>' + lines;
+                }
+            },
             { data: 'inward', className: 'text-end text-success fw-semibold' },
             { data: 'outward', className: 'text-end text-danger fw-semibold' },
-            { data: 'closing', className: 'text-end fw-bold' }
+            { data: 'closing', className: 'text-end fw-bold' },
+            { data: 'closing_value', className: 'text-end fw-bold text-primary' },
+            { data: 'average', className: 'text-center' },
+            { data: 'avg_shirts', className: 'text-end fw-semibold' }
         ] : [
             { data: 'DT_RowIndex', orderable: false, searchable: false, className: 'text-center' },
             { data: 'item_name' },
@@ -587,6 +641,51 @@
                         $('#footer-stock-inward').html(json.totals.inward);
                         $('#footer-stock-outward').html(json.totals.outward);
                         $('#footer-stock-closing').html(json.totals.closing);
+                        $('#footer-stock-closing-value').html(json.totals.closing_value);
+                        $('#footer-stock-avg-shirts').html(json.totals.avg_shirts);
+
+                        if (json.highlights) {
+                            window.lastStockHighlights = json.highlights;
+                            var h = json.highlights;
+                            var esc = function(t) { return $('<div>').text(t).html(); };
+                            var moverHtml = (h.top_mover.inward_label !== 'No inward' || h.top_mover.outward_label !== 'No outward')
+                                ? 'Inward: <strong>' + esc(h.top_mover.inward_label) + '</strong> (' + esc(h.top_mover.inward_value) + ') | Outward: <strong>' + esc(h.top_mover.outward_label) + '</strong> (' + esc(h.top_mover.outward_value) + ').'
+                                : esc(h.width_split);
+                            var moverLabel = (h.top_mover.inward_label !== 'No inward' || h.top_mover.outward_label !== 'No outward')
+                                ? 'Top Movers (Period):'
+                                : 'Width Share:';
+
+                            var bulletsHtml = ''
+                                + '<li><strong>Top Stock Brand:</strong> <strong>' + esc(h.top_stock.label) + '</strong> is #1 with <strong>' + esc(h.top_stock.value) + '</strong> (' + esc(h.top_stock.sub) + ').</li>'
+                                + (h.lowest_stock ? '<li><strong>Lowest / Weakest Stock Brand:</strong> <strong>' + esc(h.lowest_stock.label) + '</strong> has the lowest stock at <strong>' + esc(h.lowest_stock.value) + '</strong> (' + esc(h.lowest_stock.value_amt) + '; ' + esc(h.lowest_stock.sub) + ').</li>' : '')
+                                + '<li><strong>Highest Stock Value:</strong> <strong>' + esc(h.top_value.label) + '</strong> leads at <strong>' + esc(h.top_value.value) + '</strong> (' + esc(h.top_value.sub) + ').</li>'
+                                + '<li><strong>Shirt Capacity (Average Shirts):</strong> <strong>' + esc(h.top_shirts.label) + '</strong> can yield <strong>' + esc(h.top_shirts.value) + '</strong> (' + esc(h.top_shirts.sub) + ').</li>'
+                                + '<li><strong>Stock Concentration:</strong> ' + esc(h.concentration) + '</li>'
+                                + '<li><strong>' + moverLabel + '</strong> ' + moverHtml + '</li>';
+
+                            $('#kh-bullets').html(bulletsHtml);
+
+                            var chartHtml = '';
+                            if (h.chart && h.chart.length) {
+                                chartHtml = h.chart.map(function(c) {
+                                    var barColor = (c.width === '58') ? '#6366f1' : '#f59e0b';
+                                    return ''
+                                        + '<div>'
+                                        + '  <div class="d-flex justify-content-between align-items-center mb-1" style="font-size: 0.74rem;">'
+                                        + '    <span class="fw-semibold text-dark">' + esc(c.label) + ' <span class="badge bg-light text-secondary border ms-1" style="font-size: 0.65rem;">' + c.share_pct + '%</span></span>'
+                                        + '    <span class="text-end"><strong class="text-primary">' + esc(c.closing_fmt) + '</strong> <span class="text-muted">(' + esc(c.value_fmt) + ')</span></span>'
+                                        + '  </div>'
+                                        + '  <div class="progress" style="height: 8px; background-color: #f1f5f9; border-radius: 4px;">'
+                                        + '    <div class="progress-bar" role="progressbar" style="width: ' + c.bar_pct + '%; background-color: ' + barColor + '; border-radius: 4px;"></div>'
+                                        + '  </div>'
+                                        + '</div>';
+                                }).join('');
+                            }
+                            $('#kh-bar-chart').html(chartHtml);
+                            $('#stockKeyHighlights').show();
+                        } else {
+                            $('#stockKeyHighlights').hide();
+                        }
                     } else {
                         $('#footer-acc-opening').html(json.totals.opening);
                         $('#footer-acc-inward').html(json.totals.inward);

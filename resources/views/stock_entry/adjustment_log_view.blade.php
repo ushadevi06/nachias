@@ -5,6 +5,7 @@
         $item = $log->stockEntryItem;
         $brandName = $item && $item->brand ? $item->brand->brand_name : '-';
         $styleName = $item && $item->style ? $item->style->style_name : '-';
+        $isFabric = ((int) ($storeCategoryId ?? 1)) === 1;
     @endphp
 
     <div class="container-xxl section-padding">
@@ -25,14 +26,20 @@
                 <div class="card shadow-sm">
                     <div class="card-body">
                         <div class="row g-3 mb-4">
-                            <div class="col-md-6">
+                            <div class="{{ $isFabric ? 'col-md-4' : 'col-md-6' }}">
+                                <label class="form-label fw-semibold">Store Category</label>
+                                <input type="text" class="form-control bg-light" value="{{ $storeCategoryName ?? 'FABRIC' }}" readonly>
+                            </div>
+                            <div class="{{ $isFabric ? 'col-md-4' : 'col-md-6' }}">
                                 <label class="form-label fw-semibold">Brand</label>
                                 <input type="text" class="form-control bg-light" value="{{ $brandName }}" readonly>
                             </div>
-                            <div class="col-md-6">
-                                <label class="form-label fw-semibold">Style</label>
-                                <input type="text" class="form-control bg-light" value="{{ $styleName }}" readonly>
-                            </div>
+                            @if($isFabric)
+                                <div class="col-md-4">
+                                    <label class="form-label fw-semibold">Style</label>
+                                    <input type="text" class="form-control bg-light" value="{{ $styleName }}" readonly>
+                                </div>
+                            @endif
                         </div>
 
                         <div class="table-responsive mb-4">
@@ -40,8 +47,12 @@
                                 <thead class="table-light">
                                     <tr>
                                         <th style="width: 50px;">#</th>
-                                        <th>Art No</th>
-                                        <th style="width: 120px;">Width</th>
+                                        @if($isFabric)
+                                            <th>Art No</th>
+                                            <th style="width: 120px;">Width</th>
+                                        @else
+                                            <th>Material Name</th>
+                                        @endif
                                         <th class="text-end" style="width: 190px;">Current System Closing</th>
                                         <th class="text-end" style="width: 200px;">Target Physical Closing <span class="text-danger">*</span></th>
                                         <th class="text-end" style="width: 180px;">Adjustment Difference</th>
@@ -55,8 +66,17 @@
                                         @endphp
                                         <tr>
                                             <td>{{ $index + 1 }}</td>
-                                            <td class="fw-semibold">{{ $gItem['art_no'] }}</td>
-                                            <td>{{ $gItem['width'] }}</td>
+                                            @if($isFabric)
+                                                <td class="fw-semibold">{{ $gItem['art_no'] }}</td>
+                                                <td>{{ $gItem['width'] }}</td>
+                                            @else
+                                                <td class="fw-semibold">
+                                                    {{ $gItem['material_name'] ?? $gItem['art_no'] }}
+                                                    @if(!empty($gItem['material_code']))
+                                                        <div class="small text-muted">{{ $gItem['material_code'] }}</div>
+                                                    @endif
+                                                </td>
+                                            @endif
                                             <td class="text-end fw-semibold">{{ number_format($gItem['prev_stock'], 2) }}</td>
                                             <td class="text-end fw-bold text-primary">{{ number_format($gItem['new_stock'], 2) }}</td>
                                             <td class="text-end fw-bold {{ $isPos ? 'text-success' : 'text-danger' }}">

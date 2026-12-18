@@ -24,6 +24,9 @@ class PurchaseReportController extends Controller
         if ($request->has('export') && $request->export === 'fabric-stock-excel') {
             return $this->exportFabricStockExcel($request);
         }
+        if ($request->has('export') && $request->export === 'fabric-stock-pdf') {
+            return $this->exportFabricStockPdf($request);
+        }
 
         if ($request->ajax() && ($request->has('draw') || ($request->has('report_type') && !$request->has('fetch_report')))) {
             if ($request->report_type === 'stock-report-drilldown') {
@@ -114,6 +117,42 @@ class PurchaseReportController extends Controller
         return view('reports.purchase_reports.accessories_store', compact('suppliers', 'brands'));
     }
 
+    public function dhotiesStore(Request $request)
+    {
+        if ($request->ajax() && ($request->has('draw') || ($request->has('report_type') && !$request->has('fetch_report')))) {
+            return $this->getReportJson($request, false, 7);
+        }
+
+        if ($request->ajax() && $request->has('fetch_report')) {
+            $html = [
+                'stock-report' => view('reports.purchase_reports._stock_report', ['isFabric' => false])->render(),
+            ];
+
+            return response()->json($html);
+        }
+
+        $mappedBrandIds = DB::table('brand_store_categories')
+            ->where('store_category_id', 7)
+            ->pluck('brand_id')
+            ->toArray();
+
+        $stockBrandIds = DB::table('stock_entry_items')
+            ->whereNotNull('brand_id')
+            ->where('brand_id', '>', 0)
+            ->where('store_category_id', 7)
+            ->whereNull('deleted_at')
+            ->pluck('brand_id')
+            ->toArray();
+
+        $dhotiBrandIds = array_unique(array_merge($mappedBrandIds, $stockBrandIds));
+        $brands = empty($dhotiBrandIds)
+            ? collect()
+            : \App\Models\Brand::whereIn('id', $dhotiBrandIds)->orderBy('brand_name', 'asc')->get();
+
+        $suppliers = Supplier::where('status', 'Active')->get();
+        return view('reports.purchase_reports.dhoties_store', compact('suppliers', 'brands'));
+    }
+
     private function buildSupplierPerformanceData($suppliers, Request $request)
     {
         $performanceData = [];
@@ -195,7 +234,11 @@ class PurchaseReportController extends Controller
             });
         }
         if ($request->brand_id) {
-            $query->where('brand_id', $request->brand_id);
+            if ($storeCategoryId == 1 && $isStockReport) {
+                $query->whereIn('brand_id', $this->getMergedStockBrandIds((int) $request->brand_id));
+            } else {
+                $query->where('brand_id', $request->brand_id);
+            }
         }
 
         $items = $query->get();
@@ -258,7 +301,10 @@ class PurchaseReportController extends Controller
 
     private function getStockData($storeCategoryId, Request $request, $isStockReport = false, $isMinStock = false)
     {
-        $query = \App\Models\StockEntryItem::with(['rawMaterial.artNos', 'item.brand', 'brand', 'style', 'color', 'fabricType', 'fabricWidth'])->where('store_category_id', $storeCategoryId);
+        $relations = ($storeCategoryId == 1 && $isStockReport)
+            ? ['item.brand', 'brand', 'style', 'fabricWidth', 'grnEntryItem']
+            : ['rawMaterial.artNos', 'item.brand', 'brand', 'style', 'color', 'fabricType', 'fabricWidth'];
+        $query = \App\Models\StockEntryItem::with($relations)->where('store_category_id', $storeCategoryId);
 
         if ($request->supplier_id) {
             $query->whereHas('grnEntryItem.grnEntry', function($q) use ($request) {
@@ -267,7 +313,11 @@ class PurchaseReportController extends Controller
         }
 
         if ($request->brand_id) {
-            $query->where('brand_id', $request->brand_id);
+            if ($storeCategoryId == 1 && $isStockReport) {
+                $query->whereIn('brand_id', $this->getMergedStockBrandIds((int) $request->brand_id));
+            } else {
+                $query->where('brand_id', $request->brand_id);
+            }
         }
 
         if ($isMinStock && $request->art_no) {
@@ -294,11 +344,76 @@ class PurchaseReportController extends Controller
         if ($storeCategoryId == 1 && $isStockReport) {
             $grouped = [];
             $fromDate = $request->from_date ? date('Y-m-d', strtotime($request->from_date)) : date('Y-m-d');
+            $toDateYmd = $request->to_date ? date('Y-m-d', strtotime($request->to_date)) : date('Y-m-d');
+
+            $outwardInPeriodByItem = [];
+            $stockItemIds = $stockItems->pluck('id')->all();
+            if (!empty($stockItemIds)) {
+                foreach (array_chunk($stockItemIds, 5000) as $idChunk) {
+                    $jcOut = DB::table('job_card_issue_items as jcii')
+                        ->join('job_card_entries as jce', 'jcii.job_card_entry_id', '=', 'jce.id')
+                        ->whereIn('jcii.stock_entry_item_id', $idChunk)
+                        ->whereNull('jcii.deleted_at')
+                        ->whereNull('jce.deleted_at')
+                        ->whereRaw('DATE(COALESCE(jce.job_card_date, jcii.created_at)) BETWEEN ? AND ?', [$fromDate, $toDateYmd])
+                        ->groupBy('jcii.stock_entry_item_id')
+                        ->selectRaw('jcii.stock_entry_item_id as item_id, SUM(jcii.qty_issue) as total_qty')
+                        ->pluck('total_qty', 'item_id');
+
+                    foreach ($jcOut as $id => $sum) {
+                        $outwardInPeriodByItem[$id] = ($outwardInPeriodByItem[$id] ?? 0.0) + (float) $sum;
+                    }
+
+                    $dnOut = DB::table('debit_note_items as dni')
+                        ->join('debit_notes as dn', 'dni.debit_note_id', '=', 'dn.id')
+                        ->whereIn('dni.stock_entry_item_id', $idChunk)
+                        ->whereNull('dn.deleted_at')
+                        ->where('dn.status', '!=', 'Cancelled')
+                        ->whereRaw('DATE(COALESCE(dn.debit_note_date, dni.created_at)) BETWEEN ? AND ?', [$fromDate, $toDateYmd])
+                        ->groupBy('dni.stock_entry_item_id')
+                        ->selectRaw('dni.stock_entry_item_id as item_id, SUM(dni.quantity) as total_qty')
+                        ->pluck('total_qty', 'item_id');
+
+                    foreach ($dnOut as $id => $sum) {
+                        $outwardInPeriodByItem[$id] = ($outwardInPeriodByItem[$id] ?? 0.0) + (float) $sum;
+                    }
+
+                    $adjOut = DB::table('stock_entry_adjustments')
+                        ->whereIn('stock_entry_item_id', $idChunk)
+                        ->where('qty', '<', 0)
+                        ->whereNull('deleted_at')
+                        ->whereRaw('DATE(created_at) BETWEEN ? AND ?', [$fromDate, $toDateYmd])
+                        ->groupBy('stock_entry_item_id')
+                        ->selectRaw('stock_entry_item_id as item_id, SUM(ABS(qty)) as total_qty')
+                        ->pluck('total_qty', 'item_id');
+
+                    foreach ($adjOut as $id => $sum) {
+                        $outwardInPeriodByItem[$id] = ($outwardInPeriodByItem[$id] ?? 0.0) + (float) $sum;
+                    }
+                }
+            }
+
             $defaultWidth = \App\Models\FabricSize::where('width', '36')->first();
             $defaultWidthId = $defaultWidth ? (int) $defaultWidth->id : 0;
+            $casinoDhotiSetBrand = \App\Models\Brand::whereRaw('UPPER(TRIM(brand_name)) = ?', ['CASINO DHOTI SET'])->first();
 
             foreach ($stockItems as $item) {
                 $brandId = $item->brand_id ?: 0;
+                $brandName = 'N/A';
+                if ($item->brand) {
+                    $brandName = $item->brand->brand_name;
+                } elseif ($item->item && $item->item->brand) {
+                    $brandName = $item->item->brand->name;
+                }
+
+                // Merge CASINO DHOTI SHIRT into CASINO DHOTI SET
+                if (strtoupper(trim((string) $brandName)) === 'CASINO DHOTI SHIRT') {
+                    $brandName = $casinoDhotiSetBrand ? $casinoDhotiSetBrand->brand_name : 'CASINO DHOTI SET';
+                    if ($casinoDhotiSetBrand) {
+                        $brandId = (int) $casinoDhotiSetBrand->id;
+                    }
+                }
+
                 $sizeVal = trim((string) ($item->size ?? ''));
                 $widthLabel = $item->fabricWidth
                     ? $item->fabricWidth->width
@@ -310,22 +425,19 @@ class PurchaseReportController extends Controller
                 $key = $brandId . '-' . ($fabricWidthId > 0 ? $fabricWidthId : ('w_' . $widthLabel));
 
                 if (!isset($grouped[$key])) {
-                    $brandName = 'N/A';
-                    if ($item->brand) {
-                        $brandName = $item->brand->brand_name;
-                    } elseif ($item->item && $item->item->brand) {
-                        $brandName = $item->item->brand->name;
-                    }
-
                     $grouped[$key] = [
                         'brand_id' => $brandId,
                         'fabric_width_id' => $fabricWidthId,
                         'brand' => $brandName,
                         'width' => $widthLabel,
                         'opening' => 0,
+                        'opening_styles' => [],
                         'inward' => 0,
                         'outward' => 0,
                         'closing' => 0,
+                        'closing_value' => 0,
+                        'average' => 0,
+                        'avg_shirts' => 0,
                         'avg_cost' => 0,
                         'closing_cost' => 0
                     ];
@@ -333,10 +445,21 @@ class PurchaseReportController extends Controller
 
                 $effectiveOut = (float) ($item->qty_out ?? 0) + (float) ($priorShortages[$item->id] ?? 0.0);
                 $qty = (float) $item->qty_in - $effectiveOut;
+                $rate = ($item->grnEntryItem && (float) $item->grnEntryItem->rate > 0)
+                    ? (float) $item->grnEntryItem->rate
+                    : (float) ($item->price ?? 0);
+                $grouped[$key]['closing_value'] += ($qty * $rate);
                 $date = $item->created_at->format('Y-m-d');
 
                 if ($date < $fromDate) {
-                    $grouped[$key]['opening'] += $qty;
+                    $outwardInPeriod = (float) ($outwardInPeriodByItem[$item->id] ?? 0.0);
+                    $openingQty = $qty + $outwardInPeriod;
+                    $grouped[$key]['opening'] += $openingQty;
+                    $grouped[$key]['outward'] += $outwardInPeriod;
+                    $styleName = $item->style && trim((string) $item->style->style_name) !== ''
+                        ? strtoupper(trim((string) $item->style->style_name))
+                        : 'OTHER';
+                    $grouped[$key]['opening_styles'][$styleName] = ($grouped[$key]['opening_styles'][$styleName] ?? 0) + $openingQty;
                 } else {
                     $grouped[$key]['inward'] += $item->qty_in;
                     $grouped[$key]['outward'] += $effectiveOut;
@@ -345,11 +468,22 @@ class PurchaseReportController extends Controller
 
             foreach ($grouped as &$group) {
                 $group['closing'] = $group['opening'] + $group['inward'] - $group['outward'];
+                $w = trim((string) ($group['width'] ?? ''));
+                $avg = ($w === '58') ? 1.5 : (($w === '36') ? 2.5 : 0.0);
+                $group['average'] = $avg;
+                $group['avg_shirts'] = $avg > 0 ? ($group['closing'] / $avg) : 0.0;
+                $group['opening_styles'] = array_filter($group['opening_styles'], function ($val) {
+                    return round((float) $val, 2) != 0.0;
+                });
+                arsort($group['opening_styles']);
             }
             unset($group);
 
             return array_values(array_filter($grouped, function($g) {
-                return $g['opening'] != 0 || $g['inward'] != 0 || $g['outward'] != 0 || $g['closing'] != 0;
+                return round((float) $g['opening'], 2) != 0.0
+                    || round((float) $g['inward'], 2) != 0.0
+                    || round((float) $g['outward'], 2) != 0.0
+                    || round((float) $g['closing'], 2) != 0.0;
             }));
         }
 
@@ -472,7 +606,10 @@ class PurchaseReportController extends Controller
         }
         unset($group);
         return array_values(array_filter($grouped, function($g) {
-            return $g['opening'] != 0 || $g['inward'] != 0 || $g['outward'] != 0 || $g['closing'] != 0;
+            return round((float) $g['opening'], 2) != 0.0
+                || round((float) $g['inward'], 2) != 0.0
+                || round((float) $g['outward'], 2) != 0.0
+                || round((float) $g['closing'], 2) != 0.0;
         }));
     }
 
@@ -488,7 +625,11 @@ class PurchaseReportController extends Controller
         }
 
         if ($request->brand_id) {
-            $query->where('brand_id', $request->brand_id);
+            if ($storeCategoryId == 1 && $isStockReport) {
+                $query->whereIn('brand_id', $this->getMergedStockBrandIds((int) $request->brand_id));
+            } else {
+                $query->where('brand_id', $request->brand_id);
+            }
         }
 
         $toDate = $request->to_date ? date('Y-m-d 23:59:59', strtotime($request->to_date)) : now();
@@ -576,7 +717,11 @@ class PurchaseReportController extends Controller
             $query->whereDate('job_card_date', '<=', date('Y-m-d', strtotime($request->to_date)));
         }
         if ($request->brand_id) {
-            $query->where('brand_id', $request->brand_id);
+            if ($storeCategoryId == 1 && $isStockReport) {
+                $query->whereIn('brand_id', $this->getMergedStockBrandIds((int) $request->brand_id));
+            } else {
+                $query->where('brand_id', $request->brand_id);
+            }
         }
 
         $jobCards = $query->get();
@@ -705,7 +850,11 @@ class PurchaseReportController extends Controller
             });
 
         if ($request->brand_id) {
-            $query->where('brand_id', $request->brand_id);
+            if ($storeCategoryId == 1 && $isStockReport) {
+                $query->whereIn('brand_id', $this->getMergedStockBrandIds((int) $request->brand_id));
+            } else {
+                $query->where('brand_id', $request->brand_id);
+            }
         }
             
         $items = $query->get();
@@ -775,10 +924,10 @@ class PurchaseReportController extends Controller
         return $grouped;
     }
 
-    private function getReportJson(Request $request, $isFabric)
+    private function getReportJson(Request $request, $isFabric, $storeCategoryId = null)
     {
         $reportType = $request->report_type;
-        $storeCategoryId = $isFabric ? 1 : 2;
+        $storeCategoryId = $storeCategoryId ?? ($isFabric ? 1 : 2);
         $start = (int) $request->input('start', 0);
         $length = (int) $request->input('length', 10);
         $draw = (int) $request->input('draw', 1);
@@ -1069,13 +1218,100 @@ class PurchaseReportController extends Controller
                 }
                 $filteredRecords = count($stockData);
 
+                $highlights = null;
                 if ($isFabric) {
+                    $totalClosingSum = (float) collect($stockData)->sum('closing');
+                    $totalShirtsSum = (float) collect($stockData)->sum('avg_shirts');
                     $totals = [
                         'opening' => number_format(collect($stockData)->sum('opening'), 2),
                         'inward' => number_format(collect($stockData)->sum('inward'), 2),
                         'outward' => number_format(collect($stockData)->sum('outward'), 2),
-                        'closing' => number_format(collect($stockData)->sum('closing'), 2),
+                        'closing' => number_format($totalClosingSum, 2),
+                        'closing_value' => '₹ ' . number_format(collect($stockData)->sum('closing_value'), 2),
+                        'avg_shirts' => number_format($totalShirtsSum, 0),
                     ];
+
+                    if (!empty($stockData)) {
+                        $stockColl = collect($stockData);
+                        $topStock = $stockColl->sortByDesc('closing')->first();
+                        $lowestStock = $stockColl->filter(fn ($r) => (float) $r['closing'] > 0)->sortBy('closing')->first() ?: $stockColl->sortBy('closing')->first();
+                        $topValue = $stockColl->sortByDesc('closing_value')->first();
+                        $topShirts = $stockColl->sortByDesc('avg_shirts')->first();
+                        $topInward = $stockColl->sortByDesc('inward')->first();
+                        $topOutward = $stockColl->sortByDesc('outward')->first();
+
+                        $topStockShare = $totalClosingSum > 0
+                            ? round(((float) $topStock['closing'] / $totalClosingSum) * 100, 1)
+                            : 0;
+
+                        $totalValueSum = (float) $stockColl->sum('closing_value');
+                        $w58Sum = (float) $stockColl->filter(fn ($r) => trim((string) ($r['width'] ?? '')) === '58')->sum('closing');
+                        $w36Sum = (float) $stockColl->filter(fn ($r) => trim((string) ($r['width'] ?? '')) === '36')->sum('closing');
+                        $w58Share = $totalClosingSum > 0 ? round(($w58Sum / $totalClosingSum) * 100, 1) : 0;
+                        $w36Share = $totalClosingSum > 0 ? round(($w36Sum / $totalClosingSum) * 100, 1) : 0;
+
+                        $top2 = $stockColl->sortByDesc('closing')->take(2);
+                        $top2Names = $top2->map(fn ($r) => $r['brand'] . ' (' . $r['width'] . '")')->implode(' and ');
+                        $top2Closing = (float) $top2->sum('closing');
+                        $top2Value = (float) $top2->sum('closing_value');
+                        $top2Share = $totalClosingSum > 0 ? round(($top2Closing / $totalClosingSum) * 100, 1) : 0;
+
+                        $sortedForChart = $stockColl->sortByDesc('closing')->values();
+                        $maxClosing = $sortedForChart->isNotEmpty() ? (float) $sortedForChart->first()['closing'] : 0;
+                        $chartRows = $sortedForChart->take(10)->map(function ($r) use ($totalClosingSum, $maxClosing) {
+                            $c = (float) $r['closing'];
+                            return [
+                                'label' => $r['brand'] . ' (' . $r['width'] . '")',
+                                'width' => (string) $r['width'],
+                                'closing_fmt' => number_format($c, 2) . ' m',
+                                'value_fmt' => '₹ ' . number_format((float) ($r['closing_value'] ?? 0), 2),
+                                'shirts_fmt' => ($r['average'] ?? 0) > 0 ? number_format((float) ($r['avg_shirts'] ?? 0), 0) . ' pcs' : '-',
+                                'share_pct' => $totalClosingSum > 0 ? round(($c / $totalClosingSum) * 100, 1) : 0,
+                                'bar_pct' => $maxClosing > 0 ? round(($c / $maxClosing) * 100, 1) : 0,
+                            ];
+                        })->all();
+
+                        $highlights = [
+                            'top_stock' => [
+                                'label' => $topStock['brand'] . ' (' . $topStock['width'] . '")',
+                                'value' => number_format((float) $topStock['closing'], 2) . ' m',
+                                'sub' => $topStockShare . '% of total stock',
+                            ],
+                            'lowest_stock' => [
+                                'label' => $lowestStock['brand'] . ' (' . $lowestStock['width'] . '")',
+                                'value' => number_format((float) $lowestStock['closing'], 2) . ' m',
+                                'value_amt' => '₹ ' . number_format((float) ($lowestStock['closing_value'] ?? 0), 2),
+                                'sub' => ($totalClosingSum > 0 ? round(((float) $lowestStock['closing'] / $totalClosingSum) * 100, 2) : 0) . '% of total stock',
+                            ],
+                            'top_value' => [
+                                'label' => $topValue['brand'] . ' (' . $topValue['width'] . '")',
+                                'value' => '₹ ' . number_format((float) $topValue['closing_value'], 2),
+                                'sub' => 'Total Value: ₹ ' . number_format($totalValueSum, 2),
+                            ],
+                            'top_shirts' => [
+                                'label' => $topShirts['brand'] . ' (' . $topShirts['width'] . '")',
+                                'value' => number_format((float) $topShirts['avg_shirts'], 0) . ' pcs',
+                                'sub' => 'Total: ' . number_format($totalShirtsSum, 0) . ' shirts',
+                            ],
+                            'top_mover' => [
+                                'inward_label' => ($topInward && (float) $topInward['inward'] > 0)
+                                    ? $topInward['brand'] . ' (' . $topInward['width'] . '")'
+                                    : 'No inward',
+                                'inward_value' => ($topInward && (float) $topInward['inward'] > 0)
+                                    ? '+' . number_format((float) $topInward['inward'], 2) . ' m'
+                                    : '0.00 m',
+                                'outward_label' => ($topOutward && (float) $topOutward['outward'] > 0)
+                                    ? $topOutward['brand'] . ' (' . $topOutward['width'] . '")'
+                                    : 'No outward',
+                                'outward_value' => ($topOutward && (float) $topOutward['outward'] > 0)
+                                    ? '-' . number_format((float) $topOutward['outward'], 2) . ' m'
+                                    : '0.00 m',
+                            ],
+                            'width_split' => '58" Width: ' . number_format($w58Sum, 2) . ' m (' . $w58Share . '%) | 36" Width: ' . number_format($w36Sum, 2) . ' m (' . $w36Share . '%)',
+                            'concentration' => $top2Names . ' contribute ' . number_format($top2Closing, 2) . ' m (' . $top2Share . '% of closing stock; ₹ ' . number_format($top2Value, 2) . ').',
+                            'chart' => $chartRows,
+                        ];
+                    }
                 } else {
                     $totals = [
                         'opening' => number_format(collect($stockData)->sum('opening'), 2),
@@ -1094,14 +1330,25 @@ class PurchaseReportController extends Controller
                 
                 foreach ($stockData as $stock) {
                     if ($isFabric) {
+                        $openingStylesFormatted = [];
+                        foreach (($stock['opening_styles'] ?? []) as $sName => $sQty) {
+                            $openingStylesFormatted[] = [
+                                'style' => $sName,
+                                'qty' => number_format((float) $sQty, 2),
+                            ];
+                        }
                         $data[] = [
                             'DT_RowIndex' => $count++,
                             'brand' => $stock['brand'],
                             'width' => $stock['width'],
                             'opening' => number_format($stock['opening'], 2),
+                            'opening_styles' => $openingStylesFormatted,
                             'inward' => number_format($stock['inward'], 2),
                             'outward' => number_format($stock['outward'], 2),
                             'closing' => number_format($stock['closing'], 2),
+                            'closing_value' => '₹ ' . number_format((float) ($stock['closing_value'] ?? 0), 2),
+                            'average' => ($stock['average'] ?? 0) > 0 ? number_format((float) $stock['average'], 2) : '-',
+                            'avg_shirts' => ($stock['average'] ?? 0) > 0 ? number_format((float) ($stock['avg_shirts'] ?? 0), 0) : '-',
                             'brand_id' => $stock['brand_id'] ?? 0,
                             'fabric_width_id' => $stock['fabric_width_id'] ?? 0,
                         ];
@@ -1723,6 +1970,7 @@ class PurchaseReportController extends Controller
             'recordsFiltered' => $filteredRecords,
             'data' => $data,
             'totals' => $totals,
+            'highlights' => $highlights ?? null,
         ]);
     }
 
@@ -2190,6 +2438,30 @@ class PurchaseReportController extends Controller
         }
     }
 
+    /**
+     * Expand brand IDs for fabric stock report so CASINO DHOTI SHIRT is merged with CASINO DHOTI SET.
+     */
+    private function getMergedStockBrandIds(?int $brandId = null, string $brandName = ''): array
+    {
+        $resolvedName = strtoupper(trim($brandName));
+        if ($resolvedName === '' && $brandId && $brandId > 0) {
+            $b = \App\Models\Brand::find($brandId);
+            $resolvedName = $b ? strtoupper(trim((string) $b->brand_name)) : '';
+        }
+
+        if (in_array($resolvedName, ['CASINO DHOTI SET', 'CASINO DHOTI SHIRT'], true)) {
+            $ids = \App\Models\Brand::whereIn(DB::raw('UPPER(TRIM(brand_name))'), ['CASINO DHOTI SET', 'CASINO DHOTI SHIRT'])
+                ->pluck('id')
+                ->map(fn ($id) => (int) $id)
+                ->all();
+            if (!empty($ids)) {
+                return $ids;
+            }
+        }
+
+        return ($brandId && $brandId > 0) ? [(int) $brandId] : [];
+    }
+
     private function getStockReportStylesData(Request $request)
     {
         $brandId = $request->brand_id;
@@ -2212,8 +2484,9 @@ class PurchaseReportController extends Controller
             })
             ->whereNull('deleted_at');
 
-        if ($brandId && $brandId > 0) {
-            $query->where('brand_id', $brandId);
+        $mergedBrandIds = $this->getMergedStockBrandIds($brandId ? (int) $brandId : null, $brandName);
+        if (!empty($mergedBrandIds)) {
+            $query->whereIn('brand_id', $mergedBrandIds);
         } elseif (!empty($bIds)) {
             $query->whereIn('brand_id', $bIds);
         } elseif (!empty($brandName) && $brandName !== 'N/A') {
@@ -2331,8 +2604,9 @@ class PurchaseReportController extends Controller
         })
         ->whereNull('deleted_at');
 
-        if ($brandId && $brandId > 0) {
-            $query->where('brand_id', $brandId);
+        $mergedBrandIds = $this->getMergedStockBrandIds($brandId ? (int) $brandId : null, $brandName);
+        if (!empty($mergedBrandIds)) {
+            $query->whereIn('brand_id', $mergedBrandIds);
         } elseif (!empty($bIds)) {
             $query->whereIn('brand_id', $bIds);
         } elseif (!empty($brandName) && $brandName !== 'N/A') {
@@ -3331,6 +3605,138 @@ class PurchaseReportController extends Controller
             new \App\Exports\FabricRawStockExport($tree, $meta),
             $fileName
         );
+    }
+
+    public function exportFabricStockPdf(Request $request)
+    {
+        $search = trim((string) ($request->search ?? ''));
+        $stockData = $this->getStockData(1, $request, true);
+
+        if ($search !== '') {
+            $searchLower = strtolower($search);
+            $stockData = array_values(array_filter($stockData, function ($item) use ($searchLower) {
+                return strpos(strtolower((string) ($item['brand'] ?? '')), $searchLower) !== false
+                    || strpos(strtolower((string) ($item['width'] ?? '')), $searchLower) !== false
+                    || strpos(number_format((float) ($item['opening'] ?? 0), 2), $searchLower) !== false
+                    || strpos(number_format((float) ($item['inward'] ?? 0), 2), $searchLower) !== false
+                    || strpos(number_format((float) ($item['outward'] ?? 0), 2), $searchLower) !== false
+                    || strpos(number_format((float) ($item['closing'] ?? 0), 2), $searchLower) !== false;
+            }));
+        }
+
+        $stockColl = collect($stockData);
+        $totalClosingSum = (float) $stockColl->sum('closing');
+        $totalShirtsSum = (float) $stockColl->sum('avg_shirts');
+        $totalValueSum = (float) $stockColl->sum('closing_value');
+
+        $totals = [
+            'opening' => number_format((float) $stockColl->sum('opening'), 2),
+            'inward' => number_format((float) $stockColl->sum('inward'), 2),
+            'outward' => number_format((float) $stockColl->sum('outward'), 2),
+            'closing' => number_format($totalClosingSum, 2),
+            'closing_value' => '₹ ' . number_format($totalValueSum, 2),
+            'avg_shirts' => number_format($totalShirtsSum, 0),
+        ];
+
+        $highlights = null;
+        if (!empty($stockData)) {
+            $topStock = $stockColl->sortByDesc('closing')->first();
+            $lowestStock = $stockColl->filter(fn ($r) => (float) $r['closing'] > 0)->sortBy('closing')->first() ?: $stockColl->sortBy('closing')->first();
+            $topValue = $stockColl->sortByDesc('closing_value')->first();
+            $topShirts = $stockColl->sortByDesc('avg_shirts')->first();
+            $topInward = $stockColl->sortByDesc('inward')->first();
+            $topOutward = $stockColl->sortByDesc('outward')->first();
+
+            $topStockShare = $totalClosingSum > 0 ? round(((float) $topStock['closing'] / $totalClosingSum) * 100, 1) : 0;
+            $w58Sum = (float) $stockColl->filter(fn ($r) => trim((string) ($r['width'] ?? '')) === '58')->sum('closing');
+            $w36Sum = (float) $stockColl->filter(fn ($r) => trim((string) ($r['width'] ?? '')) === '36')->sum('closing');
+            $w58Share = $totalClosingSum > 0 ? round(($w58Sum / $totalClosingSum) * 100, 1) : 0;
+            $w36Share = $totalClosingSum > 0 ? round(($w36Sum / $totalClosingSum) * 100, 1) : 0;
+
+            $top2 = $stockColl->sortByDesc('closing')->take(2);
+            $top2Names = $top2->map(fn ($r) => $r['brand'] . ' (' . $r['width'] . '")')->implode(' and ');
+            $top2Closing = (float) $top2->sum('closing');
+            $top2Value = (float) $top2->sum('closing_value');
+            $top2Share = $totalClosingSum > 0 ? round(($top2Closing / $totalClosingSum) * 100, 1) : 0;
+
+            $sortedForChart = $stockColl->sortByDesc('closing')->values();
+            $maxClosing = $sortedForChart->isNotEmpty() ? (float) $sortedForChart->first()['closing'] : 0;
+            $chartRows = $sortedForChart->take(10)->map(function ($r) use ($totalClosingSum, $maxClosing) {
+                $c = (float) $r['closing'];
+                return [
+                    'label' => $r['brand'] . ' (' . $r['width'] . '")',
+                    'width' => (string) $r['width'],
+                    'closing_fmt' => number_format($c, 2) . ' m',
+                    'value_fmt' => '₹ ' . number_format((float) ($r['closing_value'] ?? 0), 2),
+                    'share_pct' => $totalClosingSum > 0 ? round(($c / $totalClosingSum) * 100, 1) : 0,
+                    'bar_pct' => $maxClosing > 0 ? round(($c / $maxClosing) * 100, 1) : 0,
+                ];
+            })->all();
+
+            $highlights = [
+                'top_stock' => [
+                    'label' => $topStock['brand'] . ' (' . $topStock['width'] . '")',
+                    'value' => number_format((float) $topStock['closing'], 2) . ' m',
+                    'sub' => $topStockShare . '% of total stock',
+                ],
+                'lowest_stock' => [
+                    'label' => $lowestStock['brand'] . ' (' . $lowestStock['width'] . '")',
+                    'value' => number_format((float) $lowestStock['closing'], 2) . ' m',
+                    'value_amt' => '₹ ' . number_format((float) ($lowestStock['closing_value'] ?? 0), 2),
+                    'sub' => ($totalClosingSum > 0 ? round(((float) $lowestStock['closing'] / $totalClosingSum) * 100, 2) : 0) . '% of total stock',
+                ],
+                'top_value' => [
+                    'label' => $topValue['brand'] . ' (' . $topValue['width'] . '")',
+                    'value' => '₹ ' . number_format((float) $topValue['closing_value'], 2),
+                    'sub' => 'Total Value: ₹ ' . number_format($totalValueSum, 2),
+                ],
+                'top_shirts' => [
+                    'label' => $topShirts['brand'] . ' (' . $topShirts['width'] . '")',
+                    'value' => number_format((float) $topShirts['avg_shirts'], 0) . ' pcs',
+                    'sub' => 'Total: ' . number_format($totalShirtsSum, 0) . ' shirts',
+                ],
+                'top_mover' => [
+                    'inward_label' => ($topInward && (float) $topInward['inward'] > 0)
+                        ? $topInward['brand'] . ' (' . $topInward['width'] . '")'
+                        : 'No inward',
+                    'inward_value' => ($topInward && (float) $topInward['inward'] > 0)
+                        ? '+' . number_format((float) $topInward['inward'], 2) . ' m'
+                        : '0.00 m',
+                    'outward_label' => ($topOutward && (float) $topOutward['outward'] > 0)
+                        ? $topOutward['brand'] . ' (' . $topOutward['width'] . '")'
+                        : 'No outward',
+                    'outward_value' => ($topOutward && (float) $topOutward['outward'] > 0)
+                        ? '-' . number_format((float) $topOutward['outward'], 2) . ' m'
+                        : '0.00 m',
+                ],
+                'width_split' => '58" Width: ' . number_format($w58Sum, 2) . ' m (' . $w58Share . '%) | 36" Width: ' . number_format($w36Sum, 2) . ' m (' . $w36Share . '%)',
+                'concentration' => $top2Names . ' contribute ' . number_format($top2Closing, 2) . ' m (' . $top2Share . '% of closing stock; ₹ ' . number_format($top2Value, 2) . ').',
+                'chart' => $chartRows,
+            ];
+        }
+
+        $fromDate = $request->from_date ? date('d-m-Y', strtotime(str_replace('/', '-', $request->from_date))) : null;
+        $toDate = $request->to_date ? date('d-m-Y', strtotime(str_replace('/', '-', $request->to_date))) : null;
+        $periodLabel = ($fromDate && $toDate)
+            ? "{$fromDate} to {$toDate}"
+            : ($fromDate ? "From {$fromDate}" : ($toDate ? "Up to {$toDate}" : 'Today (' . date('d-m-Y') . ')'));
+        $brandLabel = $request->brand_id ? (\App\Models\Brand::find($request->brand_id)?->brand_name ?? 'Selected Brand') : 'All Brands';
+        $supplierLabel = $request->supplier_id ? (Supplier::find($request->supplier_id)?->name ?? 'Selected Supplier') : 'All Suppliers';
+
+        $meta = [
+            'filter_summary' => "Period: {$periodLabel}  |  Brand: {$brandLabel}  |  Supplier: {$supplierLabel}",
+            'as_on_date' => $toDate ?: date('d M Y'),
+            'generated_at' => date('d-m-Y h:i A'),
+        ];
+
+        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('reports.purchase_reports.fabric_stock_pdf', [
+            'rows' => $stockData,
+            'totals' => $totals,
+            'highlights' => $highlights,
+            'meta' => $meta,
+        ])->setPaper('a4', 'landscape');
+
+        return $pdf->download('Fabric_Stock_Report_' . date('Ymd_His') . '.pdf');
     }
 }
 

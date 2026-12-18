@@ -734,7 +734,44 @@ class StockEntryController extends Controller
             return unauthorizedRedirect();
         }
 
-        $brands = DB::table('brands')->whereNull('deleted_at')->orderBy('brand_name')->get(['id', 'brand_name']);
+        $storeCategories = DB::table('store_categories')
+            ->whereIn('id', [1, 2, 7])
+            ->whereNull('deleted_at')
+            ->orderBy('id')
+            ->get(['id', 'category_name']);
+
+        $brandsByCategory = [];
+        foreach ([1, 2, 7] as $catId) {
+            $mappedBrandIds = DB::table('brand_store_categories')
+                ->where('store_category_id', $catId)
+                ->pluck('brand_id')
+                ->all();
+
+            $stockBrandIds = DB::table('stock_entry_items')
+                ->where('stock_type', 'raw_material')
+                ->where(function ($q) use ($catId) {
+                    $q->where('store_category_id', $catId);
+                    if ($catId === 1) {
+                        $q->orWhereNull('store_category_id');
+                    }
+                })
+                ->whereNotNull('brand_id')
+                ->whereNull('deleted_at')
+                ->distinct()
+                ->pluck('brand_id')
+                ->all();
+
+            $allBrandIds = array_values(array_unique(array_merge($mappedBrandIds, $stockBrandIds)));
+            $brandsByCategory[$catId] = empty($allBrandIds)
+                ? collect()
+                : DB::table('brands')
+                    ->whereIn('id', $allBrandIds)
+                    ->whereNull('deleted_at')
+                    ->orderBy('brand_name')
+                    ->get(['id', 'brand_name']);
+        }
+
+        $brands = $brandsByCategory[1] ?? collect();
         $styles = DB::table('styles')->whereNull('deleted_at')->orderBy('style_name')->get(['id', 'style_name']);
         $widths = DB::table('fabric_sizes')->whereNull('deleted_at')->orderBy('width')->get(['id', 'width']);
         $artNos = DB::table('stock_entry_items')
@@ -749,7 +786,7 @@ class StockEntryController extends Controller
             ->orderBy('art_no')
             ->pluck('art_no');
 
-        return view('stock_entry.adjust_fabric_closing', compact('brands', 'styles', 'widths', 'artNos'));
+        return view('stock_entry.adjust_fabric_closing', compact('storeCategories', 'brandsByCategory', 'brands', 'styles', 'widths', 'artNos'));
     }
 
     public function getFabricClosingSummary(Request $request, \App\Services\FabricStockAdjustmentService $service)
@@ -825,22 +862,27 @@ class StockEntryController extends Controller
 
     public function getFabricBulkClosingSummary(Request $request, \App\Services\FabricStockAdjustmentService $service)
     {
-        $request->validate([
+        $storeCategoryId = (int) ($request->input('store_category_id') ?: 1);
+
+        $rules = [
+            'store_category_id' => 'nullable|integer|in:1,2,7',
             'brand_id' => 'required',
-            'style_id' => 'required',
+            'style_id' => $storeCategoryId === 1 ? 'required' : 'nullable',
             'fabric_width_id' => 'nullable',
             'art_no' => 'nullable|string',
-        ], [
+        ];
+        $request->validate($rules, [
             'brand_id.required' => 'Please select a Brand.',
             'style_id.required' => 'Please select a Style.',
         ]);
 
-        $filters = $request->only([
-            'brand_id',
-            'style_id',
-            'fabric_width_id',
-            'art_no',
-        ]);
+        $filters = [
+            'store_category_id' => $storeCategoryId,
+            'brand_id' => $request->input('brand_id'),
+            'style_id' => $storeCategoryId === 1 ? $request->input('style_id') : null,
+            'fabric_width_id' => $storeCategoryId === 1 ? $request->input('fabric_width_id') : null,
+            'art_no' => $request->input('art_no'),
+        ];
         $cacheKey = 'fabric_bulk_closing_' . (auth()->id() ?? 'guest') . '_' . md5(json_encode($filters));
 
         if ($request->boolean('fresh')) {
@@ -878,7 +920,12 @@ class StockEntryController extends Controller
             $filteredRows = array_values(array_filter($baseRows, function ($row) use ($needle) {
                 $artNo = mb_strtolower((string) ($row['art_no'] ?? ''));
                 $width = mb_strtolower((string) ($row['width'] ?? ''));
-                return str_contains($artNo, $needle) || str_contains($width, $needle);
+                $materialName = mb_strtolower((string) ($row['material_name'] ?? ''));
+                $materialCode = mb_strtolower((string) ($row['material_code'] ?? ''));
+                return str_contains($artNo, $needle)
+                    || str_contains($width, $needle)
+                    || str_contains($materialName, $needle)
+                    || str_contains($materialCode, $needle);
             }));
         } else {
             $filteredRows = $baseRows;
@@ -891,11 +938,17 @@ class StockEntryController extends Controller
         if ($orderColIdx !== null && $orderColIdx !== '') {
             $colIdx = (int) $orderColIdx;
             if ($colIdx === 1 || $colIdx === 2 || $colIdx === 3) {
-                usort($filteredRows, function ($a, $b) use ($colIdx, $orderDir) {
+                usort($filteredRows, function ($a, $b) use ($colIdx, $orderDir, $storeCategoryId) {
                     if ($colIdx === 1) {
-                        $cmp = strnatcasecmp((string) ($a['art_no'] ?? ''), (string) ($b['art_no'] ?? ''));
+                        $valA = $storeCategoryId !== 1 ? ($a['material_name'] ?? '') : ($a['art_no'] ?? '');
+                        $valB = $storeCategoryId !== 1 ? ($b['material_name'] ?? '') : ($b['art_no'] ?? '');
+                        $cmp = strnatcasecmp((string) $valA, (string) $valB);
                     } elseif ($colIdx === 2) {
-                        $cmp = strnatcasecmp((string) ($a['width'] ?? ''), (string) ($b['width'] ?? ''));
+                        if ($storeCategoryId !== 1) {
+                            $cmp = ((float) ($a['current_closing'] ?? 0)) <=> ((float) ($b['current_closing'] ?? 0));
+                        } else {
+                            $cmp = strnatcasecmp((string) ($a['width'] ?? ''), (string) ($b['width'] ?? ''));
+                        }
                     } else {
                         $cmp = ((float) ($a['current_closing'] ?? 0)) <=> ((float) ($b['current_closing'] ?? 0));
                     }
@@ -914,7 +967,9 @@ class StockEntryController extends Controller
 
         foreach ($pagedRows as $i => &$row) {
             $row['DT_RowIndex'] = $start + $i + 1;
-            $row['row_key'] = ($row['art_no'] ?? '') . '::' . ($row['fabric_width_id'] ?? '');
+            $row['row_key'] = $storeCategoryId !== 1
+                ? ('rm::' . ($row['raw_material_id'] ?? ($row['art_no'] ?? $i)))
+                : (($row['art_no'] ?? '') . '::' . ($row['fabric_width_id'] ?? ''));
         }
         unset($row);
 
@@ -931,21 +986,26 @@ class StockEntryController extends Controller
 
     public function adjustFabricClosingBulk(Request $request, \App\Services\FabricStockAdjustmentService $service)
     {
+        $storeCategoryId = (int) ($request->input('store_category_id') ?: 1);
+
         $validated = $request->validate([
+            'store_category_id' => 'nullable|integer|in:1,2,7',
             'brand_id' => 'required',
-            'style_id' => 'required',
+            'style_id' => $storeCategoryId === 1 ? 'required' : 'nullable',
             'reason' => 'required|string|max:255',
             'approved_by' => 'required|string|max:120',
             'items' => 'required|array|min:1',
-            'items.*.art_no' => 'required|string',
+            'items.*.art_no' => 'nullable|string',
+            'items.*.raw_material_id' => 'nullable|integer',
+            'items.*.material_name' => 'nullable|string',
             'items.*.fabric_width_id' => 'nullable',
             'items.*.width' => 'nullable|string',
             'items.*.target_closing' => 'required|numeric|min:0',
         ], [
             'brand_id.required' => 'Please select a Brand.',
             'style_id.required' => 'Please select a Style.',
-            'items.required' => 'Please enter Target Physical Closing for at least one Art No.',
-            'items.min' => 'Please enter Target Physical Closing for at least one Art No.',
+            'items.required' => 'Please enter Target Physical Closing for at least one item.',
+            'items.min' => 'Please enter Target Physical Closing for at least one item.',
         ]);
 
         try {
@@ -954,13 +1014,17 @@ class StockEntryController extends Controller
                 $validated['reason'],
                 $validated['approved_by'],
                 [
+                    'store_category_id' => $storeCategoryId,
                     'brand_id' => $validated['brand_id'],
-                    'style_id' => $validated['style_id'],
+                    'style_id' => $storeCategoryId === 1 ? ($validated['style_id'] ?? null) : null,
                 ]
             );
 
             foreach ($results as $res) {
                 $firstAdjId = StockEntryAdjustment::where('adjustment_no', $res['adjustment_no'])->value('id') ?? 0;
+                $itemLabel = $storeCategoryId !== 1
+                    ? ($res['material_name'] ?? $res['art_no'])
+                    : $res['art_no'];
                 addLog(
                     'create',
                     'Stock Adjustment',
@@ -968,8 +1032,11 @@ class StockEntryController extends Controller
                     $firstAdjId,
                     ['previous_closing' => $res['previous_closing']],
                     [
+                        'store_category_id' => $storeCategoryId,
                         'adjustment_no' => $res['adjustment_no'],
                         'art_no' => $res['art_no'],
+                        'raw_material_id' => $res['raw_material_id'] ?? null,
+                        'material_name' => $res['material_name'] ?? null,
                         'width' => $res['width'],
                         'target_closing' => $res['target_closing'],
                         'difference' => $res['difference'],
@@ -977,7 +1044,7 @@ class StockEntryController extends Controller
                         'approved_by' => $validated['approved_by'],
                         'affected_lots' => $res['affected_lots'],
                     ],
-                    "Adjusted closing stock for {$res['art_no']} ({$res['adjustment_no']}) from {$res['previous_closing']} to {$res['target_closing']}"
+                    "Adjusted closing stock for {$itemLabel} ({$res['adjustment_no']}) from {$res['previous_closing']} to {$res['target_closing']}"
                 );
             }
 
@@ -1076,6 +1143,10 @@ class StockEntryController extends Controller
             $first = $itemLots->first();
             $stItem = $first->stockEntryItem;
             $artNo = $stItem && $stItem->art_no ? $stItem->art_no : '-';
+            $materialName = $first->rawMaterial
+                ? $first->rawMaterial->name
+                : ($stItem && $stItem->art_no ? $stItem->art_no : '-');
+            $materialCode = $first->rawMaterial ? ($first->rawMaterial->code ?? '') : '';
             $width = $stItem && $stItem->fabricWidth
                 ? $stItem->fabricWidth->width
                 : ($stItem && $stItem->size ? $stItem->size : '-');
@@ -1096,6 +1167,8 @@ class StockEntryController extends Controller
 
             return [
                 'art_no' => $artNo,
+                'material_name' => $materialName,
+                'material_code' => $materialCode,
                 'width' => $width,
                 'prev_stock' => $prevStock,
                 'new_stock' => $newStock,
@@ -1127,7 +1200,10 @@ class StockEntryController extends Controller
             ];
         })->values();
 
-        return view('stock_entry.adjustment_log_view', compact('log', 'baseAdjNo', 'groupedItems'));
+        $storeCategoryId = (int) ($log->store_category_id ?? ($log->stockEntryItem->store_category_id ?? 1));
+        $storeCategoryName = DB::table('store_categories')->where('id', $storeCategoryId)->value('category_name') ?? 'FABRIC';
+
+        return view('stock_entry.adjustment_log_view', compact('log', 'baseAdjNo', 'groupedItems', 'storeCategoryId', 'storeCategoryName'));
     }
 
     public function exportFinishedGoods(Request $request)

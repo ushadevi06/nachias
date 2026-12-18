@@ -15,12 +15,16 @@ class FabricStockAdjustmentService
      */
     private function buildMatchingQuery(array $filters)
     {
+        $storeCategoryId = !empty($filters['store_category_id']) ? (int) $filters['store_category_id'] : 1;
+
         $query = StockEntryItem::query()
             ->leftJoin('stock_entries as se', 'stock_entry_items.stock_entry_id', '=', 'se.id')
             ->where('stock_entry_items.stock_type', 'raw_material')
-            ->where(function ($q) {
-                $q->where('stock_entry_items.store_category_id', 1)
-                  ->orWhereNull('stock_entry_items.store_category_id');
+            ->where(function ($q) use ($storeCategoryId) {
+                $q->where('stock_entry_items.store_category_id', $storeCategoryId);
+                if ($storeCategoryId === 1) {
+                    $q->orWhereNull('stock_entry_items.store_category_id');
+                }
             })
             ->whereNull('stock_entry_items.deleted_at')
             ->whereNull('se.deleted_at')
@@ -70,6 +74,10 @@ class FabricStockAdjustmentService
             $query->where('stock_entry_items.art_no', $artNo);
         }
 
+        if (!empty($filters['raw_material_id'])) {
+            $query->where('stock_entry_items.raw_material_id', (int) $filters['raw_material_id']);
+        }
+
         return $query;
     }
 
@@ -83,25 +91,46 @@ class FabricStockAdjustmentService
             return [];
         }
 
-        return StockEntryAdjustment::whereIn('stock_entry_item_id', $itemIds)
-            ->where('qty', '<', 0)
+        $itemIdSet = array_flip($itemIds);
+
+        $validEntryNos = DB::table('stock_entries as se2')
+            ->join('stock_entry_items as sei2', 'sei2.stock_entry_id', '=', 'se2.id')
+            ->where('se2.entry_type', 'Stock Adjustment')
+            ->where('sei2.qty_in', 0)
+            ->where('sei2.qty_out', '>', 0)
+            ->whereNull('se2.deleted_at')
+            ->whereNull('sei2.deleted_at')
+            ->distinct()
+            ->pluck('se2.stock_entry_no')
+            ->flip()
+            ->all();
+
+        if (empty($validEntryNos)) {
+            return [];
+        }
+
+        $rows = StockEntryAdjustment::where('qty', '<', 0)
             ->whereNull('deleted_at')
-            ->whereExists(function ($q) {
-                $q->select(DB::raw(1))
-                    ->from('stock_entries as se2')
-                    ->join('stock_entry_items as sei2', 'sei2.stock_entry_id', '=', 'se2.id')
-                    ->where('se2.entry_type', 'Stock Adjustment')
-                    ->whereRaw("se2.stock_entry_no = SUBSTRING_INDEX(stock_entry_adjustments.adjustment_no, '-L', 1)")
-                    ->where('sei2.qty_in', 0)
-                    ->where('sei2.qty_out', '>', 0)
-                    ->whereNull('se2.deleted_at')
-                    ->whereNull('sei2.deleted_at');
-            })
-            ->select('stock_entry_item_id', DB::raw('SUM(ABS(qty)) as total_shortage'))
-            ->groupBy('stock_entry_item_id')
-            ->pluck('total_shortage', 'stock_entry_item_id')
-            ->map(fn ($v) => round((float) $v, 2))
-            ->toArray();
+            ->select('stock_entry_item_id', 'adjustment_no', 'qty')
+            ->get();
+
+        $totals = [];
+        foreach ($rows as $row) {
+            $itemId = $row->stock_entry_item_id;
+            if (!isset($itemIdSet[$itemId])) {
+                continue;
+            }
+            $baseNo = explode('-L', (string) $row->adjustment_no)[0];
+            if (isset($validEntryNos[$baseNo])) {
+                $totals[$itemId] = ($totals[$itemId] ?? 0.0) + abs((float) $row->qty);
+            }
+        }
+
+        foreach ($totals as $itemId => $val) {
+            $totals[$itemId] = round($val, 2);
+        }
+
+        return $totals;
     }
 
     private function getPriorShortageByItem(array $itemIds): array
@@ -155,6 +184,72 @@ class FabricStockAdjustmentService
      */
     public function getBulkClosingSummary(array $filters): array
     {
+        $storeCategoryId = !empty($filters['store_category_id']) ? (int) $filters['store_category_id'] : 1;
+
+        if ($storeCategoryId !== 1) {
+            $items = $this->buildMatchingQuery($filters)
+                ->leftJoin('raw_materials as rm', 'stock_entry_items.raw_material_id', '=', 'rm.id')
+                ->addSelect('rm.name as rm_name', 'rm.code as rm_code')
+                ->orderBy('rm.name', 'asc')
+                ->orderByRaw('COALESCE(se.stock_date, DATE(stock_entry_items.created_at)) ASC')
+                ->orderBy('stock_entry_items.id', 'asc')
+                ->get();
+
+            if ($items->isEmpty()) {
+                return [];
+            }
+
+            $priorShortages = $this->getPriorShortageByItem($items->pluck('id')->all());
+            $grouped = [];
+
+            foreach ($items as $item) {
+                $rmId = $item->raw_material_id ? (int) $item->raw_material_id : null;
+                $materialName = trim((string) ($item->rm_name ?? ''));
+                $materialCode = trim((string) ($item->rm_code ?? ''));
+                $artNo = trim((string) ($item->art_no ?? ''));
+                $displayName = $materialName !== '' ? $materialName : ($artNo !== '' ? $artNo : ('Item #' . $item->id));
+                $groupKey = $rmId ? ('rm:' . $rmId) : ('art:' . $displayName);
+
+                if (!isset($grouped[$groupKey])) {
+                    $grouped[$groupKey] = [
+                        'raw_material_id' => $rmId,
+                        'material_name' => $displayName,
+                        'material_code' => $materialCode,
+                        'art_no' => $materialCode !== '' ? $materialCode : $artNo,
+                        'fabric_width_id' => null,
+                        'width' => '-',
+                        'current_closing' => 0.0,
+                        'total_lots' => 0,
+                        'lots' => [],
+                    ];
+                }
+
+                $priorShortage = (float) ($priorShortages[$item->id] ?? 0.0);
+                $effectiveOutward = round((float) $item->qty_out + $priorShortage, 2);
+                $bal = round((float) $item->qty_in - $effectiveOutward, 2);
+
+                if ($bal <= 0) {
+                    continue;
+                }
+
+                $grouped[$groupKey]['current_closing'] = round($grouped[$groupKey]['current_closing'] + $bal, 2);
+                $grouped[$groupKey]['lots'][] = [
+                    'id' => $item->id,
+                    'stock_entry_no' => $item->stock_entry_no ?: '-',
+                    'stock_date' => $item->stock_date ? date('d-m-Y', strtotime($item->stock_date)) : '-',
+                    'qty_in' => round((float) $item->qty_in, 2),
+                    'qty_out' => $effectiveOutward,
+                    'balance' => $bal,
+                    'price' => round((float) $item->price, 2),
+                ];
+                $grouped[$groupKey]['total_lots'] = count($grouped[$groupKey]['lots']);
+            }
+
+            $rows = array_values($grouped);
+            usort($rows, fn ($a, $b) => strnatcasecmp($a['material_name'], $b['material_name']));
+            return $rows;
+        }
+
         $items = $this->buildMatchingQuery($filters)
             ->whereNotNull('stock_entry_items.art_no')
             ->where('stock_entry_items.art_no', '!=', '')
@@ -256,11 +351,13 @@ class FabricStockAdjustmentService
             foreach (array_values($items) as $idx => $entry) {
                 $itemAdjNo = count($items) > 1 ? ($masterAdjNo . '-A' . ($idx + 1)) : $masterAdjNo;
                 $params = [
+                    'store_category_id' => !empty($baseFilters['store_category_id']) ? (int) $baseFilters['store_category_id'] : 1,
                     'brand_id' => $baseFilters['brand_id'] ?? null,
                     'style_id' => $baseFilters['style_id'] ?? null,
+                    'raw_material_id' => !empty($entry['raw_material_id']) ? (int) $entry['raw_material_id'] : null,
                     'fabric_width_id' => !empty($entry['fabric_width_id']) ? $entry['fabric_width_id'] : null,
                     'width' => (empty($entry['fabric_width_id']) && !empty($entry['width']) && $entry['width'] !== '-') ? $entry['width'] : null,
-                    'art_no' => trim((string) $entry['art_no']),
+                    'art_no' => trim((string) ($entry['art_no'] ?? '')),
                     'target_closing' => $entry['target_closing'],
                     'reason' => $reason,
                     'approved_by' => $approvedBy,
@@ -270,6 +367,8 @@ class FabricStockAdjustmentService
                 $res = $this->adjustClosing($params);
                 $res['master_adjustment_no'] = $masterAdjNo;
                 $res['art_no'] = $params['art_no'];
+                $res['raw_material_id'] = $params['raw_material_id'];
+                $res['material_name'] = $entry['material_name'] ?? $params['art_no'];
                 $res['width'] = $entry['width'] ?? '-';
                 $results[] = $res;
             }
@@ -383,6 +482,7 @@ class FabricStockAdjustmentService
                         'adjustment_no' => $lotAdjNo,
                         'stock_entry_item_id' => $item->id,
                         'raw_material_id' => $item->raw_material_id,
+                        'store_category_id' => $item->store_category_id ?? (!empty($params['store_category_id']) ? (int) $params['store_category_id'] : 1),
                         'qty' => -$deduct,
                         'previous_stock' => $avail,
                         'new_stock' => $newBal,
@@ -439,6 +539,7 @@ class FabricStockAdjustmentService
                     'adjustment_no' => $adjNo,
                     'stock_entry_item_id' => $newItem->id,
                     'raw_material_id' => $newItem->raw_material_id,
+                    'store_category_id' => $newItem->store_category_id ?? (!empty($params['store_category_id']) ? (int) $params['store_category_id'] : 1),
                     'qty' => $diff,
                     'previous_stock' => $currentClosing,
                     'new_stock' => $targetClosing,

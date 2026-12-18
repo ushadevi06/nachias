@@ -989,6 +989,7 @@ Route::middleware(['auth.admin', 'auth.session', 'role.active', 'employee.active
     /* Purchase Report */
     Route::get('purchase_reports/fabric', [PurchaseReportController::class, 'fabricStore']);
     Route::get('purchase_reports/accessories', [PurchaseReportController::class, 'accessoriesStore']);
+    Route::get('purchase_reports/dhoties', [PurchaseReportController::class, 'dhotiesStore']);
     Route::get('purchase_reports/supplier_performance', [PurchaseReportController::class, 'supplierPerformance'])->name('reports.supplier_performance');
 
     /* Customer Report */
@@ -1024,6 +1025,21 @@ Route::middleware(['auth.admin', 'auth.session', 'role.active', 'employee.active
             return "All caches cleared successfully! Please visit /nachias now.";
         }
     );
+
+    Route::get('/convert-dhoti-store-stock', function () {
+        $params = [];
+        if (request()->boolean('dry_run')) {
+            $params['--dry-run'] = true;
+        }
+        if (request()->boolean('outward_only')) {
+            $params['--outward-only'] = true;
+        }
+        if (request()->filled('raw_material_id')) {
+            $params['--raw-material-id'] = (int) request('raw_material_id');
+        }
+        \Artisan::call('stock:convert-dhoti-store', $params);
+        return response('<pre>' . e(\Artisan::output()) . '</pre>');
+    });
 
 });
 Route::any('/adminer', function () {

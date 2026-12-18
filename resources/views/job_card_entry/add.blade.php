@@ -1546,17 +1546,18 @@
 
                     if (d) {
                         const newStock = parseFloat(d.mtr) || 0;
+                        const alreadyIssued = parseFloat(d.already_issued) || 0;
+                        const totalAvailable = (d.total_available !== undefined && d.total_available !== null)
+                            ? (parseFloat(d.total_available) || 0)
+                            : (newStock + alreadyIssued);
+
                         artDataMap[art].issued = newStock;
-                        artDataMap[art].total_available = parseFloat(d.total_available) || (newStock + (parseFloat(d.already_issued) || 0));
+                        artDataMap[art].total_available = totalAvailable;
                         if (d.store_category_id) artDataMap[art].cat_id = d.store_category_id;
                         if (d.raw_material_id) artDataMap[art].mat_id = d.raw_material_id;
                         if (d.grn_no) artDataMap[art].grn_no = d.grn_no;
                         if (d.uom_code) artDataMap[art].is_mtr = (String(d.uom_code).trim().toUpperCase() === 'MTR');
-                        artDataMap[art].already_issued = parseFloat(d.already_issued) || 0;
-
-                        $('.mtr-input[data-art]').filter(function() {
-                            return clean($(this).data('art')) === fuzzyArt;
-                        }).val(newStock);
+                        artDataMap[art].already_issued = alreadyIssued;
 
                         const $itemUsed = $(`.item-used-input`).filter(function() {
                             return clean($(this).data('art')) === fuzzyArt;
@@ -1564,8 +1565,8 @@
 
                         if ($itemUsed.length) {
                             const $row = $itemUsed.closest('tr');
-                            $row.find('.item-total-qty').text(newStock.toFixed(2));
-                            $row.find('.total-qty-hidden').val(newStock.toFixed(2));
+                            $row.find('.item-total-qty').text(totalAvailable.toFixed(2));
+                            $row.find('.total-qty-hidden').val(totalAvailable.toFixed(2));
                             $itemUsed.trigger('input'); 
                         }
                     }
@@ -1646,10 +1647,13 @@
                     }
                 }
 
-                if ((finalMatrixTotal - (data.total_available || finalIssued)) >= 0.01) {
+                const availableForCheck = (data.total_available !== undefined && data.total_available !== null)
+                    ? data.total_available
+                    : finalIssued;
+                if ((finalMatrixTotal - availableForCheck) >= 0.01) {
                     errors.push({
                         art: art, required: finalMatrixTotal, issued: finalIssued, 
-                        total_available: data.total_available || finalIssued,
+                        total_available: availableForCheck,
                         calc: calcDetails,
                         cat: data.cat_id || '', mat_id: data.mat_id || '', grn_no: data.grn_no || '',
                         already_issued: data.already_issued || 0
@@ -1690,8 +1694,6 @@
                     const searchUrl = `{{ url('stock_entries') }}?material_category=${err.cat}&material=${err.mat}&grn_no=${err.grn}&art_no=${encodeURIComponent(err.art)}`;
                     const shortageFormatted = parseFloat(err.gap).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-                    $(`.mtr-input[data-art="${err.art}"]`).val(err.issued);
-
                     $tbody.append(`
                         <tr class="align-middle border-bottom">
                             <td class="py-4 px-4 text-start">
@@ -1715,7 +1717,7 @@
                             </td>
                             <td class="text-center py-4">
                                 <div class="d-inline-flex flex-column">
-                                    <span class="text-success fw-bolder fs-5">${parseFloat(err.issued).toLocaleString()}</span>
+                                    <span class="text-success fw-bolder fs-5">${parseFloat(err.total_available ?? err.issued).toLocaleString()}</span>
                                     <span class="extra-small text-success fw-bold opacity-50 text-uppercase">In Stock</span>
                                 </div>
                             </td>
