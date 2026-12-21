@@ -1955,6 +1955,7 @@
 
             let selectedIds = [];
             let selectedEntries = [];
+            let removedIds = [];
             let searchTimer = null;
 
             function syncSelectedIdsFromDom() {
@@ -1993,6 +1994,7 @@
 
             function addTag(id, text) {
                 id = String(id);
+                removedIds = removedIds.filter(x => x !== id);
                 if (selectedIds.includes(id)) return;
                 selectedIds.push(id);
                 if (!selectedEntries.some(e => String(e.id) === id)) {
@@ -2008,6 +2010,9 @@
                 id = String(id);
                 selectedIds = selectedIds.filter(x => x !== id);
                 selectedEntries = selectedEntries.filter(x => String(x.id) !== id);
+                if (!removedIds.includes(id)) {
+                    removedIds.push(id);
+                }
                 $hiddenWrap.find(`input[value="${id}"]`).remove();
                 renderStockTags();
                 refreshMatrixFromIds();
@@ -2033,7 +2038,7 @@
                         'Content-Type': 'application/json',
                         'X-CSRF-TOKEN': '{{ csrf_token() }}'
                     },
-                    body: JSON.stringify({ ids: selectedIds, job_card_id: jobCardId })
+                    body: JSON.stringify({ ids: selectedIds, removed_ids: removedIds, job_card_id: jobCardId })
                 })
                 .then(response => response.json())
                 .then(data => {
@@ -2340,7 +2345,7 @@
                         'Content-Type': 'application/json',
                         'X-CSRF-TOKEN': '{{ csrf_token() }}'
                     },
-                    body: JSON.stringify({ ids: selectedIds, job_card_id: jobCardId })
+                    body: JSON.stringify({ ids: selectedIds, removed_ids: removedIds, job_card_id: jobCardId })
                 })
                 .then(response => response.json())
                 .then(data => {

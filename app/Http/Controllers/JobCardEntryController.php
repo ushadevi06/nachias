@@ -3487,6 +3487,7 @@ class JobCardEntryController extends Controller
     public function getStockEntryDetails(Request $request)
     {
         $ids = $request->input('ids', []);
+        $removedIds = $request->input('removed_ids', []);
         $jobCardId = $request->input('job_card_id');
 
         if (empty($ids)) {
@@ -3584,6 +3585,56 @@ class JobCardEntryController extends Controller
 
         $allKeys = $filteredItems->pluck('composite_key')->unique()->toArray();
         $savedKeys = $issuedQtys->keys()->toArray();
+
+        if (!empty($removedIds) && !empty($savedKeys)) {
+            $removedArtNos = [];
+            $remSeIds = [];
+            $remFilters = [];
+            foreach ((array) $removedIds as $combinedId) {
+                $combinedId = (string) $combinedId;
+                if (strpos($combinedId, '::') !== false) {
+                    list($seId, $target) = explode('::', $combinedId, 2);
+                    $remSeIds[] = $seId;
+                    if (strpos($target, '|') !== false) {
+                        list($type, $val) = explode('|', $target, 2);
+                        $remFilters[$seId][] = ['type' => $type, 'val' => $val];
+                        if ($type === 'art' && trim((string) $val) !== '') {
+                            $removedArtNos[] = trim((string) $val);
+                        }
+                    }
+                } elseif ($combinedId !== '') {
+                    $remSeIds[] = $combinedId;
+                }
+            }
+
+            if (!empty($remSeIds)) {
+                $remItems = StockEntryItem::withTrashed()->whereIn('stock_entry_id', array_unique($remSeIds))->get();
+                foreach ($remItems as $ri) {
+                    $seId = (string) $ri->stock_entry_id;
+                    $matches = !isset($remFilters[$seId]);
+                    if (!$matches) {
+                        foreach ($remFilters[$seId] as $f) {
+                            if (
+                                ($f['type'] === 'rm' && $ri->raw_material_id == $f['val']) ||
+                                ($f['type'] === 'item' && $ri->item_id == $f['val']) ||
+                                ($f['type'] === 'art' && $ri->art_no == $f['val'])
+                            ) {
+                                $matches = true;
+                                break;
+                            }
+                        }
+                    }
+                    if ($matches && trim((string) $ri->art_no) !== '') {
+                        $removedArtNos[] = trim((string) $ri->art_no);
+                    }
+                }
+            }
+
+            if (!empty($removedArtNos)) {
+                $savedKeys = array_values(array_diff($savedKeys, array_unique($removedArtNos)));
+            }
+        }
+
         $finalKeys = array_values(array_unique(array_merge($allKeys, $savedKeys)));
 
         $groupedItems = $filteredItems->groupBy('composite_key');
