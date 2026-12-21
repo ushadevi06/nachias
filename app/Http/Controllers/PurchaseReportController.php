@@ -469,15 +469,17 @@ class PurchaseReportController extends Controller
 
                 $effectiveOut = (float) ($item->qty_out ?? 0) + (float) ($priorShortages[$item->id] ?? 0.0);
                 $qty = (float) $item->qty_in - $effectiveOut;
+                $outwardInPeriod = (float) ($outwardInPeriodByItem[$item->id] ?? 0.0);
+                $outwardAfterToDate = (float) ($outwardAfterToDateByItem[$item->id] ?? 0.0);
+                $closingAsOfToDate = $qty + $outwardAfterToDate;
                 $rate = ($item->grnEntryItem && (float) $item->grnEntryItem->rate > 0)
                     ? (float) $item->grnEntryItem->rate
                     : (float) ($item->price ?? 0);
-                $grouped[$key]['closing_value'] += ($qty * $rate);
+                $grouped[$key]['closing_value'] += ($closingAsOfToDate * $rate);
                 $date = $item->created_at->format('Y-m-d');
 
                 if ($date < $fromDate) {
-                    $outwardInPeriod = (float) ($outwardInPeriodByItem[$item->id] ?? 0.0);
-                    $openingQty = $qty + $outwardInPeriod;
+                    $openingQty = $closingAsOfToDate + $outwardInPeriod;
                     $grouped[$key]['opening'] += $openingQty;
                     $grouped[$key]['outward'] += $outwardInPeriod;
                     $styleName = $item->style && trim((string) $item->style->style_name) !== ''
@@ -486,7 +488,7 @@ class PurchaseReportController extends Controller
                     $grouped[$key]['opening_styles'][$styleName] = ($grouped[$key]['opening_styles'][$styleName] ?? 0) + $openingQty;
                 } else {
                     $grouped[$key]['inward'] += $item->qty_in;
-                    $grouped[$key]['outward'] += $effectiveOut;
+                    $grouped[$key]['outward'] += $outwardInPeriod;
                 }
             }
 
