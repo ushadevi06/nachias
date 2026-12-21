@@ -91,6 +91,7 @@
                                     <th class="ps-4 py-3 text-muted text-uppercase small fw-bold" width="80">S.No</th>
                                     <th class="py-3 text-muted text-uppercase small fw-bold">Raw Material</th>
                                     <th class="py-3 text-muted text-uppercase small fw-bold">Art No</th>
+                                    <th class="py-3 text-muted text-uppercase small fw-bold">HSN Code</th>
                                     <th class="py-3 text-muted text-uppercase small fw-bold">Supplier Design Name</th>
                                     <th class="py-3 text-muted text-uppercase small fw-bold text-center">Quantity / UOM</th>
                                     <th class="py-3 text-muted text-uppercase small fw-bold text-end">Rate</th>
@@ -100,7 +101,7 @@
                             <tbody>
                                 @if($debitNote->items->isEmpty())
                                     <tr>
-                                        <td colspan="7" class="text-center py-5 text-muted">
+                                        <td colspan="8" class="text-center py-5 text-muted">
                                             <i class="ri ri-information-line fs-3 d-block mb-2"></i>
                                             No items found for this debit note
                                         </td>
@@ -110,12 +111,16 @@
                                     @php
                                         $supplierDesignName = '-';
                                         $artNo = '-';
+                                        $hsnCode = $item->hsn_code ?? '';
                                         if ($item->purchase_invoice_item_id) {
                                             $dbInvItem = \App\Models\PurchaseInvoiceItem::with(['purchaseOrderItem', 'purchaseInvoice'])->find($item->purchase_invoice_item_id);
                                             $poItem = $dbInvItem->purchaseOrderItem ?? ($dbInvItem?->purchaseInvoice?->purchase_order_id ? \App\Models\PurchaseOrderItem::where('purchase_order_id', $dbInvItem->purchaseInvoice->purchase_order_id)->where('raw_material_id', $dbInvItem->raw_material_id)->first() : null);
                                             $supplierDesignName = $poItem->supplier_design_name ?? '-';
                                             $grnItem = \App\Models\GrnEntryItem::where('purchase_invoice_item_id', $item->purchase_invoice_item_id)->first();
                                             $artNo = $grnItem->art_no ?? '-';
+                                            if ($hsnCode === '') {
+                                                $hsnCode = $dbInvItem->hsn_code ?? '';
+                                            }
                                         } elseif ($item->stock_entry_item_id) {
                                             $dbStockItem = \App\Models\StockEntryItem::with('grnEntryItem')->find($item->stock_entry_item_id);
                                             $artNo = $dbStockItem->art_no ?? $dbStockItem?->grnEntryItem?->art_no ?? '-';
@@ -132,6 +137,9 @@
                                         </td>
                                         <td>
                                             {{ $artNo }}
+                                        </td>
+                                        <td>
+                                            {{ $hsnCode ?: '-' }}
                                         </td>
                                         <td>
                                             {{ $supplierDesignName }}

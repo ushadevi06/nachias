@@ -479,7 +479,7 @@
 
         $('#stockDrilldownBreadcrumbs').attr('style', 'display: flex !important;');
         $('#btnBackToStockReport').attr('onclick', 'renderStockLevel1()');
-        $('#stockBreadcrumbText').html(`Accessories Store &nbsp; <i class="ri-arrow-right-s-line"></i> &nbsp; <span class="text-primary fw-bold">${currentBrandName}</span>`);
+        $('#stockBreadcrumbText').html(`Accessories Store &nbsp; <i class="ri ri-arrow-right-s-line"></i> &nbsp; <span class="text-primary fw-bold">${currentBrandName}</span>`);
 
         $('#stockLevel1Container, #stockLevel2Container, #stockLevel3Container').hide();
         $('#accDrilldownContainer').show();

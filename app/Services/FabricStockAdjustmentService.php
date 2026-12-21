@@ -75,13 +75,13 @@ class FabricStockAdjustmentService
             });
         }
 
-        $artNo = trim((string)($filters['art_no'] ?? ''));
-        if ($artNo !== '') {
-            $query->where('stock_entry_items.art_no', $artNo);
-        }
-
         if (!empty($filters['raw_material_id'])) {
             $query->where('stock_entry_items.raw_material_id', (int) $filters['raw_material_id']);
+        } else {
+            $artNo = trim((string)($filters['art_no'] ?? ''));
+            if ($artNo !== '') {
+                $query->where('stock_entry_items.art_no', $artNo);
+            }
         }
 
         return $query;

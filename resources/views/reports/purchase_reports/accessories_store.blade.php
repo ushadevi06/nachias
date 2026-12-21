@@ -32,6 +32,7 @@
                         <option value="stock-report">📦 Stock Report</option>
                         <option value="ageing-report">⏳ Stock Ageing</option>
                         <option value="cost-report">💰 Average Cost</option>
+                        <option value="consumption-report">📊 Average Consumption</option>
                         <option value="minstock-report">⚠️ Minimum Stock</option>
                         <option value="return-report">🔄 Return Goods</option>
                         <option value="performance-report">⭐ Supplier Performance</option>
@@ -99,6 +100,9 @@
                 
                 <div class="tab-pane fade" id="cost-report" role="tabpanel">
                     @include('reports.purchase_reports._cost_report')
+                </div>
+                <div class="tab-pane fade" id="consumption-report" role="tabpanel">
+                    @include('reports.purchase_reports._accessories_consumption_report')
                 </div>
                 <div class="tab-pane fade" id="minstock-report" role="tabpanel">
                     @include('reports.purchase_reports._minstock_report', ['isFabric' => false])

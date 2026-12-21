@@ -143,7 +143,7 @@
       $extraSummaryLines += (int)ceil($suppAddrLen / 65) - 1;
   }
 
-  $rowsOnLastPage = max(1, 16 - $extraSummaryLines);
+  $rowsOnLastPage = max(1, 14 - $extraSummaryLines);
   $rowsOnFullPage = 25;
 
   $pages = [];
@@ -301,43 +301,47 @@
     </table>
 
     <!-- ITEMS TABLE SECTION -->
-    <div class="table-wrapper" style="border-top:1px solid #000;">
+    <div class="table-wrapper" style="border-top:none;">
       <table width="100%" cellpadding="0" cellspacing="0" class="content-table"
         style="border-collapse:collapse; table-layout:fixed; width:100%;">
-        <tr style="height:0; visibility:hidden; line-height:0;">
-          <td style="width:5%;"></td>
-          <td style="width:29%;"></td>
-          <td style="width:10%;"></td>
-          <td style="width:10%;"></td>
-          <td style="width:8%;"></td>
-          <td style="width:8%;"></td>
-          <td style="width:15%;"></td>
-          <td style="width:15%;"></td>
-        </tr>
+        <colgroup>
+          <col style="width:4%;">
+          <col style="width:23%;">
+          <col style="width:10%;">
+          <col style="width:9%;">
+          <col style="width:11%;">
+          <col style="width:12%;">
+          <col style="width:6%;">
+          <col style="width:11%;">
+          <col style="width:14%;">
+        </colgroup>
         <tbody>
           <tr style="background-color:#f2f2f2;">
             <th
-              style="border-bottom:1px solid #000; border-right:1px solid #000; font-size:10px; padding:6px 2px; text-align:center;">
+              style="border-bottom:1px solid #000; border-right:1px solid #000; font-size:9.5px; padding:6px 3px; text-align:center; vertical-align:middle;">
               S.No</th>
             <th
-              style="border-bottom:1px solid #000; border-right:1px solid #000; font-size:10px; padding:6px 2px; text-align:center;">
+              style="border-bottom:1px solid #000; border-right:1px solid #000; font-size:9.5px; padding:6px 3px; text-align:center; vertical-align:middle;">
               ITEM DESCRIPTION</th>
             <th
-              style="border-bottom:1px solid #000; border-right:1px solid #000; font-size:10px; padding:6px 2px; text-align:center;">
+              style="border-bottom:1px solid #000; border-right:1px solid #000; font-size:9.5px; padding:6px 3px; text-align:center; vertical-align:middle;">
               ART NO</th>
             <th
-              style="border-bottom:1px solid #000; border-right:1px solid #000; font-size:10px; padding:6px 2px; text-align:center;">
+              style="border-bottom:1px solid #000; border-right:1px solid #000; font-size:9.5px; padding:6px 3px; text-align:center; vertical-align:middle;">
+              HSN CODE</th>
+            <th
+              style="border-bottom:1px solid #000; border-right:1px solid #000; font-size:9.5px; padding:6px 3px; text-align:center; vertical-align:middle;">
               SUPPLIER DESIGN NAME</th>
             <th
-              style="border-bottom:1px solid #000; border-right:1px solid #000; font-size:10px; padding:6px 2px; text-align:center;">
+              style="border-bottom:1px solid #000; border-right:1px solid #000; font-size:9.5px; padding:6px 3px; text-align:center; vertical-align:middle;">
               QUANTITY</th>
             <th
-              style="border-bottom:1px solid #000; border-right:1px solid #000; font-size:10px; padding:6px 2px; text-align:center;">
+              style="border-bottom:1px solid #000; border-right:1px solid #000; font-size:9.5px; padding:6px 3px; text-align:center; vertical-align:middle;">
               UOM</th>
             <th
-              style="border-bottom:1px solid #000; border-right:1px solid #000; font-size:10px; padding:6px 2px; text-align:center;">
+              style="border-bottom:1px solid #000; border-right:1px solid #000; font-size:9.5px; padding:6px 3px; text-align:center; vertical-align:middle;">
               RATE (₹)</th>
-            <th style="border-bottom:1px solid #000; font-size:10px; padding:6px 2px; text-align:center;">AMOUNT (₹)
+            <th style="border-bottom:1px solid #000; font-size:9.5px; padding:6px 3px; text-align:center; vertical-align:middle;">AMOUNT (₹)
             </th>
           </tr>
 
@@ -346,6 +350,7 @@
               $overallIndex++;
               $supplierDesignName = '-';
               $artNo = '-';
+              $hsnCode = $item->hsn_code ?? '';
 
               if ($item->purchase_invoice_item_id) {
                 $dbInvItem = \App\Models\PurchaseInvoiceItem::with(['purchaseOrderItem', 'purchaseInvoice'])->find($item->purchase_invoice_item_id);
@@ -353,6 +358,9 @@
                 $supplierDesignName = $poItem->supplier_design_name ?? '-';
                 $grnItem = \App\Models\GrnEntryItem::where('purchase_invoice_item_id', $item->purchase_invoice_item_id)->first();
                 $artNo = $grnItem->art_no ?? '-';
+                if ($hsnCode === '') {
+                  $hsnCode = $dbInvItem->hsn_code ?? '';
+                }
               } elseif ($item->stock_entry_item_id) {
                 $dbStockItem = \App\Models\StockEntryItem::with('grnEntryItem')->find($item->stock_entry_item_id);
                 $artNo = $dbStockItem->art_no ?? $dbStockItem?->grnEntryItem?->art_no ?? '-';
@@ -360,26 +368,28 @@
               }
             @endphp
             <tr>
-              <td style="padding:5px; text-align:center; font-size:11px; border-right:1px solid #000;">{{ $overallIndex }}</td>
-              <td style="padding:5px; font-size:11px; border-right:1px solid #000;">{{ $item->rawMaterial->name ?? '' }}</td>
-              <td style="padding:5px; font-size:11px; border-right:1px solid #000;">{{ $artNo }}</td>
-              <td style="padding:5px; font-size:11px; border-right:1px solid #000;">{{ $supplierDesignName }}</td>
-              <td style="padding:5px; text-align:right; font-size:11px; border-right:1px solid #000;">
+              <td style="padding:4px 3px; text-align:center; font-size:10px; border-right:1px solid #000; word-wrap:break-word;">{{ $overallIndex }}</td>
+              <td style="padding:4px 4px; font-size:10px; border-right:1px solid #000; word-wrap:break-word;">{{ $item->rawMaterial->name ?? '' }}</td>
+              <td style="padding:4px 4px; font-size:10px; border-right:1px solid #000; word-wrap:break-word;">{{ $artNo }}</td>
+              <td style="padding:4px 3px; text-align:center; font-size:10px; border-right:1px solid #000; word-wrap:break-word;">{{ $hsnCode ?: '-' }}</td>
+              <td style="padding:4px 4px; font-size:10px; border-right:1px solid #000; word-wrap:break-word;">{{ $supplierDesignName }}</td>
+              <td style="padding:4px 4px; text-align:right; font-size:10px; border-right:1px solid #000; white-space:nowrap;">
                 {{ number_format($item->quantity, 2) }}
               </td>
-              <td style="padding:5px; text-align:center; font-size:11px; border-right:1px solid #000;">
+              <td style="padding:4px 3px; text-align:center; font-size:10px; border-right:1px solid #000;">
                 {{ $item->uom->uom_code ?? '-' }}
               </td>
-              <td style="padding:5px; text-align:right; font-size:11px; border-right:1px solid #000;">
+              <td style="padding:4px 4px; text-align:right; font-size:10px; border-right:1px solid #000; white-space:nowrap;">
                 {{ number_format($item->rate, 2) }}
               </td>
-              <td style="padding:5px; text-align:right; font-size:11px;">{{ number_format($item->amount, 2) }}</td>
+              <td style="padding:4px 4px; text-align:right; font-size:10px; white-space:nowrap;">{{ number_format($item->amount, 2) }}</td>
             </tr>
           @endforeach
 
           @for($i = 0; $i < $fillerRows; $i++)
             <tr>
-              <td style="height:22px; border-right:1px solid #000;">&nbsp;</td>
+              <td style="height:18px; border-right:1px solid #000;">&nbsp;</td>
+              <td style="border-right:1px solid #000;">&nbsp;</td>
               <td style="border-right:1px solid #000;">&nbsp;</td>
               <td style="border-right:1px solid #000;">&nbsp;</td>
               <td style="border-right:1px solid #000;">&nbsp;</td>
@@ -399,8 +409,8 @@
               $taxableAmt = $debitNote->taxable_amount ?? (($debitNote->sub_total + $preGstCharges) - $discountAmt);
             @endphp
             <tr style="border-top:1px solid #000; font-weight:bold;">
-              <td colspan="4" style="border-right:1px solid #000; padding:5px; text-align:right; font-size:11px;">Total</td>
-              <td style="border-right:1px solid #000; padding:5px; text-align:right; font-size:11px;">
+              <td colspan="5" style="border-right:1px solid #000; padding:5px; text-align:right; font-size:10px;">Total</td>
+              <td style="border-right:1px solid #000; padding:5px 4px; text-align:right; font-size:10px; white-space:nowrap;">
                 {{ number_format($totalMeters, 2) }}
               </td>
               <td style="border-right:1px solid #000; padding:5px;">&nbsp;</td>
@@ -409,8 +419,8 @@
             </tr>
 
             <tr style="border-top:1px solid #000; font-weight:bold;">
-              <td colspan="6" style="border-right:1px solid #000; padding:6px; text-align:right; font-size:11px;">Sub Total</td>
-              <td colspan="2" style="text-align:right; padding:6px; border-top:1px solid #000; font-size:11px;">
+              <td colspan="7" style="border-right:1px solid #000; padding:5px; text-align:right; font-size:10px;">Sub Total</td>
+              <td colspan="2" style="text-align:right; padding:5px; border-top:1px solid #000; font-size:10px;">
                 {{ number_format($debitNote->sub_total, 2) }}
               </td>
             </tr>
@@ -419,52 +429,52 @@
               @foreach($debitNote->charges->where('tax_type', 'Pre-GST') as $ch)
                 @if($ch->charge_amount > 0)
                   <tr>
-                    <td colspan="6" style="border-right:1px solid #000; padding:4px; text-align:right; font-size:11px;">{{ $ch->charge_name }}</td>
-                    <td colspan="2" style="text-align:right; padding:4px; font-size:11px;">{{ number_format($ch->charge_amount, 2) }}</td>
+                    <td colspan="7" style="border-right:1px solid #000; padding:4px 5px; text-align:right; font-size:10px;">{{ $ch->charge_name }}</td>
+                    <td colspan="2" style="text-align:right; padding:4px 5px; font-size:10px;">{{ number_format($ch->charge_amount, 2) }}</td>
                   </tr>
                 @endif
               @endforeach
             @elseif($preGstCharges > 0)
               <tr>
-                <td colspan="6" style="border-right:1px solid #000; padding:4px; text-align:right; font-size:11px;">Pre-GST Charges</td>
-                <td colspan="2" style="text-align:right; padding:4px; font-size:11px;">{{ number_format($preGstCharges, 2) }}</td>
+                <td colspan="7" style="border-right:1px solid #000; padding:4px 5px; text-align:right; font-size:10px;">Pre-GST Charges</td>
+                <td colspan="2" style="text-align:right; padding:4px 5px; font-size:10px;">{{ number_format($preGstCharges, 2) }}</td>
               </tr>
             @endif
 
             @if(($debitNote->discount_percent ?? 0) > 0)
               <tr>
-                <td colspan="6" style="border-right:1px solid #000; padding:6px; text-align:right; font-size:11px;">Discount ({{ number_format($debitNote->discount_percent, 2) }}%)</td>
-                <td colspan="2" style="text-align:right; padding:6px; font-size:11px;">-{{ number_format($discountAmt, 2) }}</td>
+                <td colspan="7" style="border-right:1px solid #000; padding:5px; text-align:right; font-size:10px;">Discount ({{ number_format($debitNote->discount_percent, 2) }}%)</td>
+                <td colspan="2" style="text-align:right; padding:5px; font-size:10px;">-{{ number_format($discountAmt, 2) }}</td>
               </tr>
             @endif
 
             @if($preGstCharges > 0 || ($debitNote->discount_percent ?? 0) > 0)
               <tr style="font-weight:bold;">
-                <td colspan="6" style="border-right:1px solid #000; padding:6px; text-align:right; font-size:11px;">Taxable Total</td>
-                <td colspan="2" style="text-align:right; padding:6px; font-size:11px;">{{ number_format($taxableAmt, 2) }}</td>
+                <td colspan="7" style="border-right:1px solid #000; padding:5px; text-align:right; font-size:10px;">Taxable Total</td>
+                <td colspan="2" style="text-align:right; padding:5px; font-size:10px;">{{ number_format($taxableAmt, 2) }}</td>
               </tr>
             @endif
 
             @if($debitNote->other_state == 'Y')
               <tr>
-                <td colspan="6" style="border-right:1px solid #000; padding:4px; text-align:right; font-size:11px;">IGST
+                <td colspan="7" style="border-right:1px solid #000; padding:4px 5px; text-align:right; font-size:10px;">IGST
                   ({{ $debitNote->igst_percent }}%)</td>
-                <td colspan="2" style="text-align:right; padding:4px; font-size:11px;">
+                <td colspan="2" style="text-align:right; padding:4px 5px; font-size:10px;">
                   {{ number_format($taxableAmt * ($debitNote->igst_percent / 100), 2) }}
                 </td>
               </tr>
             @else
               <tr>
-                <td colspan="6" style="border-right:1px solid #000; padding:4px; text-align:right; font-size:11px;">CGST
+                <td colspan="7" style="border-right:1px solid #000; padding:4px 5px; text-align:right; font-size:10px;">CGST
                   ({{ $debitNote->cgst_percent }}%)</td>
-                <td colspan="2" style="text-align:right; padding:4px; font-size:11px;">
+                <td colspan="2" style="text-align:right; padding:4px 5px; font-size:10px;">
                   {{ number_format($taxableAmt * ($debitNote->cgst_percent / 100), 2) }}
                 </td>
               </tr>
               <tr>
-                <td colspan="6" style="border-right:1px solid #000; padding:4px; text-align:right; font-size:11px;">SGST
+                <td colspan="7" style="border-right:1px solid #000; padding:4px 5px; text-align:right; font-size:10px;">SGST
                   ({{ $debitNote->sgst_percent }}%)</td>
-                <td colspan="2" style="text-align:right; padding:4px; font-size:11px;">
+                <td colspan="2" style="text-align:right; padding:4px 5px; font-size:10px;">
                   {{ number_format($taxableAmt * ($debitNote->sgst_percent / 100), 2) }}
                 </td>
               </tr>
@@ -474,44 +484,44 @@
               @foreach($debitNote->charges->where('tax_type', 'Post-GST') as $ch)
                 @if($ch->charge_amount > 0)
                   <tr>
-                    <td colspan="6" style="border-right:1px solid #000; padding:4px; text-align:right; font-size:11px;">{{ $ch->charge_name }}</td>
-                    <td colspan="2" style="text-align:right; padding:4px; font-size:11px;">{{ number_format($ch->charge_amount, 2) }}</td>
+                    <td colspan="7" style="border-right:1px solid #000; padding:4px 5px; text-align:right; font-size:10px;">{{ $ch->charge_name }}</td>
+                    <td colspan="2" style="text-align:right; padding:4px 5px; font-size:10px;">{{ number_format($ch->charge_amount, 2) }}</td>
                   </tr>
                 @endif
               @endforeach
             @elseif($postGstCharges > 0)
               <tr>
-                <td colspan="6" style="border-right:1px solid #000; padding:4px; text-align:right; font-size:11px;">Post-GST Charges</td>
-                <td colspan="2" style="text-align:right; padding:4px; font-size:11px;">{{ number_format($postGstCharges, 2) }}</td>
+                <td colspan="7" style="border-right:1px solid #000; padding:4px 5px; text-align:right; font-size:10px;">Post-GST Charges</td>
+                <td colspan="2" style="text-align:right; padding:4px 5px; font-size:10px;">{{ number_format($postGstCharges, 2) }}</td>
               </tr>
             @endif
 
             @if($debitNote->round_off != 0)
               <tr>
-                <td colspan="6" style="border-right:1px solid #000; padding:4px; text-align:right; font-size:11px;">Round Off
+                <td colspan="7" style="border-right:1px solid #000; padding:4px 5px; text-align:right; font-size:10px;">Round Off
                   ({{ $debitNote->round_off_type }})</td>
-                <td colspan="2" style="text-align:right; padding:4px; font-size:11px;">
+                <td colspan="2" style="text-align:right; padding:4px 5px; font-size:10px;">
                   {{ $debitNote->round_off_type == 'Less' ? '-' : '' }}{{ number_format($debitNote->round_off, 2) }}
                 </td>
               </tr>
             @endif
 
             <tr style="background-color:#f2f2f2; font-weight:bold; border-top:1px solid #000; border-bottom:1px solid #000;">
-              <td colspan="6" style="border-right:1px solid #000; padding:8px; text-align:right; font-size:12px;">Grand Total (₹)</td>
-              <td colspan="2" style="text-align:right; padding:8px; font-size:12px;">
+              <td colspan="7" style="border-right:1px solid #000; padding:6px 5px; text-align:right; font-size:11px;">Grand Total (₹)</td>
+              <td colspan="2" style="text-align:right; padding:6px 5px; font-size:11px;">
                 {{ number_format($debitNote->grand_total, 2) }}
               </td>
             </tr>
 
             <tr>
-              <td colspan="8" style="padding:8px; font-size:10px; border-bottom:1px solid #000;">
+              <td colspan="9" style="padding:6px 5px; font-size:10px; border-bottom:1px solid #000;">
                 <strong>Amount in Words:</strong> {{ strtoupper($totalInWords) }}
               </td>
             </tr>
 
             @if($debitNote->remarks)
               <tr>
-                <td colspan="8" style="padding:8px; font-size:10px; border-bottom:1px solid #000;">
+                <td colspan="9" style="padding:6px 5px; font-size:10px; border-bottom:1px solid #000;">
                   <strong>Remarks:</strong> {{ $debitNote->remarks }}
                 </td>
               </tr>
@@ -519,19 +529,19 @@
 
             <!-- SIGNATURE SECTION -->
             <tr>
-              <td colspan="4" style="border-right:1px solid #000; border-bottom:1px solid #000; padding:30px 10px 10px; vertical-align:bottom;">
-                <div style="border-top:1px solid #000; width:150px; text-align:center; font-weight:bold; font-size:10px;">
+              <td colspan="5" style="border-right:1px solid #000; padding:30px 10px 8px; vertical-align:bottom;">
+                <div style="border-top:1px solid #000; width:150px; text-align:center; font-weight:bold; font-size:10px; padding-top:3px;">
                   Receiver's Signature</div>
               </td>
-              <td colspan="4" style="padding:10px; text-align:center; vertical-align:top; border-bottom:1px solid #000;">
-                <div style="font-weight:bold; font-size:11px;">For {{ $setting->company_name }}</div>
-                <br><br><br><br>
+              <td colspan="4" style="padding:8px 10px; text-align:center; vertical-align:top;">
+                <div style="font-weight:bold; font-size:10px;">For {{ $setting->company_name }}</div>
+                <br><br><br>
                 <div style="font-weight:bold; font-size:10px;">Authorised Signature</div>
               </td>
             </tr>
           @else
             <tr style="border-top:1px solid #000;">
-              <td colspan="8" style="padding:10px; text-align:right; font-weight:bold; font-size:11px;">
+              <td colspan="9" style="padding:10px; text-align:right; font-weight:bold; font-size:11px;">
                 Continue to Page No. {{ $pageIndex + 2 }}
               </td>
             </tr>

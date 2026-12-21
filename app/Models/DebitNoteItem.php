@@ -15,6 +15,7 @@ class DebitNoteItem extends Model
         'purchase_invoice_item_id',
         'stock_entry_item_id',
         'raw_material_id',
+        'hsn_code',
         'quantity',
         'uom_id',
         'rate',

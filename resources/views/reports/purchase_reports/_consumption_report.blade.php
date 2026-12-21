@@ -3,24 +3,31 @@
         <thead>
             <tr>
                 <th>#</th>
-                <th>DATE</th>
+                <th>JOB CARD DATE</th>
                 <th>JOB CARD NO</th>
                 <th>BRAND</th>
+                <th>STYLE</th>
                 <th class="text-center">FABRIC USED (MTR)</th>
                 <th class="text-center">WASTAGE (MTR)</th>
                 <th class="text-center">TOTAL QTY</th>
+                <th class="text-center">ISSUE MTRS</th>
+                <th>ISSUE PLANT</th>
                 <th class="text-center">AVG CONSUMPTION (MTR/PC)</th>
+                <th class="text-center">COST/PC</th>
                 <th class="text-center">STATUS</th>
             </tr>
         </thead>
         <tbody></tbody>
         <tfoot>
             <tr class="bg-light fw-bold">
-                <td colspan="4" class="text-end">TOTAL</td>
+                <td colspan="5" class="text-end">TOTAL</td>
                 <td id="footer-consumption-fabric" class="text-center text-primary">0.00</td>
                 <td id="footer-consumption-wastage" class="text-center text-primary">0.00</td>
                 <td id="footer-consumption-garments" class="text-center text-primary">0.00</td>
+                <td id="footer-consumption-issue-mtrs" class="text-center text-primary">0.00</td>
+                <td></td>
                 <td id="footer-consumption-avg" class="text-center text-primary">0.000</td>
+                <td></td>
                 <td></td>
             </tr>
         </tfoot>
@@ -60,10 +67,14 @@
                 { data: 'date' },
                 { data: 'job_card_no', className: 'fw-bold text-primary' },
                 { data: 'brand' },
+                { data: 'style' },
                 { data: 'total_fabric', className: 'text-center' },
                 { data: 'wastage', className: 'text-center' },
                 { data: 'total_garments', className: 'text-center' },
+                { data: 'issue_mtrs', className: 'text-center' },
+                { data: 'issue_plant' },
                 { data: 'average', className: 'text-center fw-bold' },
+                { data: 'cost_per_pc', className: 'text-center' },
                 { data: 'status', className: 'text-center', orderable: false, searchable: false }
             ],
             drawCallback: function(settings) {
@@ -76,6 +87,7 @@
                     $('#footer-consumption-fabric').html(json.totals.total_fabric || '0.00');
                     $('#footer-consumption-wastage').html(json.totals.total_wastage || '0.00');
                     $('#footer-consumption-garments').html(json.totals.total_garments || '0');
+                    $('#footer-consumption-issue-mtrs').html(json.totals.total_issue_mtrs || '0.00');
                     $('#footer-consumption-avg').html(avg);
                 }
             },

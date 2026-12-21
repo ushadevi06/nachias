@@ -184,6 +184,7 @@
                                         <th style="width: 70px;" class="text-center">Select</th>
                                         <th>Raw Material Name</th>
                                         <th>Art No</th>
+                                        <th style="width: 130px;">HSN Code <span class="text-danger">*</span></th>
                                         <th>Supplier Design Name</th>
                                         <th style="width: 90px;">UOM</th>
                                         <th style="width: 120px;">Available Qty</th>
@@ -202,6 +203,7 @@
                                                 $maxQty = 0;
                                                 $supplierDesignName = '-';
                                                 $artNo = '-';
+                                                $hsnCode = $item['hsn_code'] ?? '';
 
                                                 if ($invItemId) {
                                                     $rejectedQty = \App\Models\GrnEntryItem::where('purchase_invoice_item_id', $invItemId)->sum('qty_rejected');
@@ -216,6 +218,9 @@
                                                     $supplierDesignName = $poItem->supplier_design_name ?? '-';
                                                     $grnItem = \App\Models\GrnEntryItem::where('purchase_invoice_item_id', $invItemId)->first();
                                                     $artNo = $grnItem->art_no ?? '-';
+                                                    if ($hsnCode === '') {
+                                                        $hsnCode = $dbInvItem->hsn_code ?? '';
+                                                    }
                                                 } elseif ($stkItemId) {
                                                     $dbStockItem = \App\Models\StockEntryItem::find($stkItemId);
                                                     $rejectedQty = floatval(($dbStockItem->qty_rejected ?? 0) > 0 ? $dbStockItem->qty_rejected : ($dbStockItem->qty_in > 0 ? $dbStockItem->qty_in : $dbStockItem->qty_out));
@@ -244,6 +249,13 @@
                                                 </td>
                                                 <td>
                                                     {{ $artNo }}
+                                                </td>
+                                                <td>
+                                                    <input type="text" name="items[{{ $index }}][hsn_code]" class="form-control item-hsn-code @error('items.'.$index.'.hsn_code') is-invalid @enderror" value="{{ $hsnCode }}" placeholder="HSN Code *" {{ ($invItemId && !empty($dbInvItem?->hsn_code)) ? 'readonly' : '' }}>
+                                                    @error('items.'.$index.'.hsn_code')
+                                                        <div class="text-danger small mt-1">{{ $message }}</div>
+                                                    @enderror
+                                                    <div class="text-danger small hsn-error-msg mt-1" style="display:none;"></div>
                                                 </td>
                                                 <td>
                                                     {{ $supplierDesignName }}
@@ -281,7 +293,7 @@
                                                  $maxQty = 0;
                                                  $supplierDesignName = '-';
                                                  $artNo = '-';
-
+                                                 $hsnCode = $item->hsn_code ?? '';
                                                  if ($item->purchase_invoice_item_id) {
                                                     $rejectedQty = \App\Models\GrnEntryItem::where('purchase_invoice_item_id', $item->purchase_invoice_item_id)->sum('qty_rejected');
                                                     $alreadyDebited = \App\Models\DebitNoteItem::where('purchase_invoice_item_id', $item->purchase_invoice_item_id)->where('debit_note_id', '!=', $debitNote->id)->sum('quantity');
@@ -291,6 +303,9 @@
                                                     $supplierDesignName = $poItem->supplier_design_name ?? '-';
                                                     $grnItem = \App\Models\GrnEntryItem::where('purchase_invoice_item_id', $item->purchase_invoice_item_id)->first();
                                                     $artNo = $grnItem->art_no ?? '-';
+                                                    if ($hsnCode === '') {
+                                                        $hsnCode = $dbInvItem->hsn_code ?? '';
+                                                    }
                                                  } elseif ($item->stock_entry_item_id) {
                                                     $dbStockItem = \App\Models\StockEntryItem::find($item->stock_entry_item_id);
                                                     $rejectedQty = floatval(($dbStockItem->qty_rejected ?? 0) > 0 ? $dbStockItem->qty_rejected : ($dbStockItem->qty_in > 0 ? $dbStockItem->qty_in : $dbStockItem->qty_out));
@@ -316,6 +331,13 @@
                                                  </td>
                                                  <td>
                                                       {{ $artNo }}
+                                                  </td>
+                                                    <td>
+                                                      <input type="text" name="items[{{ $index }}][hsn_code]" class="form-control item-hsn-code @error('items.'.$index.'.hsn_code') is-invalid @enderror" value="{{ $hsnCode }}" placeholder="HSN Code *" {{ ($item->purchase_invoice_item_id && !empty($dbInvItem?->hsn_code)) ? 'readonly' : '' }}>
+                                                      @error('items.'.$index.'.hsn_code')
+                                                          <div class="text-danger small mt-1">{{ $message }}</div>
+                                                      @enderror
+                                                      <div class="text-danger small hsn-error-msg mt-1" style="display:none;"></div>
                                                   </td>
                                                   <td>
                                                       {{ $supplierDesignName }}
@@ -347,7 +369,7 @@
                                          @endforeach
                                      @else
                                          <tr>
-                                             <td colspan="10" class="text-center">No items added yet.</td>
+                                             <td colspan="11" class="text-center">No items added yet.</td>
                                          </tr>
                                       @endif
                                 </tbody>
@@ -1002,6 +1024,10 @@
                         <span class="fw-bold">${item.raw_material_name}</span>
                     </td>
                     <td>${item.art_no || '-'}</td>
+                    <td>
+                        <input type="text" name="items[${index}][hsn_code]" class="form-control item-hsn-code" value="${item.hsn_code || ''}" placeholder="HSN Code *">
+                        <div class="text-danger small hsn-error-msg mt-1" style="display:none;"></div>
+                    </td>
                     <td>${item.supplier_design_name || '-'}</td>
                     <td>
                         <input type="hidden" name="items[${index}][uom_id]" value="${item.uom_id || ''}">
@@ -1033,18 +1059,12 @@
         $(document).on('click', '.remove-item-btn', function () {
             $(this).closest('tr').remove();
             if ($('#items_tbody tr.item-row').length === 0) {
-                $('#items_tbody').html('<tr><td colspan="10" class="text-center">No items added yet.</td></tr>');
-                let type = $('input[name="debit_note_type"]:checked').val();
-                if (type !== 'stock') {
-                    $('#supplier_name').val('');
-                    $('#supplier_id_hidden').val('');
-                    $('#supplier_col').hide();
-                }
+                $('#items_tbody').html('<tr><td colspan="11" class="text-center">No items added yet.</td></tr>');
             }
             calculateTotals();
         });
 
-        $('input[name="debit_note_type"]').on('change', function () {
+        $(document).on('change', 'input[name="debit_note_type"]', function () {
             let type = $(this).val();
             let $select = $('#document_select_id');
 
@@ -1071,7 +1091,7 @@
 			
             $('#item_search_input').val('');
 			
-            $('#items_tbody').html('<tr><td colspan="10" class="text-center">No items added yet.</td></tr>');
+            $('#items_tbody').html('<tr><td colspan="11" class="text-center">No items added yet.</td></tr>');
 
 			
             $('#added_charges_list').empty();
@@ -1123,7 +1143,7 @@
             if (type === 'stock') {
                 let suppId = $(this).val();
                 $('#supplier_id_hidden').val(suppId);
-                $('#items_tbody').html('<tr><td colspan="10" class="text-center">No items added yet.</td></tr>');
+               $('#items_tbody').html('<tr><td colspan="11" class="text-center">No items added yet.</td></tr>');
 
                 let selected = $(this).find(':selected');
                 let supplierStateId = selected.data('state-id');
@@ -1241,6 +1261,10 @@
                                             <span class="fw-bold">${item.raw_material_name}</span>
                                         </td>
                                         <td>${item.art_no || '-'}</td>
+                                        <td>
+                                            <input type="text" name="items[${index}][hsn_code]" class="form-control item-hsn-code" value="${item.hsn_code || ''}" placeholder="HSN Code *" ${(item.hsn_code && String(item.hsn_code).trim() !== '') ? 'readonly' : ''}>
+                                            <div class="text-danger small hsn-error-msg mt-1" style="display:none;"></div>
+                                        </td>
                                         <td>${item.supplier_design_name || '-'}</td>
                                         <td>
                                             <input type="hidden" name="items[${index}][uom_id]" value="${item.uom_id}">
@@ -1273,7 +1297,7 @@
                 $('#supplier_name').val('');
                 $('#supplier_id_hidden').val('');
                 $('#supplier_col').hide();
-                $('#items_tbody').html('<tr><td colspan="10" class="text-center">No items added yet.</td></tr>');
+               $('#items_tbody').html('<tr><td colspan="11" class="text-center">No items added yet.</td></tr>');
                 calculateTotals();
             }
         });
@@ -1587,14 +1611,26 @@
                 $btn.prop('disabled', false).html('Submit');
             };
             let $checkedBoxes = $('.item-checkbox:checked');
+            let hasMissingHsn = false;
+            let $missingHsnInput = null;
             let hasExceededQty = false;
             let exceededItemName = '';
             let exceededMaxQty = 0;
             let exceededEnteredQty = 0;
             let $exceededInput = null;
 
+            $('.item-hsn-code').removeClass('is-invalid');
+            $('.hsn-error-msg').hide().text('');
+
             $checkedBoxes.each(function () {
                 let $row = $(this).closest('tr');
+                let $hsnInput = $row.find('.item-hsn-code');
+                if ($hsnInput.length && ($hsnInput.val() || '').trim() === '') {
+                    hasMissingHsn = true;
+                    if (!$missingHsnInput) $missingHsnInput = $hsnInput;
+                    $hsnInput.addClass('is-invalid');
+                    $hsnInput.siblings('.hsn-error-msg').text('HSN Code is required.').show();
+                }
                 let $qtyInput = $row.find('.item-qty');
                 let qty = parseFloat($qtyInput.val()) || 0;
                 let maxQty = parseFloat($qtyInput.attr('data-max'));
@@ -1614,7 +1650,12 @@
                     return false;
                 }
             });
-
+            if (hasMissingHsn) {
+                e.preventDefault();
+                resetBtn();
+                if ($missingHsnInput) $missingHsnInput.focus();
+                return false;
+            }
             if (hasExceededQty) {
                 e.preventDefault();
                 resetBtn();

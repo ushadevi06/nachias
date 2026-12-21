@@ -75,6 +75,7 @@ class PurchaseReportController extends Controller
                 'stock-report' => view('reports.purchase_reports._stock_report', ['isFabric' => false])->render(),
                 'ageing-report' => view('reports.purchase_reports._ageing_report', ['isFabric' => false])->render(),
                 'cost-report' => view('reports.purchase_reports._cost_report')->render(),
+                'consumption-report' => view('reports.purchase_reports._accessories_consumption_report')->render(),
                 'minstock-report' => view('reports.purchase_reports._minstock_report', ['isFabric' => false])->render(),
                 'return-report' => view('reports.purchase_reports._return_report', ['isFabric' => false])->render(),
                 'performance-report' => view('reports.purchase_reports._supplier_performance')->render(),
@@ -352,52 +353,69 @@ class PurchaseReportController extends Controller
             $fromDate = $request->from_date ? date('Y-m-d', strtotime($request->from_date)) : date('Y-m-d');
             $toDateYmd = $request->to_date ? date('Y-m-d', strtotime($request->to_date)) : date('Y-m-d');
 
-            $outwardInPeriodByItem = [];
-            $stockItemIds = $stockItems->pluck('id')->all();
-            if (!empty($stockItemIds)) {
+            $fetchOutwardByItem = function (string $mode) use ($stockItems, $fromDate, $toDateYmd): array {
+                $totals = [];
+                $stockItemIds = $stockItems->pluck('id')->all();
+                if (empty($stockItemIds)) {
+                    return $totals;
+                }
+
+                $whereDate = function ($query, string $dateExpr) use ($mode, $fromDate, $toDateYmd) {
+                    if ($mode === 'after') {
+                        $query->whereRaw("{$dateExpr} > ?", [$toDateYmd]);
+                    } else {
+                        $query->whereRaw("{$dateExpr} BETWEEN ? AND ?", [$fromDate, $toDateYmd]);
+                    }
+                };
+
                 foreach (array_chunk($stockItemIds, 5000) as $idChunk) {
-                    $jcOut = DB::table('job_card_issue_items as jcii')
+                    $jcQuery = DB::table('job_card_issue_items as jcii')
                         ->join('job_card_entries as jce', 'jcii.job_card_entry_id', '=', 'jce.id')
                         ->whereIn('jcii.stock_entry_item_id', $idChunk)
                         ->whereNull('jcii.deleted_at')
-                        ->whereNull('jce.deleted_at')
-                        ->whereRaw('DATE(COALESCE(jce.job_card_date, jcii.created_at)) BETWEEN ? AND ?', [$fromDate, $toDateYmd])
-                        ->groupBy('jcii.stock_entry_item_id')
+                        ->whereNull('jce.deleted_at');
+                    $whereDate($jcQuery, 'DATE(COALESCE(jce.job_card_date, jcii.created_at))');
+                    $jcOut = $jcQuery->groupBy('jcii.stock_entry_item_id')
                         ->selectRaw('jcii.stock_entry_item_id as item_id, SUM(jcii.qty_issue) as total_qty')
                         ->pluck('total_qty', 'item_id');
 
                     foreach ($jcOut as $id => $sum) {
-                        $outwardInPeriodByItem[$id] = ($outwardInPeriodByItem[$id] ?? 0.0) + (float) $sum;
+                        $totals[$id] = ($totals[$id] ?? 0.0) + (float) $sum;
                     }
 
-                    $dnOut = DB::table('debit_note_items as dni')
+                    $dnQuery = DB::table('debit_note_items as dni')
                         ->join('debit_notes as dn', 'dni.debit_note_id', '=', 'dn.id')
                         ->whereIn('dni.stock_entry_item_id', $idChunk)
                         ->whereNull('dn.deleted_at')
-                        ->where('dn.status', '!=', 'Cancelled')
-                        ->whereRaw('DATE(COALESCE(dn.debit_note_date, dni.created_at)) BETWEEN ? AND ?', [$fromDate, $toDateYmd])
-                        ->groupBy('dni.stock_entry_item_id')
+                        ->where('dn.status', '!=', 'Cancelled');
+                    $whereDate($dnQuery, 'DATE(COALESCE(dn.debit_note_date, dni.created_at))');
+                    $dnOut = $dnQuery->groupBy('dni.stock_entry_item_id')
                         ->selectRaw('dni.stock_entry_item_id as item_id, SUM(dni.quantity) as total_qty')
                         ->pluck('total_qty', 'item_id');
 
                     foreach ($dnOut as $id => $sum) {
-                        $outwardInPeriodByItem[$id] = ($outwardInPeriodByItem[$id] ?? 0.0) + (float) $sum;
+                        $totals[$id] = ($totals[$id] ?? 0.0) + (float) $sum;
                     }
 
-                    $adjOut = DB::table('stock_entry_adjustments')
+                    $adjQuery = DB::table('stock_entry_adjustments')
                         ->whereIn('stock_entry_item_id', $idChunk)
                         ->where('qty', '<', 0)
-                        ->whereNull('deleted_at')
-                        ->whereRaw('DATE(created_at) BETWEEN ? AND ?', [$fromDate, $toDateYmd])
-                        ->groupBy('stock_entry_item_id')
+                        ->whereNull('deleted_at');
+                    $whereDate($adjQuery, 'DATE(created_at)');
+                    $adjOut = $adjQuery->groupBy('stock_entry_item_id')
                         ->selectRaw('stock_entry_item_id as item_id, SUM(ABS(qty)) as total_qty')
                         ->pluck('total_qty', 'item_id');
 
                     foreach ($adjOut as $id => $sum) {
-                        $outwardInPeriodByItem[$id] = ($outwardInPeriodByItem[$id] ?? 0.0) + (float) $sum;
+                        $totals[$id] = ($totals[$id] ?? 0.0) + (float) $sum;
                     }
                 }
-            }
+
+                return $totals;
+            };
+
+            $outwardInPeriodByItem = $fetchOutwardByItem('period');
+            $outwardAfterToDateByItem = $fetchOutwardByItem('after');
 
             $defaultWidth = \App\Models\FabricSize::where('width', '36')->first();
             $defaultWidthId = $defaultWidth ? (int) $defaultWidth->id : 0;
@@ -714,32 +732,212 @@ class PurchaseReportController extends Controller
 
     private function getConsumptionData(Request $request)
     {
-        $query = \App\Models\JobCardEntry::with(['brand', 'issueItems', 'fabricDetails'])->where('status', '!=', 'cancelled')->whereNotNull('job_card_date');
+        $query = DB::table('job_card_entries as jce')
+            ->leftJoin('brands as b', 'jce.brand_id', '=', 'b.id')
+            ->leftJoin('service_providers as sp', 'jce.service_provider_id', '=', 'sp.id')
+            ->where('jce.status', '!=', 'cancelled')
+            ->whereNotNull('jce.job_card_date')
+            ->whereNull('jce.deleted_at');
 
         if ($request->from_date) {
-            $query->whereDate('job_card_date', '>=', date('Y-m-d', strtotime($request->from_date)));
+            $query->whereDate('jce.job_card_date', '>=', date('Y-m-d', strtotime($request->from_date)));
         }
         if ($request->to_date) {
-            $query->whereDate('job_card_date', '<=', date('Y-m-d', strtotime($request->to_date)));
+            $query->whereDate('jce.job_card_date', '<=', date('Y-m-d', strtotime($request->to_date)));
         }
         if ($request->brand_id) {
-            if ($storeCategoryId == 1 && $isStockReport) {
-                $query->whereIn('brand_id', $this->getMergedStockBrandIds((int) $request->brand_id));
-            } else {
-                $query->where('brand_id', $request->brand_id);
-            }
+            $query->where('jce.brand_id', $request->brand_id);
         }
 
-        $jobCards = $query->get();
+        $jobCards = $query->select(
+            'jce.id',
+            'jce.job_card_date',
+            'jce.job_card_no',
+            'jce.grand_total_qty',
+            'jce.average',
+            'jce.status',
+            'jce.purchase_order_id',
+            'jce.stock_entry_ids',
+            'jce.item_id',
+            'b.brand_name',
+            'sp.name as plant_name'
+        )->get();
+
+        if ($jobCards->isEmpty()) {
+            return [];
+        }
+
+        $jcIds = $jobCards->pluck('id')->toArray();
+
+        // Bulk load fabric details + summed matrix quantities
+        $fabricDetailsByJc = DB::table('job_card_fabric_details as jcfd')
+            ->leftJoin(
+                DB::raw('(SELECT job_card_fabric_detail_id, SUM(total_qty) as matrix_qty FROM job_card_matrix_quantities WHERE deleted_at IS NULL GROUP BY job_card_fabric_detail_id) as mq'),
+                'mq.job_card_fabric_detail_id',
+                '=',
+                'jcfd.id'
+            )
+            ->whereIn('jcfd.job_card_entry_id', $jcIds)
+            ->whereNull('jcfd.deleted_at')
+            ->select(
+                'jcfd.id',
+                'jcfd.job_card_entry_id',
+                'jcfd.art_no',
+                'jcfd.mtr',
+                'jcfd.used_qty',
+                DB::raw('COALESCE(mq.matrix_qty, 0) as matrix_qty')
+            )
+            ->get()
+            ->groupBy('job_card_entry_id');
+
+        // Map fabric_detail_id -> art_no for fast lookup
+        $fdArtMap = [];
+        $allArtNos = [];
+        foreach ($fabricDetailsByJc as $details) {
+            foreach ($details as $d) {
+                $art = trim((string) ($d->art_no ?? ''));
+                $fdArtMap[$d->id] = $art;
+                if ($art !== '') {
+                    $allArtNos[$art] = true;
+                }
+            }
+        }
+        $allArtNos = array_keys($allArtNos);
+
+        // Bulk load issue items with raw_material, stock_entry_item, and direct style
+        $issueItemsByJc = DB::table('job_card_issue_items as jcii')
+            ->leftJoin('raw_materials as rm', 'jcii.raw_material_id', '=', 'rm.id')
+            ->leftJoin('stock_entry_items as sei', 'jcii.stock_entry_item_id', '=', 'sei.id')
+            ->leftJoin('styles as st', 'sei.style_id', '=', 'st.id')
+            ->whereIn('jcii.job_card_entry_id', $jcIds)
+            ->whereNull('jcii.deleted_at')
+            ->select(
+                'jcii.job_card_entry_id',
+                'jcii.job_card_article_matrix_id',
+                'jcii.qty_issue',
+                'jcii.qty_wastage',
+                'jcii.qty_used',
+                'jcii.produced_qty',
+                'jcii.unit_price',
+                'rm.store_category_id as rm_cat_id',
+                'rm.code as rm_code',
+                'sei.price as sei_price',
+                'sei.store_category_id as sei_cat_id',
+                'sei.grn_entry_item_id',
+                'st.style_name as sei_style_name'
+            )
+            ->get()
+            ->groupBy('job_card_entry_id');
+
+        // Bulk preload fallback styles
+        $grnItemIds = [];
+        foreach ($issueItemsByJc as $items) {
+            foreach ($items as $it) {
+                if (empty($it->sei_style_name) && !empty($it->grn_entry_item_id)) {
+                    $grnItemIds[$it->grn_entry_item_id] = true;
+                }
+            }
+        }
+        $grnStylesById = !empty($grnItemIds)
+            ? DB::table('grn_entry_items as gei')
+                ->join('purchase_invoice_items as pii', 'gei.purchase_invoice_item_id', '=', 'pii.id')
+                ->join('purchase_order_items as poi', 'pii.purchase_order_item_id', '=', 'poi.id')
+                ->join('styles as st', 'poi.style_id', '=', 'st.id')
+                ->whereIn('gei.id', array_keys($grnItemIds))
+                ->pluck('st.style_name', 'gei.id')
+            : collect();
+
+        $artStylesByArt = !empty($allArtNos)
+            ? DB::table('stock_entry_items as sei')
+                ->join('styles as st', 'sei.style_id', '=', 'st.id')
+                ->whereIn('sei.art_no', $allArtNos)
+                ->whereNotNull('sei.style_id')
+                ->whereNull('sei.deleted_at')
+                ->select('sei.art_no', 'st.style_name')
+                ->get()
+                ->groupBy(fn($r) => trim((string) $r->art_no))
+            : collect();
+
+        $poIds = $jobCards->pluck('purchase_order_id')->filter()->unique()->values()->toArray();
+        $poStylesByPo = !empty($poIds)
+            ? DB::table('purchase_order_items as poi')
+                ->join('styles as st', 'poi.style_id', '=', 'st.id')
+                ->whereIn('poi.purchase_order_id', $poIds)
+                ->whereNotNull('poi.style_id')
+                ->select('poi.purchase_order_id', 'poi.store_category_id', 'st.style_name')
+                ->get()
+                ->groupBy('purchase_order_id')
+            : collect();
+
+        $itemIds = $jobCards->pluck('item_id')->filter()->unique()->values()->toArray();
+        $itemStylesById = !empty($itemIds)
+            ? DB::table('items as i')
+                ->join('styles as st', 'i.style_id', '=', 'st.id')
+                ->whereIn('i.id', $itemIds)
+                ->pluck('st.style_name', 'i.id')
+            : collect();
+
+        // Bulk preload fallback prices for stock_entry_ids and purchase_order_id
+        $parseSeIds = function ($raw): array {
+            if (empty($raw)) {
+                return [];
+            }
+            $ids = is_array($raw) ? $raw : json_decode((string) $raw, true);
+            if (is_string($ids)) {
+                $ids = json_decode($ids, true) ?: [$ids];
+            }
+            if (!is_array($ids)) {
+                return is_numeric($raw) ? [(int) $raw] : [];
+            }
+            $out = [];
+            foreach ($ids as $idStr) {
+                $seId = strpos((string) $idStr, '::') !== false ? explode('::', (string) $idStr)[0] : $idStr;
+                if ($seId && is_numeric($seId)) {
+                    $out[] = (int) $seId;
+                }
+            }
+            return $out;
+        };
+
+        $allSeIds = [];
+        foreach ($jobCards as $jc) {
+            foreach ($parseSeIds($jc->stock_entry_ids) as $seId) {
+                $allSeIds[$seId] = true;
+            }
+        }
+        $sePricesBySeArt = !empty($allSeIds)
+            ? DB::table('stock_entry_items')
+                ->whereIn('stock_entry_id', array_keys($allSeIds))
+                ->where('price', '>', 0)
+                ->whereNull('deleted_at')
+                ->select('stock_entry_id', 'art_no', 'price')
+                ->get()
+                ->groupBy(fn($r) => $r->stock_entry_id . '::' . trim((string) $r->art_no))
+            : collect();
+
+        $poPricesByPoArt = !empty($poIds)
+            ? DB::table('purchase_invoices as pi')
+                ->join('grn_entries as ge', 'ge.purchase_invoice_id', '=', 'pi.id')
+                ->join('grn_entry_items as gei', 'gei.grn_entry_id', '=', 'ge.id')
+                ->leftJoin('purchase_invoice_items as pii', 'gei.purchase_invoice_item_id', '=', 'pii.id')
+                ->whereIn('pi.purchase_order_id', $poIds)
+                ->select('pi.purchase_order_id', 'gei.art_no', DB::raw('COALESCE(pii.rate, gei.rate, 0) as price'))
+                ->get()
+                ->groupBy(fn($r) => $r->purchase_order_id . '::' . trim((string) $r->art_no))
+            : collect();
 
         $consumptionData = [];
 
-        foreach ($jobCards as $jobCard) {
-            $garments = floatval($jobCard->grand_total_qty);
-            $wastage = floatval($jobCard->issueItems ? $jobCard->issueItems->sum('qty_wastage') : 0);
-            $usedFromItems = floatval($jobCard->issueItems ? $jobCard->issueItems->sum('qty_used') : 0);
-            $issueFromItems = floatval($jobCard->issueItems ? $jobCard->issueItems->sum('qty_issue') : 0);
-            $usedFromFd = floatval($jobCard->fabricDetails ? $jobCard->fabricDetails->sum('used_qty') : 0);
+        foreach ($jobCards as $jc) {
+            $garments = floatval($jc->grand_total_qty);
+            $jcIssueItems = $issueItemsByJc->get($jc->id) ?? collect();
+            $jcFabricDetails = $fabricDetailsByJc->get($jc->id) ?? collect();
+
+            $wastage = floatval($jcIssueItems->sum('qty_wastage'));
+            $usedFromItems = floatval($jcIssueItems->sum('qty_used'));
+            $issueFromItems = floatval($jcIssueItems->sum('qty_issue'));
+            $usedFromFd = floatval($jcFabricDetails->sum('used_qty'));
+            $allocatedMtr = floatval($jcFabricDetails->sum('mtr'));
 
             if ($usedFromItems > 0) {
                 $fabricUsed = $usedFromItems;
@@ -748,22 +946,342 @@ class PurchaseReportController extends Controller
             } elseif ($usedFromFd > 0) {
                 $fabricUsed = max(0, $usedFromFd - $wastage);
             } else {
-                $fabricUsed = max(0, ($garments * floatval($jobCard->average)) - $wastage);
+                $fabricUsed = max(0, ($garments * floatval($jc->average)) - $wastage);
             }
 
+            $issueMtrs = $issueFromItems > 0 ? $issueFromItems : $allocatedMtr;
             $totalFabric = $fabricUsed + $wastage;
-            $average = $garments > 0 ? round($totalFabric / $garments, 2) : floatval($jobCard->average);
+            $average = $garments > 0 ? round($totalFabric / $garments, 2) : floatval($jc->average);
 
             if ($garments > 0 && $totalFabric > 0) {
+                // Resolve style name
+                $styleName = 'N/A';
+                foreach ($jcIssueItems as $it) {
+                    if (!empty($it->sei_style_name) && trim((string) $it->sei_style_name) !== '') {
+                        $styleName = trim((string) $it->sei_style_name);
+                        break;
+                    }
+                    if (!empty($it->grn_entry_item_id) && $grnStylesById->has($it->grn_entry_item_id)) {
+                        $styleName = trim((string) $grnStylesById->get($it->grn_entry_item_id));
+                        break;
+                    }
+                }
+                if ($styleName === 'N/A') {
+                    foreach ($jcFabricDetails as $fd) {
+                        $art = trim((string) ($fd->art_no ?? ''));
+                        if ($art !== '' && $artStylesByArt->has($art)) {
+                            $styleName = trim((string) $artStylesByArt->get($art)->first()->style_name);
+                            break;
+                        }
+                    }
+                }
+                if ($styleName === 'N/A' && $jc->purchase_order_id && $poStylesByPo->has($jc->purchase_order_id)) {
+                    $poStyles = $poStylesByPo->get($jc->purchase_order_id);
+                    $matchPo = $poStyles->firstWhere('store_category_id', 1) ?: $poStyles->first();
+                    if ($matchPo) {
+                        $styleName = trim((string) $matchPo->style_name);
+                    }
+                }
+                if ($styleName === 'N/A' && $jc->item_id && $itemStylesById->has($jc->item_id)) {
+                    $styleName = trim((string) $itemStylesById->get($jc->item_id));
+                }
+
+                // Compute fabric consumption Cost/Pc
+                $artTotalMap = [];
+                foreach ($jcFabricDetails as $fd) {
+                    $art = trim((string) ($fd->art_no ?? ''));
+                    if ($art !== '') {
+                        $artTotalMap[$art] = ($artTotalMap[$art] ?? 0) + floatval($fd->matrix_qty);
+                    }
+                }
+
+                $fabricIssueItems = $jcIssueItems->filter(function ($it) {
+                    if ($it->rm_cat_id && $it->rm_cat_id != 1) {
+                        return false;
+                    }
+                    if ($it->sei_cat_id && $it->sei_cat_id != 1) {
+                        return false;
+                    }
+                    return true;
+                });
+
+                $totalCost = 0.0;
+                if ($fabricIssueItems->isNotEmpty()) {
+                    $groupedByArt = $fabricIssueItems->groupBy(function ($it) use ($fdArtMap) {
+                        return $fdArtMap[$it->job_card_article_matrix_id] ?? trim((string) ($it->rm_code ?? 'N/A'));
+                    });
+
+                    $jcSeIds = $parseSeIds($jc->stock_entry_ids);
+
+                    foreach ($groupedByArt as $artNo => $items) {
+                        $seiPrices = $items->pluck('sei_price')->filter(fn($p) => $p !== null && $p > 0);
+                        $finalPrice = $seiPrices->isNotEmpty()
+                            ? floatval($seiPrices->avg())
+                            : floatval($items->avg('unit_price'));
+
+                        if ($finalPrice <= 0 && !empty($jcSeIds)) {
+                            foreach ($jcSeIds as $seId) {
+                                $key = $seId . '::' . $artNo;
+                                if ($sePricesBySeArt->has($key)) {
+                                    $finalPrice = floatval($sePricesBySeArt->get($key)->first()->price);
+                                    break;
+                                }
+                            }
+                        }
+
+                        if ($finalPrice <= 0 && $jc->purchase_order_id) {
+                            $key = $jc->purchase_order_id . '::' . $artNo;
+                            if ($poPricesByPoArt->has($key)) {
+                                $finalPrice = floatval($poPricesByPoArt->get($key)->first()->price);
+                            }
+                        }
+
+                        $producedQty = ($artTotalMap[$artNo] ?? 0) > 0
+                            ? floatval($artTotalMap[$artNo])
+                            : ($garments > 0 ? $garments : floatval($items->max('produced_qty')));
+
+                        $qtyUsed = floatval($items->sum('qty_used'));
+                        $qtyWastage = floatval($items->sum('qty_wastage'));
+                        $qtyPerPc = $producedQty > 0 ? ($qtyUsed + $qtyWastage) / $producedQty : 0;
+                        $artCostPerPc = round($qtyPerPc * $finalPrice, 2);
+                        $totalCost += $artCostPerPc * $producedQty;
+                    }
+                }
+
+                $costPerPc = round($totalCost / $garments, 2);
+
                 $consumptionData[] = [
-                    'date' => $jobCard->job_card_date,
-                    'job_card_no' => $jobCard->job_card_no,
-                    'brand' => $jobCard->brand ? $jobCard->brand->brand_name : 'N/A',
+                    'date' => $jc->job_card_date,
+                    'job_card_no' => $jc->job_card_no,
+                    'brand' => $jc->brand_name ?: 'N/A',
+                    'style' => $styleName,
                     'total_fabric' => $fabricUsed,
                     'wastage' => $wastage,
                     'total_garments' => $garments,
+                    'issue_mtrs' => $issueMtrs,
+                    'issue_plant' => $jc->plant_name ?: 'N/A',
                     'average' => $average,
-                    'status' => $jobCard->status,
+                    'cost_per_pc' => $costPerPc,
+                    'status' => $jc->status,
+                ];
+            }
+        }
+
+        return $consumptionData;
+    }
+
+    /**
+     * Fetch accessories average consumption and Cost/Pc per job card using bulk queries.
+     */
+    private function getAccessoriesConsumptionData(Request $request)
+    {
+        $query = DB::table('job_card_entries as jce')
+            ->leftJoin('brands as b', 'jce.brand_id', '=', 'b.id')
+            ->where('jce.status', '!=', 'cancelled')
+            ->whereNotNull('jce.job_card_date')
+            ->whereNull('jce.deleted_at');
+
+        if ($request->from_date) {
+            $query->whereDate('jce.job_card_date', '>=', date('Y-m-d', strtotime($request->from_date)));
+        }
+        if ($request->to_date) {
+            $query->whereDate('jce.job_card_date', '<=', date('Y-m-d', strtotime($request->to_date)));
+        }
+        if ($request->brand_id) {
+            $query->where('jce.brand_id', $request->brand_id);
+        }
+
+        $jobCards = $query->select(
+            'jce.id',
+            'jce.job_card_date',
+            'jce.job_card_no',
+            'jce.grand_total_qty',
+            'jce.status',
+            'jce.purchase_order_id',
+            'jce.stock_entry_ids',
+            'b.brand_name'
+        )->get();
+
+        if ($jobCards->isEmpty()) {
+            return [];
+        }
+
+        $jcIds = $jobCards->pluck('id')->toArray();
+
+        $fabricDetailsByJc = DB::table('job_card_fabric_details as jcfd')
+            ->leftJoin(
+                DB::raw('(SELECT job_card_fabric_detail_id, SUM(total_qty) as matrix_qty FROM job_card_matrix_quantities WHERE deleted_at IS NULL GROUP BY job_card_fabric_detail_id) as mq'),
+                'mq.job_card_fabric_detail_id',
+                '=',
+                'jcfd.id'
+            )
+            ->whereIn('jcfd.job_card_entry_id', $jcIds)
+            ->whereNull('jcfd.deleted_at')
+            ->select('jcfd.id', 'jcfd.job_card_entry_id', 'jcfd.art_no', DB::raw('COALESCE(mq.matrix_qty, 0) as matrix_qty'))
+            ->get()
+            ->groupBy('job_card_entry_id');
+
+        $fdArtMap = [];
+        foreach ($fabricDetailsByJc as $details) {
+            foreach ($details as $d) {
+                $fdArtMap[$d->id] = trim((string) ($d->art_no ?? ''));
+            }
+        }
+
+        $issueItemsByJc = DB::table('job_card_issue_items as jcii')
+            ->leftJoin('raw_materials as rm', 'jcii.raw_material_id', '=', 'rm.id')
+            ->leftJoin('stock_entry_items as sei', 'jcii.stock_entry_item_id', '=', 'sei.id')
+            ->whereIn('jcii.job_card_entry_id', $jcIds)
+            ->whereNull('jcii.deleted_at')
+            ->where(function ($q) {
+                $q->where('rm.store_category_id', '!=', 1)
+                  ->orWhere('sei.store_category_id', '!=', 1);
+            })
+            ->where(function ($q) {
+                $q->whereNull('rm.store_category_id')
+                  ->orWhere('rm.store_category_id', '!=', 1);
+            })
+            ->where(function ($q) {
+                $q->whereNull('sei.store_category_id')
+                  ->orWhere('sei.store_category_id', '!=', 1);
+            })
+            ->select(
+                'jcii.job_card_entry_id',
+                'jcii.job_card_article_matrix_id',
+                'jcii.qty_used',
+                'jcii.produced_qty',
+                'jcii.unit_price',
+                'rm.code as rm_code',
+                'sei.price as sei_price'
+            )
+            ->get()
+            ->groupBy('job_card_entry_id');
+
+        if ($issueItemsByJc->isEmpty()) {
+            return [];
+        }
+
+        $parseSeIds = function ($raw): array {
+            if (empty($raw)) {
+                return [];
+            }
+            $ids = is_array($raw) ? $raw : json_decode((string) $raw, true);
+            if (is_string($ids)) {
+                $ids = json_decode($ids, true) ?: [$ids];
+            }
+            if (!is_array($ids)) {
+                return is_numeric($raw) ? [(int) $raw] : [];
+            }
+            $out = [];
+            foreach ($ids as $idStr) {
+                $seId = strpos((string) $idStr, '::') !== false ? explode('::', (string) $idStr)[0] : $idStr;
+                if ($seId && is_numeric($seId)) {
+                    $out[] = (int) $seId;
+                }
+            }
+            return $out;
+        };
+
+        $allSeIds = [];
+        foreach ($jobCards as $jc) {
+            foreach ($parseSeIds($jc->stock_entry_ids) as $seId) {
+                $allSeIds[$seId] = true;
+            }
+        }
+        $sePricesBySeArt = !empty($allSeIds)
+            ? DB::table('stock_entry_items')
+                ->whereIn('stock_entry_id', array_keys($allSeIds))
+                ->where('price', '>', 0)
+                ->whereNull('deleted_at')
+                ->select('stock_entry_id', 'art_no', 'price')
+                ->get()
+                ->groupBy(fn($r) => $r->stock_entry_id . '::' . trim((string) $r->art_no))
+            : collect();
+
+        $poIds = $jobCards->pluck('purchase_order_id')->filter()->unique()->values()->toArray();
+        $poPricesByPoArt = !empty($poIds)
+            ? DB::table('purchase_invoices as pi')
+                ->join('grn_entries as ge', 'ge.purchase_invoice_id', '=', 'pi.id')
+                ->join('grn_entry_items as gei', 'gei.grn_entry_id', '=', 'ge.id')
+                ->leftJoin('purchase_invoice_items as pii', 'gei.purchase_invoice_item_id', '=', 'pii.id')
+                ->whereIn('pi.purchase_order_id', $poIds)
+                ->select('pi.purchase_order_id', 'gei.art_no', DB::raw('COALESCE(pii.rate, gei.rate, 0) as price'))
+                ->get()
+                ->groupBy(fn($r) => $r->purchase_order_id . '::' . trim((string) $r->art_no))
+            : collect();
+
+        $consumptionData = [];
+
+        foreach ($jobCards as $jc) {
+            $garments = floatval($jc->grand_total_qty);
+            $accIssueItems = $issueItemsByJc->get($jc->id);
+            if ($garments <= 0 || !$accIssueItems || $accIssueItems->isEmpty()) {
+                continue;
+            }
+
+            $jcFabricDetails = $fabricDetailsByJc->get($jc->id) ?? collect();
+            $artTotalMap = [];
+            foreach ($jcFabricDetails as $fd) {
+                $art = trim((string) ($fd->art_no ?? ''));
+                if ($art !== '') {
+                    $artTotalMap[$art] = ($artTotalMap[$art] ?? 0) + floatval($fd->matrix_qty);
+                }
+            }
+
+            $groupedByArt = $accIssueItems->groupBy(function ($it) use ($fdArtMap) {
+                return $fdArtMap[$it->job_card_article_matrix_id] ?? trim((string) ($it->rm_code ?? 'N/A'));
+            });
+
+            $jcSeIds = $parseSeIds($jc->stock_entry_ids);
+            $totalQtyUsed = 0.0;
+            $totalCost = 0.0;
+
+            foreach ($groupedByArt as $artNo => $items) {
+                $seiPrices = $items->pluck('sei_price')->filter(fn($p) => $p !== null && $p > 0);
+                $finalPrice = $seiPrices->isNotEmpty()
+                    ? floatval($seiPrices->avg())
+                    : floatval($items->avg('unit_price'));
+
+                if ($finalPrice <= 0 && !empty($jcSeIds)) {
+                    foreach ($jcSeIds as $seId) {
+                        $key = $seId . '::' . $artNo;
+                        if ($sePricesBySeArt->has($key)) {
+                            $finalPrice = floatval($sePricesBySeArt->get($key)->first()->price);
+                            break;
+                        }
+                    }
+                }
+
+                if ($finalPrice <= 0 && $jc->purchase_order_id) {
+                    $key = $jc->purchase_order_id . '::' . $artNo;
+                    if ($poPricesByPoArt->has($key)) {
+                        $finalPrice = floatval($poPricesByPoArt->get($key)->first()->price);
+                    }
+                }
+
+                $producedQty = ($artTotalMap[$artNo] ?? 0) > 0
+                    ? floatval($artTotalMap[$artNo])
+                    : ($garments > 0 ? $garments : floatval($items->max('produced_qty')));
+
+                $qtyUsed = floatval($items->sum('qty_used'));
+                $qtyPerPc = $producedQty > 0 ? ($qtyUsed / $producedQty) : 0;
+                $artCostPerPc = round($qtyPerPc * $finalPrice, 2);
+
+                $totalQtyUsed += $qtyUsed;
+                $totalCost += $artCostPerPc * $producedQty;
+            }
+
+            if ($totalQtyUsed > 0) {
+                $consumptionData[] = [
+                    'date' => $jc->job_card_date,
+                    'job_card_no' => $jc->job_card_no,
+                    'brand' => $jc->brand_name ?: 'N/A',
+                    'total_garments' => $garments,
+                    'total_qty_used' => $totalQtyUsed,
+                    'total_cost' => $totalCost,
+                    'average' => round($totalQtyUsed / $garments, 4),
+                    'cost_per_pc' => round($totalCost / $garments, 2),
+                    'status' => $jc->status,
                 ];
             }
         }
@@ -1444,6 +1962,55 @@ class PurchaseReportController extends Controller
                 break;
 
             case 'consumption-report':
+                if (!$isFabric) {
+                    $consumptionData = $this->getAccessoriesConsumptionData($request);
+                    $totalRecords = count($consumptionData);
+
+                    if (!empty($search)) {
+                        $searchLower = strtolower(trim($search));
+                        $consumptionData = array_filter($consumptionData, function($item) use ($searchLower) {
+                            $dtStr = $item['date'] ? date('d-M-Y', strtotime($item['date'])) : '';
+                            return (strpos(strtolower($item['job_card_no'] ?? ''), $searchLower) !== false)
+                                || (strpos(strtolower($item['brand'] ?? ''), $searchLower) !== false)
+                                || (strpos(strtolower($item['status'] ?? ''), $searchLower) !== false)
+                                || (strpos(strtolower($dtStr), $searchLower) !== false)
+                                || (strpos((string)($item['average'] ?? ''), $searchLower) !== false)
+                                || (strpos(number_format((float)($item['average'] ?? 0), 4), $searchLower) !== false)
+                                || (strpos((string)($item['cost_per_pc'] ?? ''), $searchLower) !== false)
+                                || (strpos(number_format((float)($item['cost_per_pc'] ?? 0), 2), $searchLower) !== false);
+                        });
+                    }
+
+                    $filteredRecords = count($consumptionData);
+
+                    $sumGarments = collect($consumptionData)->sum('total_garments');
+                    $sumQtyUsed = collect($consumptionData)->sum('total_qty_used');
+                    $sumCost = collect($consumptionData)->sum('total_cost');
+                    $totals = [
+                        'avg_consumption' => $sumGarments > 0 ? number_format($sumQtyUsed / $sumGarments, 4) : '0.0000',
+                        'avg_cost_per_pc' => $sumGarments > 0 ? number_format($sumCost / $sumGarments, 2) : '0.00',
+                    ];
+
+                    if ($length != -1) {
+                        $consumptionData = array_slice($consumptionData, $start, $length);
+                    }
+
+                    $count = $start + 1;
+                    foreach ($consumptionData as $row) {
+                        $statusBadge = '<span class="badge bg-label-primary rounded-pill">' . ucfirst($row['status']) . '</span>';
+                        $data[] = [
+                            'DT_RowIndex' => $count++,
+                            'date' => $row['date'] ? date('d-M-Y', strtotime($row['date'])) : '-',
+                            'job_card_no' => $row['job_card_no'],
+                            'brand' => $row['brand'],
+                            'average' => number_format($row['average'], 4),
+                            'cost_per_pc' => number_format($row['cost_per_pc'], 2),
+                            'status' => $statusBadge,
+                        ];
+                    }
+                    break;
+                }
+
                 $consumptionData = $this->getConsumptionData($request);
                 $totalRecords = count($consumptionData);
 
@@ -1453,6 +2020,8 @@ class PurchaseReportController extends Controller
                         $dtStr = $item['date'] ? date('d-M-Y', strtotime($item['date'])) : '';
                         return (strpos(strtolower($item['job_card_no'] ?? ''), $searchLower) !== false)
                             || (strpos(strtolower($item['brand'] ?? ''), $searchLower) !== false)
+                            || (strpos(strtolower($item['style'] ?? ''), $searchLower) !== false)
+                            || (strpos(strtolower($item['issue_plant'] ?? ''), $searchLower) !== false)
                             || (strpos(strtolower($item['status'] ?? ''), $searchLower) !== false)
                             || (strpos(strtolower($dtStr), $searchLower) !== false)
                             || (strpos((string)($item['total_fabric'] ?? ''), $searchLower) !== false)
@@ -1461,8 +2030,12 @@ class PurchaseReportController extends Controller
                             || (strpos(number_format((float)($item['wastage'] ?? 0), 2), $searchLower) !== false)
                             || (strpos((string)($item['total_garments'] ?? ''), $searchLower) !== false)
                             || (strpos(number_format((float)($item['total_garments'] ?? 0)), $searchLower) !== false)
+                            || (strpos((string)($item['issue_mtrs'] ?? ''), $searchLower) !== false)
+                            || (strpos(number_format((float)($item['issue_mtrs'] ?? 0), 2), $searchLower) !== false)
                             || (strpos((string)($item['average'] ?? ''), $searchLower) !== false)
-                            || (strpos(number_format((float)($item['average'] ?? 0), 2), $searchLower) !== false);
+                            || (strpos(number_format((float)($item['average'] ?? 0), 2), $searchLower) !== false)
+                            || (strpos((string)($item['cost_per_pc'] ?? ''), $searchLower) !== false)
+                            || (strpos(number_format((float)($item['cost_per_pc'] ?? 0), 2), $searchLower) !== false);
                     });
                 }
 
@@ -1472,6 +2045,7 @@ class PurchaseReportController extends Controller
                     'total_fabric' => number_format(collect($consumptionData)->sum('total_fabric'), 2),
                     'total_wastage' => number_format(collect($consumptionData)->sum('wastage'), 2),
                     'total_garments' => number_format(collect($consumptionData)->sum('total_garments')),
+                    'total_issue_mtrs' => number_format(collect($consumptionData)->sum('issue_mtrs'), 2),
                 ];
 
                 if ($length != -1) {
@@ -1486,10 +2060,14 @@ class PurchaseReportController extends Controller
                         'date' => $row['date'] ? date('d-M-Y', strtotime($row['date'])) : '-',
                         'job_card_no' => $row['job_card_no'],
                         'brand' => $row['brand'],
+                        'style' => $row['style'],
                         'total_fabric' => number_format($row['total_fabric'], 2),
                         'wastage' => number_format($row['wastage'], 2),
                         'total_garments' => number_format($row['total_garments']),
+                        'issue_mtrs' => number_format($row['issue_mtrs'], 2),
+                        'issue_plant' => $row['issue_plant'],
                         'average' => number_format($row['average'], 2),
+                        'cost_per_pc' => number_format($row['cost_per_pc'], 2),
                         'status' => $statusBadge,
                     ];
                 }
