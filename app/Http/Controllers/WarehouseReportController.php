@@ -2722,31 +2722,24 @@ class WarehouseReportController extends Controller
 
             case 'job-card-tracking':
                 $baseQuery = DB::table('job_card_entries as jc')
-                    ->leftJoin('service_providers as sp', 'jc.service_provider_id', '=', 'sp.id')
-                    ->leftJoin('brands as b', 'jc.brand_id', '=', 'b.id')
-                    ->join('production_receipts as pr', function($join) {
+                    ->join('production_receipts as pr', function ($join) {
                         $join->on('jc.id', '=', 'pr.job_card_id')
                              ->where('pr.status', '!=', 'Cancelled');
                     })
                     ->leftJoin('production_receipt_items as pri', 'pr.id', '=', 'pri.production_receipt_id')
-                    ->leftJoin('warehouses as wh', 'pr.warehouse_id', '=', 'wh.id')
-                    ->leftJoin('store_locations as item_sl', 'pri.store_location_id', '=', 'item_sl.id')
-                    ->leftJoin('store_locations as header_sl', 'pr.store_location_id', '=', 'header_sl.id')
                     ->whereNull('jc.deleted_at')
                     ->select(
                         'jc.id',
                         'jc.job_card_no',
                         'jc.job_card_date',
                         DB::raw('COALESCE(jc.grand_total_qty, 0) as planned_qty'),
-                        'sp.name as unit_name',
-                        'b.brand_name',
                         DB::raw('COALESCE(SUM(pri.scan_qty), SUM(pri.qty_to_receive), 0) as total_received_qty'),
-                        DB::raw('MAX(pr.receipt_date) as last_receipt_date'),
-                        DB::raw('GROUP_CONCAT(DISTINCT COALESCE(wh.code, wh.warehouse_name) SEPARATOR ", ") as warehouse_names'),
-                        DB::raw('GROUP_CONCAT(DISTINCT COALESCE(item_sl.store_location, header_sl.store_location) SEPARATOR ", ") as store_locations')
+                        DB::raw('MAX(pr.receipt_date) as last_receipt_date')
                     )
-                    ->groupBy('jc.id', 'jc.job_card_no', 'jc.job_card_date', 'jc.grand_total_qty', 'sp.name', 'b.brand_name');
+                    ->groupBy('jc.id', 'jc.job_card_no', 'jc.job_card_date', 'jc.grand_total_qty');
 
+                $fDate = null;
+                $tDate = null;
                 if ($request->from_date) {
                     $fDate = date('Y-m-d', strtotime(str_replace('/', '-', $request->from_date)));
                     $baseQuery->where('pr.receipt_date', '>=', $fDate);
@@ -2765,13 +2758,17 @@ class WarehouseReportController extends Controller
                     $baseQuery->where('pr.warehouse_id', $request->warehouse_id);
                 }
                 if ($search) {
-                    $baseQuery->where(function($q) use ($search) {
-                        $q->where('jc.job_card_no', 'like', "%{$search}%")
-                          ->orWhere('sp.name', 'like', "%{$search}%")
-                          ->orWhere('wh.warehouse_name', 'like', "%{$search}%")
-                          ->orWhere('item_sl.store_location', 'like', "%{$search}%")
-                          ->orWhere('header_sl.store_location', 'like', "%{$search}%");
-                    });
+                    $baseQuery->leftJoin('service_providers as sp', 'jc.service_provider_id', '=', 'sp.id')
+                        ->leftJoin('warehouses as wh', 'pr.warehouse_id', '=', 'wh.id')
+                        ->leftJoin('store_locations as item_sl', 'pri.store_location_id', '=', 'item_sl.id')
+                        ->leftJoin('store_locations as header_sl', 'pr.store_location_id', '=', 'header_sl.id')
+                        ->where(function ($q) use ($search) {
+                            $q->where('jc.job_card_no', 'like', "%{$search}%")
+                              ->orWhere('sp.name', 'like', "%{$search}%")
+                              ->orWhere('wh.warehouse_name', 'like', "%{$search}%")
+                              ->orWhere('item_sl.store_location', 'like', "%{$search}%")
+                              ->orWhere('header_sl.store_location', 'like', "%{$search}%");
+                        });
                 }
 
                 $subQuery = DB::query()->fromSub($baseQuery, 'sub')
@@ -2817,11 +2814,68 @@ class WarehouseReportController extends Controller
                 $records = $subQuery->orderBy('sub.last_receipt_date', 'desc')->orderBy('sub.id', 'desc')->get();
 
                 $jcIds = $records->pluck('id')->toArray();
-                $pendingReasons = JobCardPendingReason::whereIn('job_card_id', $jcIds)->get()->groupBy('job_card_id');
+
+                // Fetch metadata only for paginated job cards (avoids full-table GROUP_CONCAT & extra joins)
+                $jcMeta = [];
+                $warehousesByJc = [];
+                $locationsByJc = [];
+                $pendingReasons = collect();
+
+                if (!empty($jcIds)) {
+                    $jcMeta = DB::table('job_card_entries as jc')
+                        ->leftJoin('service_providers as sp', 'jc.service_provider_id', '=', 'sp.id')
+                        ->leftJoin('brands as b', 'jc.brand_id', '=', 'b.id')
+                        ->whereIn('jc.id', $jcIds)
+                        ->select('jc.id', 'sp.name as unit_name', 'b.brand_name')
+                        ->get()
+                        ->keyBy('id');
+
+                    $locQuery = DB::table('production_receipts as pr')
+                        ->leftJoin('production_receipt_items as pri', 'pr.id', '=', 'pri.production_receipt_id')
+                        ->leftJoin('warehouses as wh', 'pr.warehouse_id', '=', 'wh.id')
+                        ->leftJoin('store_locations as item_sl', 'pri.store_location_id', '=', 'item_sl.id')
+                        ->leftJoin('store_locations as header_sl', 'pr.store_location_id', '=', 'header_sl.id')
+                        ->whereIn('pr.job_card_id', $jcIds)
+                        ->where('pr.status', '!=', 'Cancelled')
+                        ->select(
+                            'pr.job_card_id',
+                            DB::raw('COALESCE(wh.code, wh.warehouse_name) as warehouse_name'),
+                            DB::raw('COALESCE(item_sl.store_location, header_sl.store_location) as store_location')
+                        )
+                        ->distinct();
+
+                    if ($fDate) {
+                        $locQuery->where('pr.receipt_date', '>=', $fDate);
+                    }
+                    if ($tDate) {
+                        $locQuery->where('pr.receipt_date', '<=', $tDate);
+                    }
+                    if ($request->warehouse_id && $request->warehouse_id !== 'all') {
+                        $locQuery->where('pr.warehouse_id', $request->warehouse_id);
+                    }
+
+                    foreach ($locQuery->get() as $lr) {
+                        $wName = trim((string) ($lr->warehouse_name ?? ''));
+                        if ($wName !== '') {
+                            $warehousesByJc[$lr->job_card_id][$wName] = $wName;
+                        }
+                        $sLoc = trim((string) ($lr->store_location ?? ''));
+                        if ($sLoc !== '') {
+                            $locationsByJc[$lr->job_card_id][$sLoc] = $sLoc;
+                        }
+                    }
+
+                    $pendingReasons = JobCardPendingReason::whereIn('job_card_id', $jcIds)->get()->groupBy('job_card_id');
+                }
 
                 $data = [];
                 $rowIdx = $start + 1;
                 foreach ($records as $r) {
+                    $meta = $jcMeta[$r->id] ?? null;
+                    $unitName = $meta->unit_name ?? null;
+                    $whNames = !empty($warehousesByJc[$r->id]) ? implode(', ', array_values($warehousesByJc[$r->id])) : '';
+                    $locList = !empty($locationsByJc[$r->id]) ? array_values($locationsByJc[$r->id]) : [];
+
                     $reasonsHtml = '';
                     $reasonsList = $pendingReasons->get($r->id);
                     if ($r->pending_qty > 0 && $reasonsList && $reasonsList->count() > 0) {
@@ -2843,14 +2897,31 @@ class WarehouseReportController extends Controller
 
                     $pendingDisplay = number_format($r->pending_qty, 0);
 
-                    $whDisplay = $r->warehouse_names ? '<span class="badge bg-label-info">' . e($r->warehouse_names) . '</span>' : '<span class="text-muted">-</span>';
-                    $locDisplay = $r->store_locations ? '<span class="badge bg-label-secondary">' . e($r->store_locations) . '</span>' : '<span class="text-muted">-</span>';
+                    $whDisplay = $whNames !== '' ? '<span class="badge bg-label-info">' . e($whNames) . '</span>' : '<span class="text-muted">-</span>';
+
+                    if (!empty($locList)) {
+                        $visibleLocs = array_slice($locList, 0, 5);
+                        $remainingCount = count($locList) - count($visibleLocs);
+                        $locHtml = '<div class="d-flex flex-wrap justify-content-center gap-1" style="max-width: 300px; margin: 0 auto;">';
+                        foreach ($visibleLocs as $loc) {
+                            $locHtml .= '<span class="badge bg-label-secondary" style="font-size: 10.5px;">' . e($loc) . '</span>';
+                        }
+                        if ($remainingCount > 0) {
+                            $remainingJson = e(json_encode($locList));
+                            $locHtml .= '<button type="button" class="btn btn-xs btn-label-primary btn-view-store-locations px-2 py-0" style="font-size: 10.5px; line-height: 1.6;" data-jc-no="' . e($r->job_card_no) . '" data-locations="' . $remainingJson . '">+' . $remainingCount . ' See more</button>';
+                        }
+                        $locHtml .= '</div>';
+                        $locDisplay = $locHtml;
+                    } else {
+                        $locDisplay = '<span class="text-muted">-</span>';
+                    }
+
                     $dateDisplay = $r->last_receipt_date ? date('d-m-Y', strtotime($r->last_receipt_date)) : '<span class="text-muted">-</span>';
 
                     $data[] = [
                         'index' => $rowIdx++,
                         'job_card_no' => '<strong>' . e($r->job_card_no) . '</strong>',
-                        'unit_from' => e($r->unit_name ?: '-'),
+                        'unit_from' => e($unitName ?: '-'),
                         'warehouse_to' => $whDisplay,
                         'store_location' => $locDisplay,
                         'receipt_date' => $dateDisplay,

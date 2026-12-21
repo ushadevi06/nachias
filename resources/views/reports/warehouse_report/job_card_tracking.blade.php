@@ -14,7 +14,7 @@
                 <th class="text-center">Pending Qty</th>
                 <th>Reason For Pending</th>
                 <th class="text-center">Status</th>
-                <th class="text-center" style="width: 70px;">Action</th>
+                <th class="text-center no-export" style="width: 70px;">Action</th>
             </tr>
         </thead>
         <tbody>
@@ -175,6 +175,29 @@
     </div>
 </div>
 
+<!-- Modal: All Store Locations -->
+<div class="modal fade" id="jcStoreLocationsModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content border-0 shadow-lg">
+            <div class="modal-header bg-primary text-white py-3">
+                <div>
+                    <h5 class="modal-title text-white fw-bold mb-0">
+                        <i class="ri ri-map-pin-2-line me-2"></i>Store Locations
+                    </h5>
+                    <small class="text-white-50">Job Card: <span id="storeLocModalJcNo">-</span> &bull; Total: <span id="storeLocModalCount">0</span> locations</small>
+                </div>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-4">
+                <div class="d-flex flex-wrap gap-2" id="storeLocAllBody"></div>
+            </div>
+            <div class="modal-footer py-2 bg-light">
+                <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <script>
 window.initJobCardTrackingTable = function() {
     if ($.fn.DataTable.isDataTable('#jobCardTrackingTable')) {
@@ -228,6 +251,29 @@ window.initJobCardTrackingTable = function() {
 function initJobCardTrackingTable() {
     window.initJobCardTrackingTable();
 }
+
+// Open Store Locations Modal (shows all locations together wrapped)
+$(document).on('click', '.btn-view-store-locations', function(e) {
+    e.preventDefault();
+    e.stopPropagation();
+
+    var jcNo = $(this).data('jc-no') || '-';
+    var locs = $(this).data('locations');
+    if (typeof locs === 'string') {
+        try { locs = JSON.parse(locs); } catch (err) { locs = []; }
+    }
+    if (!Array.isArray(locs)) locs = [];
+
+    $('#storeLocModalJcNo').text(jcNo);
+    $('#storeLocModalCount').text(locs.length);
+
+    var $allBody = $('#storeLocAllBody').empty();
+    locs.forEach(function(loc) {
+        $allBody.append($('<span>').addClass('badge bg-label-primary px-2 py-1').css('font-size', '0.8rem').text(loc));
+    });
+
+    $('#jcStoreLocationsModal').modal('show');
+});
 
 // Open Details Modal
 $(document).on('click', '.btn-view-jc-tracking', function(e) {
