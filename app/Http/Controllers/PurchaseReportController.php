@@ -459,6 +459,7 @@ class PurchaseReportController extends Controller
                         'inward' => 0,
                         'outward' => 0,
                         'closing' => 0,
+                        'closing_styles' => [],
                         'closing_value' => 0,
                         'average' => 0,
                         'avg_shirts' => 0,
@@ -478,17 +479,20 @@ class PurchaseReportController extends Controller
                 $grouped[$key]['closing_value'] += ($closingAsOfToDate * $rate);
                 $date = $item->created_at->format('Y-m-d');
 
+                $styleName = $item->style && trim((string) $item->style->style_name) !== ''
+                    ? strtoupper(trim((string) $item->style->style_name))
+                    : 'OTHER';
+
                 if ($date < $fromDate) {
                     $openingQty = $closingAsOfToDate + $outwardInPeriod;
                     $grouped[$key]['opening'] += $openingQty;
                     $grouped[$key]['outward'] += $outwardInPeriod;
-                    $styleName = $item->style && trim((string) $item->style->style_name) !== ''
-                        ? strtoupper(trim((string) $item->style->style_name))
-                        : 'OTHER';
                     $grouped[$key]['opening_styles'][$styleName] = ($grouped[$key]['opening_styles'][$styleName] ?? 0) + $openingQty;
+                    $grouped[$key]['closing_styles'][$styleName] = ($grouped[$key]['closing_styles'][$styleName] ?? 0) + ($openingQty - $outwardInPeriod);
                 } else {
                     $grouped[$key]['inward'] += $item->qty_in;
                     $grouped[$key]['outward'] += $outwardInPeriod;
+                    $grouped[$key]['closing_styles'][$styleName] = ($grouped[$key]['closing_styles'][$styleName] ?? 0) + ($item->qty_in - $outwardInPeriod);
                 }
             }
 
@@ -502,6 +506,10 @@ class PurchaseReportController extends Controller
                     return round((float) $val, 2) != 0.0;
                 });
                 arsort($group['opening_styles']);
+                $group['closing_styles'] = array_filter($group['closing_styles'], function ($val) {
+                    return round((float) $val, 2) != 0.0;
+                });
+                arsort($group['closing_styles']);
             }
             unset($group);
 
@@ -1863,6 +1871,13 @@ class PurchaseReportController extends Controller
                                 'qty' => number_format((float) $sQty, 2),
                             ];
                         }
+                        $closingStylesFormatted = [];
+                        foreach (($stock['closing_styles'] ?? []) as $sName => $sQty) {
+                            $closingStylesFormatted[] = [
+                                'style' => $sName,
+                                'qty' => number_format((float) $sQty, 2),
+                            ];
+                        }
                         $data[] = [
                             'DT_RowIndex' => $count++,
                             'brand' => $stock['brand'],
@@ -1872,6 +1887,7 @@ class PurchaseReportController extends Controller
                             'inward' => number_format($stock['inward'], 2),
                             'outward' => number_format($stock['outward'], 2),
                             'closing' => number_format($stock['closing'], 2),
+                            'closing_styles' => $closingStylesFormatted,
                             'closing_value' => '₹ ' . number_format((float) ($stock['closing_value'] ?? 0), 2),
                             'average' => ($stock['average'] ?? 0) > 0 ? number_format((float) $stock['average'], 2) : '-',
                             'avg_shirts' => ($stock['average'] ?? 0) > 0 ? number_format((float) ($stock['avg_shirts'] ?? 0), 0) : '-',

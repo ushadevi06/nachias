@@ -599,7 +599,21 @@
             },
             { data: 'inward', className: 'text-end text-success fw-semibold' },
             { data: 'outward', className: 'text-end text-danger fw-semibold' },
-            { data: 'closing', className: 'text-end fw-bold' },
+            {
+                data: 'closing',
+                className: 'text-end',
+                render: function(data, type, row) {
+                    if (type !== 'display') return data;
+                    if (!row.closing_styles || !row.closing_styles.length) return '<div class="fw-bold text-dark">' + data + '</div>';
+                    const lines = row.closing_styles.map(function(s) {
+                        const safeStyle = $('<div>').text(s.style).html();
+                        return '<div class="text-muted style-split-item" style="font-size: 0.72rem; line-height: 1.35; white-space: nowrap;">'
+                            + safeStyle + ': ' + s.qty
+                            + '</div>';
+                    }).join('');
+                    return '<div class="fw-bold text-dark">' + data + '</div>' + lines;
+                }
+            },
             { data: 'closing_value', className: 'text-end fw-bold text-primary' },
             { data: 'average', className: 'text-center' },
             { data: 'avg_shirts', className: 'text-end fw-semibold' }

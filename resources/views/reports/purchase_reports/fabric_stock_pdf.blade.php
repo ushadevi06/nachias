@@ -128,14 +128,14 @@
         <thead>
             <tr>
                 <th class="text-center" style="width: 3%;">#</th>
-                <th class="text-start" style="width: 17%;">PRODUCT GROUP</th>
+                <th class="text-start" style="width: 15%;">PRODUCT GROUP</th>
                 <th class="text-center" style="width: 5%;">WIDTH</th>
-                <th class="text-end" style="width: 17%;">OPENING METERS</th>
-                <th class="text-end" style="width: 9%;">INWARD METERS</th>
-                <th class="text-end" style="width: 9%;">OUTWARD METERS</th>
-                <th class="text-end" style="width: 10%;">CLOSING METERS</th>
+                <th class="text-end" style="width: 15%;">OPENING METERS</th>
+                <th class="text-end" style="width: 8%;">INWARD METERS</th>
+                <th class="text-end" style="width: 8%;">OUTWARD METERS</th>
+                <th class="text-end" style="width: 15%;">CLOSING METERS</th>
                 <th class="text-end" style="width: 13%;">CLOSING VALUE (₹)</th>
-                <th class="text-center" style="width: 7%;">AVERAGE</th>
+                <th class="text-center" style="width: 8%;">AVERAGE</th>
                 <th class="text-end" style="width: 10%;">AVERAGE SHIRTS</th>
             </tr>
         </thead>
@@ -155,7 +155,14 @@
                     </td>
                     <td class="text-end text-success">{{ number_format((float) $row['inward'], 2) }}</td>
                     <td class="text-end text-danger">{{ number_format((float) $row['outward'], 2) }}</td>
-                    <td class="text-end fw-bold">{{ number_format((float) $row['closing'], 2) }}</td>
+                    <td class="text-end">
+                        <div class="opening-total fw-bold">{{ number_format((float) $row['closing'], 2) }}</div>
+                        @if(!empty($row['closing_styles']))
+                            @foreach($row['closing_styles'] as $styleName => $styleQty)
+                                <div class="opening-style">{{ $styleName }}: {{ number_format((float) $styleQty, 2) }}</div>
+                            @endforeach
+                        @endif
+                    </td>
                     <td class="text-end fw-bold text-primary">₹ {{ number_format((float) ($row['closing_value'] ?? 0), 2) }}</td>
                     <td class="text-center">{{ ($row['average'] ?? 0) > 0 ? number_format((float) $row['average'], 2) : '-' }}</td>
                     <td class="text-end fw-bold">{{ ($row['average'] ?? 0) > 0 ? number_format((float) ($row['avg_shirts'] ?? 0), 0) : '-' }}</td>
