@@ -2722,7 +2722,7 @@ class WarehouseReportController extends Controller
 
             case 'job-card-tracking':
                 $baseQuery = DB::table('job_card_entries as jc')
-                    ->join('production_receipts as pr', function ($join) {
+                    ->leftJoin('production_receipts as pr', function ($join) {
                         $join->on('jc.id', '=', 'pr.job_card_id')
                              ->where('pr.status', '!=', 'Cancelled');
                     })
@@ -2733,20 +2733,26 @@ class WarehouseReportController extends Controller
                         'jc.job_card_no',
                         'jc.job_card_date',
                         DB::raw('COALESCE(jc.grand_total_qty, 0) as planned_qty'),
-                        DB::raw('COALESCE(SUM(pri.scan_qty), SUM(pri.qty_to_receive), 0) as total_received_qty'),
+                        DB::raw('SUM(COALESCE(pri.scan_qty, pri.qty_to_receive, 0)) as total_received_qty'),
                         DB::raw('MAX(pr.receipt_date) as last_receipt_date')
                     )
                     ->groupBy('jc.id', 'jc.job_card_no', 'jc.job_card_date', 'jc.grand_total_qty');
 
-                $fDate = null;
-                $tDate = null;
-                if ($request->from_date) {
-                    $fDate = date('Y-m-d', strtotime(str_replace('/', '-', $request->from_date)));
-                    $baseQuery->where('pr.receipt_date', '>=', $fDate);
-                }
-                if ($request->to_date) {
-                    $tDate = date('Y-m-d', strtotime(str_replace('/', '-', $request->to_date)));
-                    $baseQuery->where('pr.receipt_date', '<=', $tDate);
+                $fDate = $request->from_date ? date('Y-m-d', strtotime(str_replace('/', '-', $request->from_date))) : null;
+                $tDate = $request->to_date ? date('Y-m-d', strtotime(str_replace('/', '-', $request->to_date))) : null;
+                if ($fDate || $tDate) {
+                    $baseQuery->whereExists(function ($q) use ($fDate, $tDate) {
+                        $q->select(DB::raw(1))
+                          ->from('production_receipts as pr_filter')
+                          ->whereColumn('pr_filter.job_card_id', 'jc.id')
+                          ->where('pr_filter.status', '!=', 'Cancelled');
+                        if ($fDate) {
+                            $q->where('pr_filter.receipt_date', '>=', $fDate);
+                        }
+                        if ($tDate) {
+                            $q->where('pr_filter.receipt_date', '<=', $tDate);
+                        }
+                    });
                 }
                 if ($request->brand_id) {
                     $baseQuery->where('jc.brand_id', $request->brand_id);
@@ -2786,7 +2792,11 @@ class WarehouseReportController extends Controller
                     if ($request->tracking_status === 'fully_received') {
                         $subQuery->where('sub.total_received_qty', '>=', DB::raw('sub.planned_qty'))->where('sub.planned_qty', '>', 0);
                     } elseif ($request->tracking_status === 'partially_received') {
-                        $subQuery->where('sub.total_received_qty', '>', 0)->where('sub.total_received_qty', '<', DB::raw('sub.planned_qty'));
+                        $subQuery->where('sub.total_received_qty', '>', 0)
+                                 ->where(function ($q) {
+                                     $q->where('sub.total_received_qty', '<', DB::raw('sub.planned_qty'))
+                                       ->orWhere('sub.planned_qty', '<=', 0);
+                                 });
                     } elseif ($request->tracking_status === 'pending') {
                         $subQuery->where('sub.total_received_qty', '<=', 0);
                     }

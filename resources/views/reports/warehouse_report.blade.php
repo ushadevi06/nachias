@@ -820,6 +820,8 @@ $(document).ready(function() {
         $('select[name="store_type_id"]').val('all').trigger('change');
         $('#aging_filter').val('').trigger('change.select2');
         $('#order_status_filter').val('').trigger('change.select2');
+        $('#filter_unit_id').val('').trigger('change.select2');
+        $('#filter_tracking_status').val('').trigger('change.select2');
 
         let activeTabId = $('.tab-pane.active').attr('id') || $('#report_type_select').val() || 'brand-sales';
 

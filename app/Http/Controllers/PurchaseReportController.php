@@ -72,7 +72,7 @@ class PurchaseReportController extends Controller
         if ($request->ajax() && $request->has('fetch_report')) {
             $html = [
                 'po-report' => view('reports.purchase_reports._po_supplier_wise', ['qtyLabel' => 'Qty'])->render(),
-                'stock-report' => view('reports.purchase_reports._stock_report', ['isFabric' => false])->render(),
+                'stock-report' => view('reports.purchase_reports._stock_report', ['isFabric' => false, 'storeCategoryId' => 2, 'storeLabel' => 'Accessories Store'])->render(),
                 'ageing-report' => view('reports.purchase_reports._ageing_report', ['isFabric' => false])->render(),
                 'cost-report' => view('reports.purchase_reports._cost_report')->render(),
                 'consumption-report' => view('reports.purchase_reports._accessories_consumption_report')->render(),
@@ -126,7 +126,7 @@ class PurchaseReportController extends Controller
 
         if ($request->ajax() && $request->has('fetch_report')) {
             $html = [
-                'stock-report' => view('reports.purchase_reports._stock_report', ['isFabric' => false])->render(),
+                'stock-report' => view('reports.purchase_reports._stock_report', ['isFabric' => false, 'storeCategoryId' => 7, 'storeLabel' => 'Dhoties Store'])->render(),
             ];
 
             return response()->json($html);
@@ -303,9 +303,11 @@ class PurchaseReportController extends Controller
     private function getStockData($storeCategoryId, Request $request, $isStockReport = false, $isMinStock = false)
     {
         $relations = ($storeCategoryId == 1 && $isStockReport)
-            ? ['item.brand', 'brand', 'style', 'fabricWidth', 'grnEntryItem']
-            : ['rawMaterial.artNos', 'item.brand', 'brand', 'style', 'color', 'fabricType', 'fabricWidth'];
-        $query = \App\Models\StockEntryItem::with($relations)->where('store_category_id', $storeCategoryId);
+            ? ['item.brand', 'brand', 'style', 'fabricWidth', 'grnEntryItem', 'stockEntry']
+            : ['rawMaterial.artNos', 'item.brand', 'brand', 'style', 'color', 'fabricType', 'fabricWidth', 'stockEntry'];
+        $query = \App\Models\StockEntryItem::with($relations)
+            ->where('stock_type', 'raw_material')
+            ->where('store_category_id', $storeCategoryId);
 
         if ($isStockReport && (int) $storeCategoryId !== 1) {
             $query->whereHas('rawMaterial', function ($q) use ($storeCategoryId) {
@@ -337,16 +339,9 @@ class PurchaseReportController extends Controller
         }
 
         $toDate = $request->to_date ? date('Y-m-d 23:59:59', strtotime($request->to_date)) : now();
-        $query->where('created_at', '<=', $toDate)
-            ->where(function ($q) {
-                $q->where('qty_in', '>', 0)
-                  ->orWhereDoesntHave('stockEntry', function ($se) {
-                      $se->where('entry_type', 'Stock Adjustment');
-                  });
-            });
+        $query->where('created_at', '<=', $toDate);
         
         $stockItems = $query->get();
-        $priorShortages = \App\Services\FabricStockAdjustmentService::getPriorShortagesByStockItemIds($stockItems->pluck('id')->all());
 
         if ($storeCategoryId == 1 && $isStockReport) {
             $grouped = [];
@@ -468,7 +463,7 @@ class PurchaseReportController extends Controller
                     ];
                 }
 
-                $effectiveOut = (float) ($item->qty_out ?? 0) + (float) ($priorShortages[$item->id] ?? 0.0);
+                $effectiveOut = (float) ($item->qty_out ?? 0);
                 $qty = (float) $item->qty_in - $effectiveOut;
                 $outwardInPeriod = (float) ($outwardInPeriodByItem[$item->id] ?? 0.0);
                 $outwardAfterToDate = (float) ($outwardAfterToDateByItem[$item->id] ?? 0.0);
@@ -490,9 +485,13 @@ class PurchaseReportController extends Controller
                     $grouped[$key]['opening_styles'][$styleName] = ($grouped[$key]['opening_styles'][$styleName] ?? 0) + $openingQty;
                     $grouped[$key]['closing_styles'][$styleName] = ($grouped[$key]['closing_styles'][$styleName] ?? 0) + ($openingQty - $outwardInPeriod);
                 } else {
+                    $isAdjOutward = $item->stockEntry
+                        && $item->stockEntry->entry_type === 'Stock Adjustment'
+                        && (float) $item->qty_in <= 0;
+                    $periodOut = $isAdjOutward ? (float) ($item->qty_out ?? 0) : $outwardInPeriod;
                     $grouped[$key]['inward'] += $item->qty_in;
-                    $grouped[$key]['outward'] += $outwardInPeriod;
-                    $grouped[$key]['closing_styles'][$styleName] = ($grouped[$key]['closing_styles'][$styleName] ?? 0) + ($item->qty_in - $outwardInPeriod);
+                    $grouped[$key]['outward'] += $periodOut;
+                    $grouped[$key]['closing_styles'][$styleName] = ($grouped[$key]['closing_styles'][$styleName] ?? 0) + ($item->qty_in - $periodOut);
                 }
             }
 
@@ -544,9 +543,9 @@ class PurchaseReportController extends Controller
 
             $rawMatId = $item->raw_material_id ?: 0;
 
-            if ($storeCategoryId == 2 && $isStockReport) {
+            if (in_array((int) $storeCategoryId, [2, 7], true) && $isStockReport) {
                 if (!$rawMatId && $itemName !== 'N/A') {
-                    $foundRm = \App\Models\RawMaterial::where('store_category_id', 2)->where('name', $itemName)->first();
+                    $foundRm = \App\Models\RawMaterial::where('store_category_id', $storeCategoryId)->where('name', $itemName)->first();
                     if ($foundRm) {
                         $rawMatId = $foundRm->id;
                     }
@@ -598,7 +597,7 @@ class PurchaseReportController extends Controller
             $rawEntryType = strtolower($item->stockEntry ? ($item->stockEntry->entry_type ?? '') : '');
             $isOpeningEntry = str_contains($remarks, 'opening') || str_contains($rawEntryType, 'opening');
 
-            $effectiveOut = (float) ($item->qty_out ?? 0) + (float) ($priorShortages[$item->id] ?? 0.0);
+            $effectiveOut = (float) ($item->qty_out ?? 0);
             if (($fromDate && $date < $fromDate) || $isOpeningEntry) {
                 $grouped[$key]['opening'] += ((float) $item->qty_in - $effectiveOut);
             } else {
@@ -669,16 +668,10 @@ class PurchaseReportController extends Controller
         }
 
         $toDate = $request->to_date ? date('Y-m-d 23:59:59', strtotime($request->to_date)) : now();
-        $query->where('created_at', '<=', $toDate)
-            ->where(function ($q) {
-                $q->where('qty_in', '>', 0)
-                  ->orWhereDoesntHave('stockEntry', function ($se) {
-                      $se->where('entry_type', 'Stock Adjustment');
-                  });
-            });
+        $query->where('created_at', '<=', $toDate);
         
         $stockItems = $query->get();
-        $priorShortages = \App\Services\FabricStockAdjustmentService::getPriorShortagesByStockItemIds($stockItems->pluck('id')->all());
+        $priorShortages = [];
 
         $grouped = [];
 
@@ -716,7 +709,7 @@ class PurchaseReportController extends Controller
                 ];
             }
 
-            $effectiveOut = (float) ($item->qty_out ?? 0) + (float) ($priorShortages[$item->id] ?? 0.0);
+            $effectiveOut = (float) ($item->qty_out ?? 0);
             $netQty = (float) $item->qty_in - $effectiveOut;
             
             if ($netQty > 0) {
@@ -1523,7 +1516,7 @@ class PurchaseReportController extends Controller
                 return $this->getStockReportStylesData($request);
 
             case 'stock-report-drilldown':
-                return $this->getStockReportDrilldownData($request);
+                return $this->getStockReportDrilldownData($request, $storeCategoryId);
 
             case 'po-report':
                 $baseQuery = PurchaseOrder::where('store_type_id', $storeCategoryId);
@@ -3083,11 +3076,14 @@ class PurchaseReportController extends Controller
         $isDefault36Width = ($widthName === '36')
             || ($fabricWidthId && in_array((int) $fabricWidthId, $defaultWidthIds, true));
 
-        $includeMissingWidth = function ($sub) {
+        $includeMissingWidth = function ($sub) use ($widthName) {
             $sub->where(function ($w) {
                 $w->whereNull('fabric_width_id')->orWhere('fabric_width_id', 0);
-            })->where(function ($s) {
+            })->where(function ($s) use ($widthName) {
                 $s->whereNull('size')->orWhere('size', '');
+                if (!empty($widthName) && $widthName !== 'N/A' && $widthName !== '-') {
+                    $s->orWhere('size', $widthName);
+                }
             });
         };
 
@@ -3098,7 +3094,16 @@ class PurchaseReportController extends Controller
                       ->orWhere($includeMissingWidth);
                 });
             } else {
-                $query->where('fabric_width_id', $fabricWidthId);
+                $query->where(function ($q) use ($fabricWidthId, $widthName) {
+                    $q->where('fabric_width_id', $fabricWidthId);
+                    if (!empty($widthName) && $widthName !== 'N/A' && $widthName !== '-') {
+                        $q->orWhere(function ($sub) use ($widthName) {
+                            $sub->where(function ($w) {
+                                $w->whereNull('fabric_width_id')->orWhere('fabric_width_id', 0);
+                            })->where('size', $widthName);
+                        });
+                    }
+                });
             }
         } elseif (!empty($widthName) && $widthName !== 'N/A' && $widthName !== '-') {
             $query->where(function ($q) use ($wIds, $widthName, $isDefault36Width, $includeMissingWidth) {
@@ -3149,15 +3154,8 @@ class PurchaseReportController extends Controller
         $bIds = !empty($brandName) && $brandName !== 'N/A' ? DB::table('brands')->where('brand_name', $brandName)->pluck('id')->toArray() : [];
 
         $query = \App\Models\StockEntryItem::with(['style', 'grnEntryItem'])
-            ->where(function($q) {
-                $q->where('store_category_id', 1)->orWhereNull('store_category_id');
-            })
-            ->where(function ($q) {
-                $q->where('qty_in', '>', 0)
-                  ->orWhereDoesntHave('stockEntry', function ($se) {
-                      $se->where('entry_type', 'Stock Adjustment');
-                  });
-            })
+            ->where('stock_type', 'raw_material')
+            ->where('store_category_id', 1)
             ->whereNull('deleted_at');
 
         $mergedBrandIds = $this->getMergedStockBrandIds($brandId ? (int) $brandId : null, $brandName);
@@ -3183,7 +3181,6 @@ class PurchaseReportController extends Controller
         }
 
         $stockItems = $query->get();
-        $priorShortages = \App\Services\FabricStockAdjustmentService::getPriorShortagesByStockItemIds($stockItems->pluck('id')->all());
         $styleGroups = [];
 
         foreach ($stockItems as $item) {
@@ -3199,8 +3196,8 @@ class PurchaseReportController extends Controller
                 ];
             }
             
-            $effectiveOut = (float) ($item->qty_out ?? 0) + (float) ($priorShortages[$item->id] ?? 0.0);
-            $qty = max(0, round((float) $item->qty_in - $effectiveOut, 2));
+            $effectiveOut = (float) ($item->qty_out ?? 0);
+            $qty = round((float) $item->qty_in - $effectiveOut, 2);
             $rate = (float)($item->price ?: 0);
             if ($item->grnEntryItem && $item->grnEntryItem->rate > 0) {
                 $rate = (float)$item->grnEntryItem->rate;
@@ -3215,7 +3212,7 @@ class PurchaseReportController extends Controller
         $totVal = 0;
 
         foreach ($styleGroups as $sg) {
-            if ($sg['total_qty_raw'] == 0 && $sg['stock_value_raw'] == 0) continue;
+            if (round($sg['total_qty_raw'], 2) == 0 && round($sg['stock_value_raw'], 2) == 0) continue;
             
             $totQty += $sg['total_qty_raw'];
             $totVal += $sg['stock_value_raw'];
@@ -3242,10 +3239,12 @@ class PurchaseReportController extends Controller
         ]);
     }
 
-    private function getStockReportDrilldownData(Request $request)
+    private function getStockReportDrilldownData(Request $request, $storeCategoryId = null)
     {
-        if ($request->store_category_id == 2 || $request->is_fabric === 'false' || ($request->has('item_name') && !$request->has('brand'))) {
-            return $this->getAccessoriesStockDrilldownData($request);
+        $resolvedCategoryId = (int) ($storeCategoryId ?? $request->store_category_id ?? 1);
+        if (in_array($resolvedCategoryId, [2, 7], true) || $request->is_fabric === 'false' || ($request->has('item_name') && !$request->has('brand'))) {
+            $drillCategoryId = $resolvedCategoryId !== 1 ? $resolvedCategoryId : 2;
+            return $this->getAccessoriesStockDrilldownData($request, $drillCategoryId);
         }
 
         $brandId = $request->brand_id;
@@ -3269,15 +3268,8 @@ class PurchaseReportController extends Controller
             'brand',
             'style'
         ])
-        ->where(function($q) {
-            $q->where('store_category_id', 1)->orWhereNull('store_category_id');
-        })
-        ->where(function($q) {
-            $q->where('qty_in', '>', 0)
-              ->orWhereDoesntHave('stockEntry', function($se) {
-                  $se->where('entry_type', 'Stock Adjustment');
-              });
-        })
+        ->where('stock_type', 'raw_material')
+        ->where('store_category_id', 1)
         ->whereNull('deleted_at');
 
         $mergedBrandIds = $this->getMergedStockBrandIds($brandId ? (int) $brandId : null, $brandName);
@@ -3318,6 +3310,7 @@ class PurchaseReportController extends Controller
         $jcIssuesByStockItem = [];
         $adjOutwardsByStockItem = [];
         $dnOutwardsByStockItem = [];
+        $dnOutwardsByStockItem = [];
         $priorShortagesByStockItem = [];
         if (!empty($stockItemIds)) {
             $jcIssuesByStockItem = DB::table('job_card_issue_items as jcii')
@@ -3340,7 +3333,7 @@ class PurchaseReportController extends Controller
                 ->whereIn('stock_entry_item_id', $stockItemIds)
                 ->where('qty', '<', 0)
                 ->whereNull('deleted_at')
-                ->select('stock_entry_item_id', 'adjustment_no', 'qty')
+                ->select('stock_entry_item_id', 'adjustment_no', 'qty', 'created_at')
                 ->get()
                 ->groupBy('stock_entry_item_id');
 
@@ -3349,13 +3342,12 @@ class PurchaseReportController extends Controller
                 ->whereIn('dni.stock_entry_item_id', $stockItemIds)
                 ->whereNull('dn.deleted_at')
                 ->where('dn.status', '!=', 'Cancelled')
-                ->select('dni.stock_entry_item_id', 'dn.debit_note_no', 'dni.quantity')
+                ->select('dni.stock_entry_item_id', 'dn.debit_note_no', 'dn.debit_note_date', 'dni.quantity')
                 ->get()
                 ->groupBy('stock_entry_item_id');
 
-            // Prior shortage adjustments recorded via separate Stock Adjustment Outward entries
-            // (without mutating original stock_entry_items.qty_out), matching FabricStockAdjustmentService
-            $priorShortagesByStockItem = \App\Services\FabricStockAdjustmentService::getPriorShortagesByStockItemIds($stockItemIds);
+            // Outward qty is recorded directly on stock_entry_items (including Stock Adjustment outward rows)
+            $priorShortagesByStockItem = [];
         }
 
         $drilldownRows = [];
@@ -3468,10 +3460,9 @@ class PurchaseReportController extends Controller
                 ? implode(', ', array_values(array_unique($outwardDocNos)))
                 : '-';
 
-            // Use stock_entry_items.qty_out + prior shortage adjustments (matches FabricStockAdjustmentService)
-            $outwardQty = round((float)($item->qty_out ?? 0) + $priorShortage, 2);
+            $outwardQty = round((float)($item->qty_out ?? 0), 2);
             $outwardVal = $outwardQty * $rate;
-            $closingBal = max(0, round($qtyIn - $outwardQty, 2));
+            $closingBal = round($qtyIn - $outwardQty, 2);
             $closingVal = $closingBal * $rate;
 
             $totOpeningQty += $openingQty; $totOpeningVal += $openingVal;
@@ -3520,8 +3511,9 @@ class PurchaseReportController extends Controller
         ]);
     }
 
-    private function getAccessoriesStockDrilldownData(Request $request)
+    private function getAccessoriesStockDrilldownData(Request $request, $storeCategoryId = null)
     {
+        $storeCategoryId = (int) ($storeCategoryId ?? $request->store_category_id ?? 2);
         $rawMaterialId = $request->raw_material_id;
         $itemId = $request->item_id;
         $itemName = trim($request->item_name ?? '');
@@ -3537,7 +3529,7 @@ class PurchaseReportController extends Controller
             'rawMaterial',
             'item'
         ])
-        ->where('store_category_id', 2)
+        ->where('store_category_id', $storeCategoryId)
         ->whereNull('deleted_at');
 
         if ($rawMaterialId && $rawMaterialId > 0) {
@@ -3568,6 +3560,7 @@ class PurchaseReportController extends Controller
 
         $jcIssuesByStockItem = [];
         $adjOutwardsByStockItem = [];
+        $dnOutwardsByStockItem = [];
         if (!empty($stockItemIds)) {
             $jcIssuesByStockItem = DB::table('job_card_issue_items as jcii')
                 ->join('job_card_entries as jce', 'jcii.job_card_entry_id', '=', 'jce.id')
@@ -3589,7 +3582,7 @@ class PurchaseReportController extends Controller
                 ->whereIn('stock_entry_item_id', $stockItemIds)
                 ->where('qty', '<', 0)
                 ->whereNull('deleted_at')
-                ->select('stock_entry_item_id', 'adjustment_no', 'qty')
+                ->select('stock_entry_item_id', 'adjustment_no', 'qty', 'created_at')
                 ->get()
                 ->groupBy('stock_entry_item_id');
 
@@ -3598,7 +3591,7 @@ class PurchaseReportController extends Controller
                 ->whereIn('dni.stock_entry_item_id', $stockItemIds)
                 ->whereNull('dn.deleted_at')
                 ->where('dn.status', '!=', 'Cancelled')
-                ->select('dni.stock_entry_item_id', 'dn.debit_note_no', 'dni.quantity')
+                ->select('dni.stock_entry_item_id', 'dn.debit_note_no', 'dn.debit_note_date', 'dni.quantity')
                 ->get()
                 ->groupBy('stock_entry_item_id');
         }
@@ -3671,43 +3664,90 @@ class PurchaseReportController extends Controller
             $deliveryDays = 15;
 
             $jcIssues = $jcIssuesByStockItem[$item->id] ?? collect();
+            $dnOutwards = $dnOutwardsByStockItem[$item->id] ?? collect();
+            $adjOutwards = $adjOutwardsByStockItem[$item->id] ?? collect();
 
-            if (count($jcIssues) > 0) {
-                foreach ($jcIssues as $jc) {
-                    $outwardQty = (float)$jc->qty_issue;
-                    $outwardUnitPrice = (float)($jc->unit_price ?: $rate);
-                    $outwardVal = (float)($jc->total_cost ?: ($outwardQty * $outwardUnitPrice));
-                    $outwardDate = $jc->job_card_date ? date('d-m-Y', strtotime($jc->job_card_date)) : '-';
+            $outwardEvents = [];
+            foreach ($jcIssues as $jc) {
+                $evQty = (float) $jc->qty_issue;
+                $evUnitPrice = (float) ($jc->unit_price ?: $rate);
+                $evVal = (float) ($jc->total_cost ?: ($evQty * $evUnitPrice));
+                $outwardEvents[] = [
+                    'doc_type' => 'JOB CARD',
+                    'doc_number' => $jc->job_card_no ?: '-',
+                    'date' => $jc->job_card_date ? date('d-m-Y', strtotime($jc->job_card_date)) : '-',
+                    'qty' => $evQty,
+                    'val' => $evVal,
+                ];
+            }
+            foreach ($dnOutwards as $dn) {
+                $evQty = (float) ($dn->quantity ?? 0);
+                $outwardEvents[] = [
+                    'doc_type' => 'DEBIT NOTE',
+                    'doc_number' => $dn->debit_note_no ?: '-',
+                    'date' => $dn->debit_note_date ? date('d-m-Y', strtotime($dn->debit_note_date)) : '-',
+                    'qty' => $evQty,
+                    'val' => $evQty * $rate,
+                ];
+            }
+            foreach ($adjOutwards as $adj) {
+                $evQty = abs((float) ($adj->qty ?? 0));
+                $outwardEvents[] = [
+                    'doc_type' => 'ADJUSTMENT',
+                    'doc_number' => $adj->adjustment_no ?: '-',
+                    'date' => $adj->created_at ? date('d-m-Y', strtotime($adj->created_at)) : '-',
+                    'qty' => $evQty,
+                    'val' => $evQty * $rate,
+                ];
+            }
 
-                    $closingBal = max(0, $qtyIn - $outwardQty);
+            if (count($outwardEvents) > 0) {
+                $runningBal = $qtyIn;
+                $totOpeningQty += $openingQty;
+                $totOpeningVal += $openingVal;
+                $totInwardQty += $inwardQty;
+                $totInwardVal += $inwardVal;
+
+                foreach ($outwardEvents as $idx => $ev) {
+                    $outwardQty = $ev['qty'];
+                    $outwardVal = $ev['val'];
+                    $runningBal = max(0, $runningBal - $outwardQty);
+                    $closingBal = $runningBal;
                     $closingVal = $closingBal * $rate;
 
+                    $rowOpeningQty = $idx === 0 ? $openingQty : 0;
+                    $rowOpeningVal = $idx === 0 ? $openingVal : 0;
+                    $rowInwardQty = $idx === 0 ? $inwardQty : 0;
+                    $rowInwardVal = $idx === 0 ? $inwardVal : 0;
+
                     $diff = $closingBal - $minStock;
-                    $diffHtml = $diff >= 0 
+                    $diffHtml = $diff >= 0
                         ? '<span class="badge bg-label-success fw-bold">+' . number_format($diff, 2) . '</span>'
                         : '<span class="badge bg-label-danger fw-bold">' . number_format($diff, 2) . '</span>';
 
                     $reorderQty = $minStock > 0 ? max(0, ($minStock * 2) - $closingBal) : 0;
 
-                    $totOpeningQty += $openingQty; $totOpeningVal += $openingVal;
-                    $totInwardQty += $inwardQty;   $totInwardVal += $inwardVal;
-                    $totOutwardQty += $outwardQty; $totOutwardVal += $outwardVal;
-                    $totClosingQty += $closingBal; $totClosingVal += $closingVal;
+                    $totOutwardQty += $outwardQty;
+                    $totOutwardVal += $outwardVal;
+                    if ($idx === count($outwardEvents) - 1) {
+                        $totClosingQty += $closingBal;
+                        $totClosingVal += $closingVal;
+                    }
 
                     $drilldownRows[] = [
                         'sno' => $sno++,
                         'description' => $desc,
                         'uom' => $uom,
                         'rate' => '₹ ' . number_format($rate, 2),
-                        'opening_qty' => number_format($openingQty, 2),
-                        'opening_value' => '₹ ' . number_format($openingVal, 2),
+                        'opening_qty' => number_format($rowOpeningQty, 2),
+                        'opening_value' => '₹ ' . number_format($rowOpeningVal, 2),
                         'doc_number' => $docNumber,
                         'inward_date' => $inwardDate,
-                        'inward_qty' => number_format($inwardQty, 2),
-                        'inward_value' => '₹ ' . number_format($inwardVal, 2),
-                        'outward_doc_type' => 'JOB CARD',
-                        'outward_doc_number' => $jc->job_card_no,
-                        'outward_date' => $outwardDate,
+                        'inward_qty' => number_format($rowInwardQty, 2),
+                        'inward_value' => '₹ ' . number_format($rowInwardVal, 2),
+                        'outward_doc_type' => $ev['doc_type'],
+                        'outward_doc_number' => $ev['doc_number'],
+                        'outward_date' => $ev['date'],
                         'outward_qty' => number_format($outwardQty, 2),
                         'outward_value' => '₹ ' . number_format($outwardVal, 2),
                         'closing_stock' => number_format($closingBal, 2),
@@ -3722,11 +3762,13 @@ class PurchaseReportController extends Controller
                     ];
                 }
             } else {
-                $closingBal = (float)($item->qty_in - $item->qty_out);
+                $outwardQty = max(0, (float)($item->qty_out ?? 0));
+                $outwardVal = $outwardQty * $rate;
+                $closingBal = max(0, (float)($item->qty_in - $item->qty_out));
                 $closingVal = $closingBal * $rate;
 
                 $diff = $closingBal - $minStock;
-                $diffHtml = $diff >= 0 
+                $diffHtml = $diff >= 0
                     ? '<span class="badge bg-label-success fw-bold">+' . number_format($diff, 2) . '</span>'
                     : '<span class="badge bg-label-danger fw-bold">' . number_format($diff, 2) . '</span>';
 
@@ -3734,6 +3776,7 @@ class PurchaseReportController extends Controller
 
                 $totOpeningQty += $openingQty; $totOpeningVal += $openingVal;
                 $totInwardQty += $inwardQty;   $totInwardVal += $inwardVal;
+                $totOutwardQty += $outwardQty; $totOutwardVal += $outwardVal;
                 $totClosingQty += $closingBal; $totClosingVal += $closingVal;
 
                 $drilldownRows[] = [
@@ -3750,8 +3793,8 @@ class PurchaseReportController extends Controller
                     'outward_doc_type' => '-',
                     'outward_doc_number' => '-',
                     'outward_date' => '-',
-                    'outward_qty' => '0.00',
-                    'outward_value' => '₹ 0.00',
+                    'outward_qty' => number_format($outwardQty, 2),
+                    'outward_value' => '₹ ' . number_format($outwardVal, 2),
                     'closing_stock' => number_format($closingBal, 2),
                     'total_value' => '₹ ' . number_format($closingVal, 2),
                     'delivery_days' => $deliveryDays,
@@ -4181,6 +4224,7 @@ class PurchaseReportController extends Controller
             ->leftJoin('stock_entries as se', 'sei.stock_entry_id', '=', 'se.id')
             ->leftJoin('grn_entries as se_ge', 'se.grn_entry_id', '=', 'se_ge.id')
             ->leftJoin('suppliers as se_sup', 'se_ge.supplier_id', '=', 'se_sup.id')
+            ->where('sei.stock_type', 'raw_material')
             ->where('sei.store_category_id', 1)
             ->whereNull('sei.deleted_at')
             ->select(
@@ -4225,7 +4269,7 @@ class PurchaseReportController extends Controller
                 'sup.name',
                 'se_sup.name'
             )
-            ->havingRaw('SUM(sei.qty_in - sei.qty_out) > 0')
+            ->havingRaw('ROUND(SUM(sei.qty_in - sei.qty_out), 2) != 0')
             ->orderBy('brand_name', 'asc')
             ->orderBy('width_label', 'asc')
             ->orderBy('style_name', 'asc')

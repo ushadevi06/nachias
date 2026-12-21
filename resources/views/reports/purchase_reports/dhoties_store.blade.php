@@ -69,7 +69,7 @@
         <div class="card-body py-4">
             <div class="tab-content" id="reportTabsContent">
                 <div class="tab-pane fade show active" id="stock-report" role="tabpanel">
-                    @include('reports.purchase_reports._stock_report', ['isFabric' => false])
+                    @include('reports.purchase_reports._stock_report', ['isFabric' => false, 'storeCategoryId' => 7, 'storeLabel' => 'Dhoties Store'])
                 </div>
             </div>
         </div>

@@ -90,7 +90,7 @@
 
                 <!-- 2. Stock Report -->
                 <div class="tab-pane fade" id="stock-report" role="tabpanel">
-                    @include('reports.purchase_reports._stock_report', ['isFabric' => false])
+                    @include('reports.purchase_reports._stock_report', ['isFabric' => false, 'storeCategoryId' => 2, 'storeLabel' => 'Accessories Store'])
                 </div>
 
                 <!-- 3. Stock Ageing -->

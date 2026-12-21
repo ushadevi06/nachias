@@ -1,3 +1,7 @@
+@php
+    $storeCategoryId = $storeCategoryId ?? ($isFabric ? 1 : 2);
+    $storeLabel = $storeLabel ?? ($isFabric ? 'Fabric Store' : ((int) $storeCategoryId === 7 ? 'Dhoties Store' : 'Accessories Store'));
+@endphp
 <style>
     div.dataTables_processing {
         position: absolute;
@@ -16,16 +20,19 @@
 
     #stockLevel1Container,
     #stockLevel2Container .table-responsive {
-        max-height: 70vh;
-        overflow: auto;
+        overflow-x: auto;
     }
 
-    #stockLevel1Container table thead th,
-    #stockStylesTable thead th {
+    .acc-drill-scroll thead th {
         position: sticky;
         top: 0;
         z-index: 10;
         background-color: #f1f5f9;
+    }
+
+    .acc-drill-scroll {
+        max-height: 60vh;
+        overflow: auto;
     }
 </style>
 
@@ -235,7 +242,7 @@
 <div id="accDrilldownContainer" style="display: none;">
     <div class="card shadow-sm border mb-3">
         <div class="card-body p-3">
-            <div class="table-responsive">
+            <div>
                 <table id="accDrilldownTable" class="table premium-table table-hover mb-0" style="font-size: 0.80rem; width: 100%;">
                     <thead class="table-light">
                         <tr style="background-color: #f1f5f9;">
@@ -288,6 +295,10 @@
     </div>
 </div>
 
+@php
+    $storeCategoryId = $storeCategoryId ?? ($isFabric ? 1 : 2);
+    $storeLabel = $storeLabel ?? ($isFabric ? 'Fabric Store' : ((int) $storeCategoryId === 7 ? 'Dhoties Store' : 'Accessories Store'));
+@endphp
 <style>
     #stockLevel1Container tbody tr,
     #stockStylesTable tbody tr,
@@ -320,6 +331,8 @@
     var currentBrandId = '';
     var currentWidthName = '';
     var currentFabricWidthId = '';
+    var stockStoreCategoryId = {{ (int) $storeCategoryId }};
+    var stockStoreLabel = @json($storeLabel);
 
     function renderStockLevel1() {
         $('#stockDrilldownBreadcrumbs').attr('style', 'display: none !important;');
@@ -334,7 +347,7 @@
     function renderAccBrandItemsLevel() {
         $('#stockDrilldownBreadcrumbs').attr('style', 'display: flex !important;');
         $('#btnBackToStockReport').attr('onclick', 'renderStockLevel1()');
-        $('#stockBreadcrumbText').html(`Accessories Store &nbsp; <i class="ri ri-arrow-right-s-line"></i> &nbsp; <span class="text-primary fw-bold">${currentBrandName}</span>`);
+        $('#stockBreadcrumbText').html(`${stockStoreLabel} &nbsp; <i class="ri ri-arrow-right-s-line"></i> &nbsp; <span class="text-primary fw-bold">${currentBrandName}</span>`);
 
         $('#stockLevel1Container, #stockLevel2Container, #stockLevel3Container, #accDrilldownContainer').hide();
         $('#accBrandItemsContainer').show();
@@ -350,7 +363,7 @@
 
         $('#stockDrilldownBreadcrumbs').attr('style', 'display: flex !important;');
         $('#btnBackToStockReport').attr('onclick', 'renderStockLevel1()');
-        $('#stockBreadcrumbText').html(`Accessories Store &nbsp; <i class="ri ri-arrow-right-s-line"></i> &nbsp; <span class="text-primary fw-bold">${currentBrandName}</span>`);
+        $('#stockBreadcrumbText').html(`${stockStoreLabel} &nbsp; <i class="ri ri-arrow-right-s-line"></i> &nbsp; <span class="text-primary fw-bold">${currentBrandName}</span>`);
 
         $('#stockLevel1Container, #stockLevel2Container, #stockLevel3Container, #accDrilldownContainer').hide();
         $('#accBrandItemsContainer').show();
@@ -598,7 +611,7 @@
 
         $('#stockDrilldownBreadcrumbs').attr('style', 'display: flex !important;');
         $('#btnBackToStockReport').attr('onclick', 'renderAccBrandItemsLevel()');
-        $('#stockBreadcrumbText').html(`Accessories Store &nbsp; <i class="ri ri-arrow-right-s-line"></i> &nbsp; <span class="text-secondary cursor-pointer" onclick="renderAccBrandItemsLevel()">${currentBrandName}</span> &nbsp; <i class="ri ri-arrow-right-s-line"></i> &nbsp; <span class="text-primary fw-bold">${displayItemName}</span>`);
+        $('#stockBreadcrumbText').html(`${stockStoreLabel} &nbsp; <i class="ri ri-arrow-right-s-line"></i> &nbsp; <span class="text-secondary cursor-pointer" onclick="renderAccBrandItemsLevel()">${currentBrandName}</span> &nbsp; <i class="ri ri-arrow-right-s-line"></i> &nbsp; <span class="text-primary fw-bold">${displayItemName}</span>`);
 
         $('#stockLevel1Container, #stockLevel2Container, #stockLevel3Container, #accBrandItemsContainer').hide();
         $('#accDrilldownContainer').show();
@@ -613,7 +626,7 @@
             type: 'GET',
             data: {
                 report_type: 'stock-report-drilldown',
-                store_category_id: 2,
+                store_category_id: stockStoreCategoryId,
                 item_name: itemName,
                 raw_material_id: rawMaterialId || '',
                 item_id: itemId || '',
@@ -635,12 +648,9 @@
                     $('#acc-drill-total-val').text(response.totals.total_value);
                 }
 
-                const dtAcc = $('#accDrilldownTable').DataTable({
+                $('#accDrilldownTable').DataTable({
                     data: items,
                     autoWidth: false,
-                    scrollX: true,
-                    scrollY: '65vh',
-                    scrollCollapse: true,
                     search: { smart: false },
                     columns: [
                         { data: 'sno', className: 'text-center' },
@@ -668,7 +678,7 @@
                         { data: 'order_info' },
                         { data: 'delivery_date', className: 'text-center' }
                     ],
-                    dom: '<"row mb-3 align-items-center"<"col-sm-12 col-md-6"l><"col-sm-12 col-md-6 d-flex justify-content-end"f>>t<"row mt-3 align-items-center"<"col-sm-12 col-md-6"i><"col-sm-12 col-md-6 d-flex justify-content-end"p>>',
+                    dom: '<"row mb-3 align-items-center"<"col-sm-12 col-md-6"l><"col-sm-12 col-md-6 d-flex justify-content-end"f>><"acc-drill-scroll"t><"row mt-3 align-items-center"<"col-sm-12 col-md-6"i><"col-sm-12 col-md-6 d-flex justify-content-end"p>>',
                     pageLength: 10,
                     bLengthChange: true,
                     bFilter: true,
@@ -677,10 +687,6 @@
                         emptyTable: 'No detailed stock records found for this item.'
                     }
                 });
-
-                setTimeout(function() {
-                    dtAcc.columns.adjust().draw(false);
-                }, 150);
             },
             error: function() {
                 alert('Failed to fetch accessories stock details.');
