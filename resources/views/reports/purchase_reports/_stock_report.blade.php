@@ -72,7 +72,7 @@
         <thead>
             <tr>
                 <th>#</th>
-                <th>ITEM NAME</th>
+                <th class="text-start ps-3">BRAND NAME</th>
                 <th>OPENING QTY</th>
                 <th>INWARD QTY</th>
                 <th>OUTWARD QTY</th>
@@ -201,6 +201,36 @@
     </div>
 </div>
 
+<!-- Level 2 (Accessories): Brand-wise Items Table -->
+<div id="accBrandItemsContainer" style="display: none;">
+    <div class="table-responsive">
+        <table id="accBrandItemsTable" class="table premium-table table-hover mb-0" style="width: 100%;">
+            <thead>
+                <tr>
+                    <th>#</th>
+                    <th class="text-start ps-3">ITEM NAME</th>
+                    <th>OPENING QTY</th>
+                    <th>INWARD QTY</th>
+                    <th>OUTWARD QTY</th>
+                    <th>CLOSING QTY</th>
+                    <th>CLOSING COST (₹)</th>
+                </tr>
+            </thead>
+            <tbody></tbody>
+            <tfoot>
+                <tr class="fw-bold" style="background: #f1f5f9;">
+                    <td colspan="2" class="text-end">TOTAL</td>
+                    <td id="footer-acc-brand-opening">0.00</td>
+                    <td id="footer-acc-brand-inward" class="text-success">0.00</td>
+                    <td id="footer-acc-brand-outward" class="text-danger">0.00</td>
+                    <td id="footer-acc-brand-closing">0.00</td>
+                    <td id="footer-acc-brand-cost" class="text-primary">₹ 0.00</td>
+                </tr>
+            </tfoot>
+        </table>
+    </div>
+</div>
+
 <!-- Level 4: Accessories Store Stock Details Drilldown Table (Matching Images 2 & 3 Excel Layout) -->
 <div id="accDrilldownContainer" style="display: none;">
     <div class="card shadow-sm border mb-3">
@@ -260,12 +290,14 @@
 
 <style>
     #stockLevel1Container tbody tr,
-    #stockStylesTable tbody tr {
+    #stockStylesTable tbody tr,
+    #accBrandItemsTable tbody tr {
         cursor: pointer;
         transition: background-color 0.15s ease-in-out;
     }
     #stockLevel1Container tbody tr:hover,
-    #stockStylesTable tbody tr:hover {
+    #stockStylesTable tbody tr:hover,
+    #accBrandItemsTable tbody tr:hover {
         background-color: rgba(105, 108, 255, 0.08) !important;
     }
 
@@ -291,12 +323,99 @@
 
     function renderStockLevel1() {
         $('#stockDrilldownBreadcrumbs').attr('style', 'display: none !important;');
-        $('#stockLevel2Container, #stockLevel3Container, #accDrilldownContainer').hide();
+        $('#stockLevel2Container, #stockLevel3Container, #accBrandItemsContainer, #accDrilldownContainer').hide();
         $('#stockLevel1Container, #stockKeyHighlights').show();
 
         if ($.fn.DataTable.isDataTable('.datatables-stock')) {
             $('.datatables-stock').DataTable().columns.adjust();
         }
+    }
+
+    function renderAccBrandItemsLevel() {
+        $('#stockDrilldownBreadcrumbs').attr('style', 'display: flex !important;');
+        $('#btnBackToStockReport').attr('onclick', 'renderStockLevel1()');
+        $('#stockBreadcrumbText').html(`Accessories Store &nbsp; <i class="ri ri-arrow-right-s-line"></i> &nbsp; <span class="text-primary fw-bold">${currentBrandName}</span>`);
+
+        $('#stockLevel1Container, #stockLevel2Container, #stockLevel3Container, #accDrilldownContainer').hide();
+        $('#accBrandItemsContainer').show();
+
+        if ($.fn.DataTable.isDataTable('#accBrandItemsTable')) {
+            $('#accBrandItemsTable').DataTable().columns.adjust();
+        }
+    }
+
+    function drilldownToAccessoriesBrandItems(brandName, brandId) {
+        currentBrandName = brandName || 'N/A';
+        currentBrandId = brandId || 0;
+
+        $('#stockDrilldownBreadcrumbs').attr('style', 'display: flex !important;');
+        $('#btnBackToStockReport').attr('onclick', 'renderStockLevel1()');
+        $('#stockBreadcrumbText').html(`Accessories Store &nbsp; <i class="ri ri-arrow-right-s-line"></i> &nbsp; <span class="text-primary fw-bold">${currentBrandName}</span>`);
+
+        $('#stockLevel1Container, #stockLevel2Container, #stockLevel3Container, #accDrilldownContainer').hide();
+        $('#accBrandItemsContainer').show();
+
+        if ($.fn.DataTable.isDataTable('#accBrandItemsTable')) {
+            $('#accBrandItemsTable').DataTable().clear().destroy();
+        }
+        $('#accBrandItemsTable tbody').html('<tr><td colspan="7" class="text-center py-4 text-primary fw-semibold"><span class="spinner-border spinner-border-sm me-2"></span>Loading items...</td></tr>');
+
+        $.ajax({
+            url: window.location.pathname,
+            type: 'GET',
+            data: {
+                report_type: 'stock-report-brand-items',
+                brand_id: currentBrandId,
+                from_date: $('.start_date').val(),
+                to_date: $('.end_date').val(),
+                supplier_id: $('select[name="supplier_id"]').val()
+            },
+            dataType: 'json',
+            success: function(response) {
+                let items = response.data || [];
+                if (response.totals) {
+                    $('#footer-acc-brand-opening').html(response.totals.opening);
+                    $('#footer-acc-brand-inward').html(response.totals.inward);
+                    $('#footer-acc-brand-outward').html(response.totals.outward);
+                    $('#footer-acc-brand-closing').html(response.totals.closing);
+                    $('#footer-acc-brand-cost').html(response.totals.closing_cost);
+                }
+
+                const dtBrandItems = $('#accBrandItemsTable').DataTable({
+                    data: items,
+                    autoWidth: false,
+                    search: { smart: false },
+                    columns: [
+                        { data: 'DT_RowIndex', orderable: false, searchable: false, className: 'text-center' },
+                        { data: 'item_name', className: 'text-start ps-3 fw-semibold' },
+                        { data: 'opening', className: 'text-end' },
+                        { data: 'inward', className: 'text-end text-success fw-semibold' },
+                        { data: 'outward', className: 'text-end text-danger fw-semibold' },
+                        { data: 'closing', className: 'text-end fw-bold' },
+                        { data: 'closing_cost', className: 'text-end fw-bold text-primary' }
+                    ],
+                    dom: '<"row p-3 align-items-center"<"col-sm-12 col-md-6"l><"col-sm-12 col-md-6 d-flex justify-content-end"f>>t<"row p-3 align-items-center"<"col-sm-12 col-md-6"i><"col-sm-12 col-md-6 d-flex justify-content-end"p>>',
+                    pageLength: 10,
+                    bLengthChange: true,
+                    bFilter: true,
+                    bInfo: true,
+                    language: {
+                        emptyTable: 'No items found for this brand.'
+                    }
+                });
+
+                $('#accBrandItemsTable tbody').off('click', 'tr').on('click', 'tr', function(e) {
+                    if ($(e.target).is('a, button, input')) return;
+                    var row = dtBrandItems.row($(this));
+                    if (!row || !row.data()) return;
+                    var data = row.data();
+                    drilldownToAccessoriesStock(data.item_name, data.raw_material_id, data.item_id);
+                });
+            },
+            error: function() {
+                $('#accBrandItemsTable tbody').html('<tr><td colspan="7" class="text-center py-4 text-danger">Failed to load items.</td></tr>');
+            }
+        });
     }
 
     function renderStockLevel2() {
@@ -475,13 +594,13 @@
 
     // Accessories Store Drilldown View matching Excel layout (Images 2 & 3)
     function drilldownToAccessoriesStock(itemName, rawMaterialId, itemId) {
-        currentBrandName = itemName || 'All Accessories';
+        var displayItemName = itemName || 'All Accessories';
 
         $('#stockDrilldownBreadcrumbs').attr('style', 'display: flex !important;');
-        $('#btnBackToStockReport').attr('onclick', 'renderStockLevel1()');
-        $('#stockBreadcrumbText').html(`Accessories Store &nbsp; <i class="ri ri-arrow-right-s-line"></i> &nbsp; <span class="text-primary fw-bold">${currentBrandName}</span>`);
+        $('#btnBackToStockReport').attr('onclick', 'renderAccBrandItemsLevel()');
+        $('#stockBreadcrumbText').html(`Accessories Store &nbsp; <i class="ri ri-arrow-right-s-line"></i> &nbsp; <span class="text-secondary cursor-pointer" onclick="renderAccBrandItemsLevel()">${currentBrandName}</span> &nbsp; <i class="ri ri-arrow-right-s-line"></i> &nbsp; <span class="text-primary fw-bold">${displayItemName}</span>`);
 
-        $('#stockLevel1Container, #stockLevel2Container, #stockLevel3Container').hide();
+        $('#stockLevel1Container, #stockLevel2Container, #stockLevel3Container, #accBrandItemsContainer').hide();
         $('#accDrilldownContainer').show();
 
         if ($.fn.DataTable.isDataTable('#accDrilldownTable')) {
@@ -619,7 +738,7 @@
             { data: 'avg_shirts', className: 'text-end fw-semibold' }
         ] : [
             { data: 'DT_RowIndex', orderable: false, searchable: false, className: 'text-center' },
-            { data: 'item_name' },
+            { data: 'brand', className: 'text-start ps-3 fw-bold' },
             { data: 'opening', className: 'text-end' },
             { data: 'inward', className: 'text-end text-success fw-semibold' },
             { data: 'outward', className: 'text-end text-danger fw-semibold' },
@@ -734,7 +853,7 @@
                 if (!row || !row.data()) return;
 
                 var data = row.data();
-                drilldownToAccessoriesStock(data.item_name, data.raw_material_id, data.item_id);
+                drilldownToAccessoriesBrandItems(data.brand, data.brand_id);
             });
         }
     });

@@ -551,7 +551,8 @@ class PurchaseReportController extends Controller
                         $rawMatId = $foundRm->id;
                     }
                 }
-                $key = $rawMatId > 0 ? ('rm_' . $rawMatId) : ($item->item_id ? ('item_' . $item->item_id) : ('name_' . strtoupper(trim($itemName))));
+                $itemKey = $rawMatId > 0 ? ('rm_' . $rawMatId) : ($item->item_id ? ('item_' . $item->item_id) : ('name_' . strtoupper(trim($itemName))));
+                $key = ($item->brand_id ?: 0) . '-' . $itemKey;
             } else {
                 $key = $artNoVal . '-' . ($item->raw_material_id ?: 0) . '-' . ($item->item_id ?: 0) . '-' . ($item->style_id ?: 0) . '-' . ($item->color_id ?: 0) . '-' . ($item->fabric_type_id ?: 0) . '-' . ($item->size ?: '') . '-' . ($item->brand_id ?: 0) . '-' . ($item->fabric_width_id ?: 0);
             }
@@ -574,6 +575,7 @@ class PurchaseReportController extends Controller
                 $grouped[$key] = [
                     'raw_material_id' => $rawMatId ?: ($item->raw_material_id ?: 0),
                     'item_id' => $item->item_id ?: 0,
+                    'brand_id' => $item->brand_id ?: 0,
                     'art_no' => $artNoVal,
                     'brand' => $brandName,
                     'item_name' => $itemName,
@@ -1476,6 +1478,47 @@ class PurchaseReportController extends Controller
         $totals = null;
 
         switch ($reportType) {
+            case 'stock-report-brand-items':
+                $reqBrandId = $request->has('brand_id') && $request->brand_id !== '' ? (int) $request->brand_id : null;
+                $itemsData = $this->getStockData($storeCategoryId, $request, true);
+                if ($reqBrandId !== null) {
+                    $itemsData = array_values(array_filter($itemsData, function ($item) use ($reqBrandId) {
+                        return (int) ($item['brand_id'] ?? 0) === $reqBrandId;
+                    }));
+                }
+                usort($itemsData, function ($a, $b) {
+                    return strcasecmp((string) ($a['item_name'] ?? ''), (string) ($b['item_name'] ?? ''));
+                });
+
+                $itemTotals = [
+                    'opening' => number_format(collect($itemsData)->sum('opening'), 2),
+                    'inward' => number_format(collect($itemsData)->sum('inward'), 2),
+                    'outward' => number_format(collect($itemsData)->sum('outward'), 2),
+                    'closing' => number_format(collect($itemsData)->sum('closing'), 2),
+                    'closing_cost' => '₹ ' . number_format(collect($itemsData)->sum('closing_cost'), 2),
+                ];
+
+                $formattedItems = [];
+                $idx = 1;
+                foreach ($itemsData as $it) {
+                    $formattedItems[] = [
+                        'DT_RowIndex' => $idx++,
+                        'item_name' => $it['item_name'],
+                        'raw_material_id' => $it['raw_material_id'] ?? 0,
+                        'item_id' => $it['item_id'] ?? 0,
+                        'opening' => number_format((float) $it['opening'], 2),
+                        'inward' => number_format((float) $it['inward'], 2),
+                        'outward' => number_format((float) $it['outward'], 2),
+                        'closing' => number_format((float) $it['closing'], 2),
+                        'closing_cost' => '₹ ' . number_format((float) $it['closing_cost'], 2),
+                    ];
+                }
+
+                return response()->json([
+                    'data' => $formattedItems,
+                    'totals' => $itemTotals,
+                ]);
+
             case 'stock-report-styles':
                 return $this->getStockReportStylesData($request);
 
@@ -1719,6 +1762,36 @@ class PurchaseReportController extends Controller
 
             case 'stock-report':
                 $stockData = $this->getStockData($storeCategoryId, $request, true);
+
+                if (!$isFabric) {
+                    $brandGrouped = [];
+                    foreach ($stockData as $row) {
+                        $bId = (int) ($row['brand_id'] ?? 0);
+                        $bName = $row['brand'] ?? 'N/A';
+                        $bKey = $bId > 0 ? ('b_' . $bId) : ('n_' . strtoupper(trim((string) $bName)));
+                        if (!isset($brandGrouped[$bKey])) {
+                            $brandGrouped[$bKey] = [
+                                'brand_id' => $bId,
+                                'brand' => $bName,
+                                'opening' => 0.0,
+                                'inward' => 0.0,
+                                'outward' => 0.0,
+                                'closing' => 0.0,
+                                'closing_cost' => 0.0,
+                            ];
+                        }
+                        $brandGrouped[$bKey]['opening'] += (float) ($row['opening'] ?? 0);
+                        $brandGrouped[$bKey]['inward'] += (float) ($row['inward'] ?? 0);
+                        $brandGrouped[$bKey]['outward'] += (float) ($row['outward'] ?? 0);
+                        $brandGrouped[$bKey]['closing'] += (float) ($row['closing'] ?? 0);
+                        $brandGrouped[$bKey]['closing_cost'] += (float) ($row['closing_cost'] ?? 0);
+                    }
+                    $stockData = array_values($brandGrouped);
+                    usort($stockData, function ($a, $b) {
+                        return strcasecmp((string) ($a['brand'] ?? ''), (string) ($b['brand'] ?? ''));
+                    });
+                }
+
                 $totalRecords = count($stockData);
         
                 if (!empty($search)) {
@@ -1897,7 +1970,8 @@ class PurchaseReportController extends Controller
                     } else {
                         $data[] = [
                             'DT_RowIndex' => $count++,
-                            'item_name' => $stock['item_name'],
+                            'brand_id' => $stock['brand_id'] ?? 0,
+                            'brand' => $stock['brand'] ?? 'N/A',
                             'opening' => number_format($stock['opening'], 2),
                             'inward' => number_format($stock['inward'], 2),
                             'outward' => number_format($stock['outward'], 2),
