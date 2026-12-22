@@ -287,8 +287,8 @@
                                 </div>
                                 <div class="col-md-6 col-xl-4">
                                     <div class="form-floating form-floating-outline">
-                                        <input type="text" class="form-control form-control issue_date" placeholder="Enter Issue Date" name="issue_date" value="{{ old('issue_date', $jobCard ? date('d-m-Y', strtotime($jobCard->job_card_date)) : '') }}" />
-                                        <label for="issue_date">Issue Date * </label>
+                                        <input type="text" class="form-control" id="jc_issue_date" placeholder="Enter Issue Date" name="issue_date" value="{{ $jobCard && $jobCard->job_card_date ? date('d-m-Y', strtotime($jobCard->job_card_date)) : date('d-m-Y') }}" readonly style="background-color: #f8f9fa; cursor: not-allowed;" />
+                                        <label for="jc_issue_date">Issue Date * </label>
                                     </div>
                                     @error('issue_date') <span class="text-danger">{{ $message }}</span> @enderror
                                 </div>

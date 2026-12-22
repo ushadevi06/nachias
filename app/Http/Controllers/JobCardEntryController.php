@@ -535,7 +535,7 @@ class JobCardEntryController extends Controller
                     'service_provider_id' => $request->service_provider_id,
                     'issue_store_id' => $request->issue_store_id,
                     'receipt_store_id' => $request->receipt_store_id,
-                    'job_card_date' => date('Y-m-d', strtotime($request->issue_date)),
+                    'job_card_date' => ($id && $existingJc && $existingJc->job_card_date) ? $existingJc->job_card_date : date('Y-m-d'),
                     'delivery_date' => $request->delivery_date ? date('Y-m-d', strtotime($request->delivery_date)) : null,
                     'no_of_days' => $request->no_of_days,
                     'washing' => $request->washing,
