@@ -837,8 +837,36 @@
                     return '<div class="fw-semibold text-dark">' + data + '</div>' + lines;
                 }
             },
-            { data: 'inward', className: 'text-end text-success fw-semibold' },
-            { data: 'outward', className: 'text-end text-danger fw-semibold' },
+            {
+                data: 'inward',
+                className: 'text-end',
+                render: function(data, type, row) {
+                    if (type !== 'display') return data;
+                    if (!row.inward_styles || !row.inward_styles.length) return '<div class="text-success fw-semibold">' + data + '</div>';
+                    const lines = row.inward_styles.map(function(s) {
+                        const safeStyle = $('<div>').text(s.style).html();
+                        return '<div class="text-muted style-split-item" style="font-size: 0.72rem; line-height: 1.35; white-space: nowrap;">'
+                            + safeStyle + ': ' + s.qty
+                            + '</div>';
+                    }).join('');
+                    return '<div class="text-success fw-semibold">' + data + '</div>' + lines;
+                }
+            },
+            {
+                data: 'outward',
+                className: 'text-end',
+                render: function(data, type, row) {
+                    if (type !== 'display') return data;
+                    if (!row.outward_styles || !row.outward_styles.length) return '<div class="text-danger fw-semibold">' + data + '</div>';
+                    const lines = row.outward_styles.map(function(s) {
+                        const safeStyle = $('<div>').text(s.style).html();
+                        return '<div class="text-muted style-split-item" style="font-size: 0.72rem; line-height: 1.35; white-space: nowrap;">'
+                            + safeStyle + ': ' + s.qty
+                            + '</div>';
+                    }).join('');
+                    return '<div class="text-danger fw-semibold">' + data + '</div>' + lines;
+                }
+            },
             {
                 data: 'closing',
                 className: 'text-end',

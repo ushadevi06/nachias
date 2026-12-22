@@ -276,7 +276,7 @@
                                                  </td>
 
                                                 <td>
-                                                    <input type="number" name="items[{{ $index }}][rate]" class="form-control item-rate" value="{{ $item['rate'] ?? 0 }}" step="0.01" readonly>
+                                                    <input type="number" name="items[{{ $index }}][rate]" class="form-control item-rate" value="{{ $item['rate'] ?? 0 }}" step="0.01" min="0" {{ old('debit_note_type', $debitNote->debit_note_type ?? 'purchase_invoice') === 'stock' ? '' : 'readonly' }}>
                                                 </td>
 
                                                 <td>
@@ -357,7 +357,7 @@
                                                      <div class="text-danger small qty-error-msg mt-1" style="display:none;"></div>
                                                  </td>
                                                  <td>
-                                                     <input type="number" name="items[{{ $index }}][rate]" class="form-control item-rate" value="{{ $item->rate }}" step="0.01" readonly>
+                                                     <input type="number" name="items[{{ $index }}][rate]" class="form-control item-rate" value="{{ $item->rate }}" step="0.01" min="0" {{ ($debitNote->debit_note_type ?? 'purchase_invoice') === 'stock' ? '' : 'readonly' }}>
                                                  </td>
                                                  <td>
                                                      <input type="number" name="items[{{ $index }}][amount]" class="form-control item-amount" value="{{ number_format($item->amount, 2, '.', '') }}" step="0.01" readonly>
@@ -1041,7 +1041,7 @@
                         <div class="text-danger small qty-error-msg mt-1" style="display:none;"></div>
                     </td>
                     <td>
-                        <input type="number" name="items[${index}][rate]" class="form-control item-rate" value="${itemRate.toFixed(2)}" step="0.01" readonly>
+                        <input type="number" name="items[${index}][rate]" class="form-control item-rate" value="${itemRate.toFixed(2)}" step="0.01" min="0">
                     </td>
                     <td>
                         <input type="number" name="items[${index}][amount]" class="form-control item-amount" value="${initialAmount}" step="0.01" readonly>
@@ -1387,7 +1387,7 @@
             }
         }
 
-        $(document).on('input', '.item-qty, #igst_percent, #cgst_percent, #sgst_percent, #discount_percent', function () {
+        $(document).on('input', '.item-qty, .item-rate, #igst_percent, #cgst_percent, #sgst_percent, #discount_percent', function () {
             let row = $(this).closest('tr');
             if (row.hasClass('item-row')) {
                 let qty = parseFloat(row.find('.item-qty').val()) || 0;

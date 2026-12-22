@@ -464,7 +464,9 @@ class PurchaseReportController extends Controller
                         'opening' => 0,
                         'opening_styles' => [],
                         'inward' => 0,
+                        'inward_styles' => [],
                         'outward' => 0,
+                        'outward_styles' => [],
                         'closing' => 0,
                         'closing_styles' => [],
                         'closing_value' => 0,
@@ -495,6 +497,7 @@ class PurchaseReportController extends Controller
                     $grouped[$key]['opening'] += $openingQty;
                     $grouped[$key]['outward'] += $outwardInPeriod;
                     $grouped[$key]['opening_styles'][$styleName] = ($grouped[$key]['opening_styles'][$styleName] ?? 0) + $openingQty;
+                    $grouped[$key]['outward_styles'][$styleName] = ($grouped[$key]['outward_styles'][$styleName] ?? 0) + $outwardInPeriod;
                     $grouped[$key]['closing_styles'][$styleName] = ($grouped[$key]['closing_styles'][$styleName] ?? 0) + ($openingQty - $outwardInPeriod);
                 } else {
                     $isAdjOutward = $item->stockEntry
@@ -503,6 +506,8 @@ class PurchaseReportController extends Controller
                     $periodOut = $isAdjOutward ? (float) ($item->qty_out ?? 0) : $outwardInPeriod;
                     $grouped[$key]['inward'] += $item->qty_in;
                     $grouped[$key]['outward'] += $periodOut;
+                    $grouped[$key]['inward_styles'][$styleName] = ($grouped[$key]['inward_styles'][$styleName] ?? 0) + (float) $item->qty_in;
+                    $grouped[$key]['outward_styles'][$styleName] = ($grouped[$key]['outward_styles'][$styleName] ?? 0) + $periodOut;
                     $grouped[$key]['closing_styles'][$styleName] = ($grouped[$key]['closing_styles'][$styleName] ?? 0) + ($item->qty_in - $periodOut);
                 }
             }
@@ -513,14 +518,12 @@ class PurchaseReportController extends Controller
                 $avg = ($w === '58') ? 1.5 : (($w === '36') ? 2.5 : 0.0);
                 $group['average'] = $avg;
                 $group['avg_shirts'] = $avg > 0 ? ($group['closing'] / $avg) : 0.0;
-                $group['opening_styles'] = array_filter($group['opening_styles'], function ($val) {
-                    return round((float) $val, 2) != 0.0;
-                });
-                arsort($group['opening_styles']);
-                $group['closing_styles'] = array_filter($group['closing_styles'], function ($val) {
-                    return round((float) $val, 2) != 0.0;
-                });
-                arsort($group['closing_styles']);
+                foreach (['opening_styles', 'inward_styles', 'outward_styles', 'closing_styles'] as $styleBucket) {
+                    $group[$styleBucket] = array_filter($group[$styleBucket], function ($val) {
+                        return round((float) $val, 2) != 0.0;
+                    });
+                    arsort($group[$styleBucket]);
+                }
             }
             unset($group);
 
@@ -1979,30 +1982,28 @@ class PurchaseReportController extends Controller
                 
                 foreach ($stockData as $stock) {
                     if ($isFabric) {
-                        $openingStylesFormatted = [];
-                        foreach (($stock['opening_styles'] ?? []) as $sName => $sQty) {
-                            $openingStylesFormatted[] = [
-                                'style' => $sName,
-                                'qty' => number_format((float) $sQty, 2),
-                            ];
-                        }
-                        $closingStylesFormatted = [];
-                        foreach (($stock['closing_styles'] ?? []) as $sName => $sQty) {
-                            $closingStylesFormatted[] = [
-                                'style' => $sName,
-                                'qty' => number_format((float) $sQty, 2),
-                            ];
-                        }
+                        $formatStyles = function ($styles) {
+                            $out = [];
+                            foreach (($styles ?? []) as $sName => $sQty) {
+                                $out[] = [
+                                    'style' => $sName,
+                                    'qty' => number_format((float) $sQty, 2),
+                                ];
+                            }
+                            return $out;
+                        };
                         $data[] = [
                             'DT_RowIndex' => $count++,
                             'brand' => $stock['brand'],
                             'width' => $stock['width'],
                             'opening' => number_format($stock['opening'], 2),
-                            'opening_styles' => $openingStylesFormatted,
+                            'opening_styles' => $formatStyles($stock['opening_styles'] ?? []),
                             'inward' => number_format($stock['inward'], 2),
+                            'inward_styles' => $formatStyles($stock['inward_styles'] ?? []),
                             'outward' => number_format($stock['outward'], 2),
+                            'outward_styles' => $formatStyles($stock['outward_styles'] ?? []),
                             'closing' => number_format($stock['closing'], 2),
-                            'closing_styles' => $closingStylesFormatted,
+                            'closing_styles' => $formatStyles($stock['closing_styles'] ?? []),
                             'closing_value' => '₹ ' . number_format((float) ($stock['closing_value'] ?? 0), 2),
                             'average' => ($stock['average'] ?? 0) > 0 ? number_format((float) $stock['average'], 2) : '-',
                             'avg_shirts' => ($stock['average'] ?? 0) > 0 ? number_format((float) ($stock['avg_shirts'] ?? 0), 0) : '-',
