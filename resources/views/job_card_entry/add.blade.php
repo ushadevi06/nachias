@@ -175,7 +175,7 @@
                                                         }
                                                         $uom = $item->uom->uom_code ?? '';
                                                         $alreadyIssued = (float) ($issuedQtys[$item->art_no ?? ''] ?? 0);
-                                                        $netQty = ($item->qty_in - ($item->qty_out ?? 0) + $alreadyIssued);
+                                                        $netQty = min((float) $item->qty_in, ($item->qty_in - ($item->qty_out ?? 0) + $alreadyIssued));
 
                                                         if (!isset($qtys[$uom])) {
                                                             $qtys[$uom] = 0;
@@ -223,7 +223,7 @@
                                                             if ($match) {
                                                                 $uom = $item->uom->uom_code ?? '';
                                                                 $alreadyIssued = (float) ($issuedQtys[$item->art_no ?? ''] ?? 0);
-                                                                $netQty += ($item->qty_in - ($item->qty_out ?? 0) + $alreadyIssued);
+                                                                $netQty += min((float) $item->qty_in, ($item->qty_in - ($item->qty_out ?? 0) + $alreadyIssued));
                                                             }
                                                         }
                                                         $initialEntries[] = [

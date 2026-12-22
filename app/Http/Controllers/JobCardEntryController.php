@@ -3261,28 +3261,7 @@ class JobCardEntryController extends Controller
             return;
         }
 
-        $revQuery = StockEntryItem::where('stock_type', 'raw_material')
-            ->whereRaw('qty_out > 0')
-            ->orderBy('id', 'desc');
-
-        if ($matrix && $matrix->stock_entry_id) {
-            $revQuery->where('stock_entry_id', $matrix->stock_entry_id);
-        } else {
-            $seIds = [];
-            if ($jobCard->stock_entry_ids) {
-                $decoded = json_decode($jobCard->stock_entry_ids, true);
-                if (is_array($decoded)) {
-                    foreach ($decoded as $cid) {
-                        $seIds[] = strpos($cid, '::') !== false ? explode('::', $cid)[0] : $cid;
-                    }
-                }
-            }
-            if (!empty($seIds)) {
-                $revQuery->whereIn('stock_entry_id', array_unique($seIds));
-            }
-        }
-
-        $revQuery->where(function ($q) use ($artNo) {
+        $artFilter = function ($q) use ($artNo) {
             $q->where('art_no', $artNo)
                 ->orWhereHas('grnEntryItem', function ($q2) use ($artNo) {
                     $q2->where('art_no', $artNo);
@@ -3293,7 +3272,29 @@ class JobCardEntryController extends Controller
                 ->orWhereHas('grnEntryItem.purchaseInvoiceItem.purchaseOrderItem', function ($q2) use ($artNo) {
                     $q2->where('art_no', $artNo);
                 });
-        });
+        };
+
+        $seIds = [];
+        if ($jobCard->stock_entry_ids) {
+            $decoded = json_decode($jobCard->stock_entry_ids, true);
+            if (is_array($decoded)) {
+                foreach ($decoded as $cid) {
+                    $seIds[] = strpos($cid, '::') !== false ? explode('::', $cid)[0] : $cid;
+                }
+            }
+        }
+        $seIds = array_values(array_unique(array_filter($seIds)));
+
+        $revQuery = StockEntryItem::where('stock_type', 'raw_material')
+            ->whereRaw('qty_out > 0')
+            ->where($artFilter)
+            ->orderBy('id', 'desc');
+
+        if ($matrix && $matrix->stock_entry_id) {
+            $revQuery->where('stock_entry_id', $matrix->stock_entry_id);
+        } elseif (!empty($seIds)) {
+            $revQuery->whereIn('stock_entry_id', $seIds);
+        }
 
         foreach ($revQuery->get() as $ri) {
             if ($qtyToRevert <= 0) {
@@ -3303,6 +3304,29 @@ class JobCardEntryController extends Controller
             $ri->qty_out = (float) $ri->qty_out - $take;
             $ri->save();
             $qtyToRevert = round($qtyToRevert - $take, 4);
+        }
+
+        // If a merged multi-SE fabric row still has qty left to revert, fall back to other selected SEs on the job card
+        if ($qtyToRevert > 0.0001 && $matrix && $matrix->stock_entry_id && !empty($seIds)) {
+            $otherSeIds = array_values(array_diff($seIds, [$matrix->stock_entry_id]));
+            if (!empty($otherSeIds)) {
+                $fallbackRev = StockEntryItem::where('stock_type', 'raw_material')
+                    ->whereRaw('qty_out > 0')
+                    ->whereIn('stock_entry_id', $otherSeIds)
+                    ->where($artFilter)
+                    ->orderBy('id', 'desc')
+                    ->get();
+
+                foreach ($fallbackRev as $ri) {
+                    if ($qtyToRevert <= 0) {
+                        break;
+                    }
+                    $take = min((float) $ri->qty_out, $qtyToRevert);
+                    $ri->qty_out = (float) $ri->qty_out - $take;
+                    $ri->save();
+                    $qtyToRevert = round($qtyToRevert - $take, 4);
+                }
+            }
         }
     }
 
@@ -3314,7 +3338,15 @@ class JobCardEntryController extends Controller
                 $seIds[] = strpos($cid, '::') !== false ? explode('::', $cid)[0] : $cid;
             }
         }
-        $seIds = array_unique($seIds);
+        $seIds = array_values(array_unique(array_filter($seIds)));
+
+        $artNoCounts = [];
+        foreach ($fabrics as $f) {
+            $fArt = trim((string) ($f['art_no'] ?? ''));
+            if ($fArt !== '') {
+                $artNoCounts[$fArt] = ($artNoCounts[$fArt] ?? 0) + 1;
+            }
+        }
 
         foreach ($fabrics as $index => $fabric) {
             $artNo = $fabric['art_no'] ?? null;
@@ -3360,7 +3392,11 @@ class JobCardEntryController extends Controller
             $candQuery = StockEntryItem::where('stock_type', 'raw_material')
                 ->whereRaw('(qty_in - COALESCE(qty_out, 0)) > 0');
 
-            if ($targetSeId) {
+            $isMergedMultiSe = $targetSeId && count($seIds) > 1 && (($artNoCounts[trim((string) $artNo)] ?? 1) === 1);
+            if ($isMergedMultiSe) {
+                $candQuery->whereIn('stock_entry_id', $seIds)
+                    ->orderByRaw('CASE WHEN stock_entry_id = ? THEN 0 ELSE 1 END', [(int) $targetSeId]);
+            } elseif ($targetSeId) {
                 $candQuery->where('stock_entry_id', $targetSeId);
             } elseif (!empty($seIds)) {
                 $candQuery->whereIn('stock_entry_id', $seIds);

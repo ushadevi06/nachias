@@ -300,6 +300,54 @@ class PurchaseReportController extends Controller
         return $purchaseOrders;
     }
 
+    private function fetchOutwardByStockItemIds(array $stockItemIds, string $mode, string $fromDate, string $toDateYmd): array
+    {
+        $totals = [];
+        if (empty($stockItemIds)) {
+            return $totals;
+        }
+
+        $whereDate = function ($query, string $dateExpr) use ($mode, $fromDate, $toDateYmd) {
+            if ($mode === 'after') {
+                $query->whereRaw("{$dateExpr} > ?", [$toDateYmd]);
+            } else {
+                $query->whereRaw("{$dateExpr} BETWEEN ? AND ?", [$fromDate, $toDateYmd]);
+            }
+        };
+
+        foreach (array_chunk($stockItemIds, 5000) as $idChunk) {
+            $jcQuery = DB::table('job_card_issue_items as jcii')
+                ->join('job_card_entries as jce', 'jcii.job_card_entry_id', '=', 'jce.id')
+                ->whereIn('jcii.stock_entry_item_id', $idChunk)
+                ->whereNull('jcii.deleted_at')
+                ->whereNull('jce.deleted_at');
+            $whereDate($jcQuery, 'DATE(COALESCE(jce.job_card_date, jcii.created_at))');
+            $jcOut = $jcQuery->groupBy('jcii.stock_entry_item_id')
+                ->selectRaw('jcii.stock_entry_item_id as item_id, SUM(jcii.qty_issue) as total_qty')
+                ->pluck('total_qty', 'item_id');
+
+            foreach ($jcOut as $id => $sum) {
+                $totals[$id] = ($totals[$id] ?? 0.0) + (float) $sum;
+            }
+
+            $dnQuery = DB::table('debit_note_items as dni')
+                ->join('debit_notes as dn', 'dni.debit_note_id', '=', 'dn.id')
+                ->whereIn('dni.stock_entry_item_id', $idChunk)
+                ->whereNull('dn.deleted_at')
+                ->where('dn.status', '!=', 'Cancelled');
+            $whereDate($dnQuery, 'DATE(COALESCE(dn.debit_note_date, dni.created_at))');
+            $dnOut = $dnQuery->groupBy('dni.stock_entry_item_id')
+                ->selectRaw('dni.stock_entry_item_id as item_id, SUM(dni.quantity) as total_qty')
+                ->pluck('total_qty', 'item_id');
+
+            foreach ($dnOut as $id => $sum) {
+                $totals[$id] = ($totals[$id] ?? 0.0) + (float) $sum;
+            }
+        }
+
+        return $totals;
+    }
+
     private function getStockData($storeCategoryId, Request $request, $isStockReport = false, $isMinStock = false)
     {
         $relations = ($storeCategoryId == 1 && $isStockReport)
@@ -348,69 +396,9 @@ class PurchaseReportController extends Controller
             $fromDate = $request->from_date ? date('Y-m-d', strtotime($request->from_date)) : date('Y-m-d');
             $toDateYmd = $request->to_date ? date('Y-m-d', strtotime($request->to_date)) : date('Y-m-d');
 
-            $fetchOutwardByItem = function (string $mode) use ($stockItems, $fromDate, $toDateYmd): array {
-                $totals = [];
-                $stockItemIds = $stockItems->pluck('id')->all();
-                if (empty($stockItemIds)) {
-                    return $totals;
-                }
-
-                $whereDate = function ($query, string $dateExpr) use ($mode, $fromDate, $toDateYmd) {
-                    if ($mode === 'after') {
-                        $query->whereRaw("{$dateExpr} > ?", [$toDateYmd]);
-                    } else {
-                        $query->whereRaw("{$dateExpr} BETWEEN ? AND ?", [$fromDate, $toDateYmd]);
-                    }
-                };
-
-                foreach (array_chunk($stockItemIds, 5000) as $idChunk) {
-                    $jcQuery = DB::table('job_card_issue_items as jcii')
-                        ->join('job_card_entries as jce', 'jcii.job_card_entry_id', '=', 'jce.id')
-                        ->whereIn('jcii.stock_entry_item_id', $idChunk)
-                        ->whereNull('jcii.deleted_at')
-                        ->whereNull('jce.deleted_at');
-                    $whereDate($jcQuery, 'DATE(COALESCE(jce.job_card_date, jcii.created_at))');
-                    $jcOut = $jcQuery->groupBy('jcii.stock_entry_item_id')
-                        ->selectRaw('jcii.stock_entry_item_id as item_id, SUM(jcii.qty_issue) as total_qty')
-                        ->pluck('total_qty', 'item_id');
-
-                    foreach ($jcOut as $id => $sum) {
-                        $totals[$id] = ($totals[$id] ?? 0.0) + (float) $sum;
-                    }
-
-                    $dnQuery = DB::table('debit_note_items as dni')
-                        ->join('debit_notes as dn', 'dni.debit_note_id', '=', 'dn.id')
-                        ->whereIn('dni.stock_entry_item_id', $idChunk)
-                        ->whereNull('dn.deleted_at')
-                        ->where('dn.status', '!=', 'Cancelled');
-                    $whereDate($dnQuery, 'DATE(COALESCE(dn.debit_note_date, dni.created_at))');
-                    $dnOut = $dnQuery->groupBy('dni.stock_entry_item_id')
-                        ->selectRaw('dni.stock_entry_item_id as item_id, SUM(dni.quantity) as total_qty')
-                        ->pluck('total_qty', 'item_id');
-
-                    foreach ($dnOut as $id => $sum) {
-                        $totals[$id] = ($totals[$id] ?? 0.0) + (float) $sum;
-                    }
-
-                    $adjQuery = DB::table('stock_entry_adjustments')
-                        ->whereIn('stock_entry_item_id', $idChunk)
-                        ->where('qty', '<', 0)
-                        ->whereNull('deleted_at');
-                    $whereDate($adjQuery, 'DATE(created_at)');
-                    $adjOut = $adjQuery->groupBy('stock_entry_item_id')
-                        ->selectRaw('stock_entry_item_id as item_id, SUM(ABS(qty)) as total_qty')
-                        ->pluck('total_qty', 'item_id');
-
-                    foreach ($adjOut as $id => $sum) {
-                        $totals[$id] = ($totals[$id] ?? 0.0) + (float) $sum;
-                    }
-                }
-
-                return $totals;
-            };
-
-            $outwardInPeriodByItem = $fetchOutwardByItem('period');
-            $outwardAfterToDateByItem = $fetchOutwardByItem('after');
+            $stockItemIds = $stockItems->pluck('id')->all();
+            $outwardInPeriodByItem = $this->fetchOutwardByStockItemIds($stockItemIds, 'period', $fromDate, $toDateYmd);
+            $outwardAfterToDateByItem = $this->fetchOutwardByStockItemIds($stockItemIds, 'after', $fromDate, $toDateYmd);
 
             $defaultWidth = \App\Models\FabricSize::where('width', '36')->first();
             $defaultWidthId = $defaultWidth ? (int) $defaultWidth->id : 0;
@@ -521,7 +509,11 @@ class PurchaseReportController extends Controller
         }
 
         $grouped = [];
-        $fromDate = $request->from_date ? date('Y-m-d', strtotime($request->from_date)) : null;
+        $fromDate = $request->from_date ? date('Y-m-d', strtotime($request->from_date)) : date('Y-m-d');
+        $toDateYmd = $request->to_date ? date('Y-m-d', strtotime($request->to_date)) : date('Y-m-d');
+        $stockItemIds = $stockItems->pluck('id')->all();
+        $outwardInPeriodByItem = $this->fetchOutwardByStockItemIds($stockItemIds, 'period', $fromDate, $toDateYmd);
+        $outwardAfterToDateByItem = $this->fetchOutwardByStockItemIds($stockItemIds, 'after', $fromDate, $toDateYmd);
 
         foreach ($stockItems as $item) {
             $artNoVal = trim($item->art_no ?? '');
@@ -592,17 +584,28 @@ class PurchaseReportController extends Controller
                 ];
             }
 
-            $date = $item->created_at ? $item->created_at->format('Y-m-d') : '';
+            $date = $item->created_at ? $item->created_at->format('Y-m-d') : $fromDate;
             $remarks = strtolower($item->stockEntry ? ($item->stockEntry->remarks ?? '') : '');
             $rawEntryType = strtolower($item->stockEntry ? ($item->stockEntry->entry_type ?? '') : '');
             $isOpeningEntry = str_contains($remarks, 'opening') || str_contains($rawEntryType, 'opening');
 
             $effectiveOut = (float) ($item->qty_out ?? 0);
-            if (($fromDate && $date < $fromDate) || $isOpeningEntry) {
-                $grouped[$key]['opening'] += ((float) $item->qty_in - $effectiveOut);
+            $qty = (float) $item->qty_in - $effectiveOut;
+            $outwardInPeriod = (float) ($outwardInPeriodByItem[$item->id] ?? 0.0);
+            $outwardAfterToDate = (float) ($outwardAfterToDateByItem[$item->id] ?? 0.0);
+            $closingAsOfToDate = $qty + $outwardAfterToDate;
+
+            if ($date < $fromDate || $isOpeningEntry) {
+                $openingQty = $closingAsOfToDate + $outwardInPeriod;
+                $grouped[$key]['opening'] += $openingQty;
+                $grouped[$key]['outward'] += $outwardInPeriod;
             } else {
-                $grouped[$key]['inward'] += $item->qty_in;
-                $grouped[$key]['outward'] += $effectiveOut;
+                $isAdjOutward = $item->stockEntry
+                    && $item->stockEntry->entry_type === 'Stock Adjustment'
+                    && (float) $item->qty_in <= 0;
+                $periodOut = $isAdjOutward ? $effectiveOut : $outwardInPeriod;
+                $grouped[$key]['inward'] += (float) $item->qty_in;
+                $grouped[$key]['outward'] += $periodOut;
             }
         }
         $rawMaterialIds = collect($grouped)->pluck('raw_material_id')->filter()->unique()->toArray();
@@ -3337,6 +3340,16 @@ class PurchaseReportController extends Controller
                 ->get()
                 ->groupBy('stock_entry_item_id');
 
+            $coveredAdjEntryNos = [];
+            foreach ($adjOutwardsByStockItem as $adjGroup) {
+                foreach ($adjGroup as $adj) {
+                    $baseNo = explode('-L', (string) ($adj->adjustment_no ?? ''))[0];
+                    if ($baseNo !== '') {
+                        $coveredAdjEntryNos[$baseNo] = true;
+                    }
+                }
+            }
+
             $dnOutwardsByStockItem = DB::table('debit_note_items as dni')
                 ->join('debit_notes as dn', 'dni.debit_note_id', '=', 'dn.id')
                 ->whereIn('dni.stock_entry_item_id', $stockItemIds)
@@ -3401,6 +3414,11 @@ class PurchaseReportController extends Controller
             $date = $item->created_at ? $item->created_at->format('Y-m-d') : '';
             $remarks = strtolower($item->stockEntry ? ($item->stockEntry->remarks ?? '') : '');
             $rawEntryType = strtolower($item->stockEntry ? ($item->stockEntry->entry_type ?? '') : '');
+            $stockEntryNo = (string) ($item->stockEntry->stock_entry_no ?? '');
+
+            if ($rawEntryType === 'stock adjustment' && $qtyIn <= 0 && $stockEntryNo !== '' && isset($coveredAdjEntryNos[$stockEntryNo])) {
+                continue;
+            }
             
             $isOpening = ($fromDate && $date && $date < $fromDate) || str_contains($remarks, 'opening') || str_contains($rawEntryType, 'opening');
 
@@ -3435,9 +3453,11 @@ class PurchaseReportController extends Controller
                     }
                 }
             }
+            $adjOutwardQty = 0.0;
             if (count($adjOutwards) > 0) {
                 $outwardDocTypes[] = 'Adjustment';
                 foreach ($adjOutwards as $adj) {
+                    $adjOutwardQty += abs((float) ($adj->qty ?? 0));
                     if (!empty($adj->adjustment_no)) {
                         $outwardDocNos[] = $adj->adjustment_no;
                     }
@@ -3460,7 +3480,7 @@ class PurchaseReportController extends Controller
                 ? implode(', ', array_values(array_unique($outwardDocNos)))
                 : '-';
 
-            $outwardQty = round((float)($item->qty_out ?? 0), 2);
+            $outwardQty = round((float)($item->qty_out ?? 0) + $adjOutwardQty, 2);
             $outwardVal = $outwardQty * $rate;
             $closingBal = round($qtyIn - $outwardQty, 2);
             $closingVal = $closingBal * $rate;
@@ -3586,6 +3606,16 @@ class PurchaseReportController extends Controller
                 ->get()
                 ->groupBy('stock_entry_item_id');
 
+            $coveredAdjEntryNos = [];
+            foreach ($adjOutwardsByStockItem as $adjGroup) {
+                foreach ($adjGroup as $adj) {
+                    $baseNo = explode('-L', (string) ($adj->adjustment_no ?? ''))[0];
+                    if ($baseNo !== '') {
+                        $coveredAdjEntryNos[$baseNo] = true;
+                    }
+                }
+            }
+
             $dnOutwardsByStockItem = DB::table('debit_note_items as dni')
                 ->join('debit_notes as dn', 'dni.debit_note_id', '=', 'dn.id')
                 ->whereIn('dni.stock_entry_item_id', $stockItemIds)
@@ -3651,6 +3681,11 @@ class PurchaseReportController extends Controller
             $date = $item->created_at ? $item->created_at->format('Y-m-d') : '';
             $remarks = strtolower($item->stockEntry ? ($item->stockEntry->remarks ?? '') : '');
             $rawEntryType = strtolower($item->stockEntry ? ($item->stockEntry->entry_type ?? '') : '');
+            $stockEntryNo = (string) ($item->stockEntry->stock_entry_no ?? '');
+
+            if ($rawEntryType === 'stock adjustment' && $qtyIn <= 0 && $stockEntryNo !== '' && isset($coveredAdjEntryNos[$stockEntryNo])) {
+                continue;
+            }
             
             $isOpening = ($fromDate && $date && $date < $fromDate) || str_contains($remarks, 'opening') || str_contains($rawEntryType, 'opening');
 
