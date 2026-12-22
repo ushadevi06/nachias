@@ -74,6 +74,7 @@ class FabricRawStockExport implements FromArray, WithTitle, WithStyles, WithEven
         }
 
         $brandRowIndices = [];
+        $twoLevel = !empty($this->meta['two_level']);
 
         foreach ($this->tree as $brandName => $subGroups) {
             $currentRow++;
@@ -82,6 +83,30 @@ class FabricRawStockExport implements FromArray, WithTitle, WithStyles, WithEven
 
             $this->sheetRows[] = $emptyRow;
             $this->rowMeta[$brandRowIdx] = ['type' => 'brand'];
+
+            if ($twoLevel) {
+                $itemStartRow = $currentRow + 1;
+                foreach ($subGroups as $item) {
+                    $currentRow++;
+                    $this->sheetRows[] = [
+                        $item['particulars'],
+                        floatval($item['qty'] ?? 0),
+                        $this->rateFormula($currentRow),
+                        floatval($item['value'] ?? 0),
+                    ];
+                    $this->rowMeta[$currentRow] = ['type' => 'art'];
+                }
+                $itemEndRow = $currentRow;
+
+                $this->sheetRows[$brandRowIdx - 1] = [
+                    $brandName,
+                    "=SUM(B{$itemStartRow}:B{$itemEndRow})",
+                    $this->rateFormula($brandRowIdx),
+                    "=SUM(D{$itemStartRow}:D{$itemEndRow})",
+                ];
+                continue;
+            }
+
             $subGroupRowIndices = [];
 
             foreach ($subGroups as $subGroupName => $items) {
@@ -141,7 +166,7 @@ class FabricRawStockExport implements FromArray, WithTitle, WithStyles, WithEven
 
     public function title(): string
     {
-        return 'RAW FABRIC';
+        return $this->meta['sheet_title'] ?? 'RAW FABRIC';
     }
 
     public function styles(Worksheet $sheet): array
@@ -219,7 +244,8 @@ class FabricRawStockExport implements FromArray, WithTitle, WithStyles, WithEven
                     ]);
                     $sheet->getStyle("A7:A{$lastRow}")->getAlignment()->setIndent(2);
 
-                    $sheet->getStyle("B7:B{$lastRow}")->getNumberFormat()->setFormatCode('#,##0.00 "mtr"');
+                    $qtyFormat = $this->meta['qty_format'] ?? '#,##0.00 "mtr"';
+                    $sheet->getStyle("B7:B{$lastRow}")->getNumberFormat()->setFormatCode($qtyFormat);
                     $sheet->getStyle("C7:D{$lastRow}")->getNumberFormat()->setFormatCode('#,##0.00');
                     $sheet->getStyle("B7:D{$lastRow}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_RIGHT);
 
@@ -230,7 +256,10 @@ class FabricRawStockExport implements FromArray, WithTitle, WithStyles, WithEven
 
                         if ($type === 'art') {
                             $maxParticularLen = max($maxParticularLen, strlen($particularVal) + 8);
-                            $sheet->getRowDimension($rowNum)->setOutlineLevel(2);
+                            $sheet->getRowDimension($rowNum)->setOutlineLevel(!empty($this->meta['two_level']) ? 1 : 2);
+                            if (!empty($this->meta['two_level'])) {
+                                $sheet->getStyle("A{$rowNum}")->getAlignment()->setIndent(1);
+                            }
                         } elseif ($type === 'subgroup') {
                             $maxParticularLen = max($maxParticularLen, strlen($particularVal) + 6);
                             $sheet->getStyle("A{$rowNum}:D{$rowNum}")->applyFromArray([

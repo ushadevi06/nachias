@@ -183,7 +183,7 @@
                 <th>INWARD QTY</th>
                 <th>OUTWARD QTY</th>
                 <th>CLOSING QTY</th>
-                <th>CLOSING COST (₹)</th>
+                <th>CLOSING VALUE (₹)</th>
             </tr>
         </thead>
         <tbody></tbody>
@@ -323,12 +323,12 @@
             <thead>
                 <tr>
                     <th>#</th>
-                    <th class="text-start ps-3">ITEM NAME</th>
+                    <th class="text-start ps-3">MATERIAL NAME</th>
                     <th>OPENING QTY</th>
                     <th>INWARD QTY</th>
                     <th>OUTWARD QTY</th>
                     <th>CLOSING QTY</th>
-                    <th>CLOSING COST (₹)</th>
+                    <th>CLOSING VALUE (₹)</th>
                 </tr>
             </thead>
             <tbody></tbody>

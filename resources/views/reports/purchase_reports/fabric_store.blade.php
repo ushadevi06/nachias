@@ -93,40 +93,28 @@
             <h5 class="fw-bold mb-0 text-dark" id="active_report_title">📋 PO Supplier Wise</h5>
         </div>
         <div class="card-body py-4">
+            @php
+                $fabricTabs = [
+                    'po-report' => ['reports.purchase_reports._po_supplier_wise', ['qtyLabel' => 'Meters']],
+                    'stock-report' => ['reports.purchase_reports._stock_report', ['isFabric' => true]],
+                    'ageing-report' => ['reports.purchase_reports._ageing_report', ['isFabric' => true]],
+                    'consumption-report' => ['reports.purchase_reports._consumption_report', []],
+                    'minstock-report' => ['reports.purchase_reports._minstock_report', ['isFabric' => true]],
+                    'brandwise-minstock-report' => ['reports.purchase_reports._brandwise_minstock_report', []],
+                    'return-report' => ['reports.purchase_reports._return_report', ['isFabric' => true]],
+                    'performance-report' => ['reports.purchase_reports._supplier_performance', []],
+                    'casino-po-report' => ['reports.purchase_reports._casino_po_report', []],
+                ];
+                $initialTab = array_key_exists(request('report_type'), $fabricTabs) ? request('report_type') : 'po-report';
+            @endphp
             <div class="tab-content" id="reportTabsContent">
-                <!-- 1. PO Supplier Wise -->
-                <div class="tab-pane fade show active" id="po-report" role="tabpanel">
-                    @include('reports.purchase_reports._po_supplier_wise', ['qtyLabel' => 'Meters'])
-                </div>
-
-                <!-- 2. Stock Report -->
-                <div class="tab-pane fade" id="stock-report" role="tabpanel">
-                    @include('reports.purchase_reports._stock_report', ['isFabric' => true])
-                </div>
-
-                <!-- 3. Stock Ageing -->
-                <div class="tab-pane fade" id="ageing-report" role="tabpanel">
-                    @include('reports.purchase_reports._ageing_report', ['isFabric' => true])
-                </div>
-                
-                <div class="tab-pane fade" id="consumption-report" role="tabpanel">
-                    @include('reports.purchase_reports._consumption_report')
-                </div>
-                <div class="tab-pane fade" id="minstock-report" role="tabpanel">
-                    @include('reports.purchase_reports._minstock_report', ['isFabric' => true])
-                </div>
-                <div class="tab-pane fade" id="brandwise-minstock-report" role="tabpanel">
-                    @include('reports.purchase_reports._brandwise_minstock_report')
-                </div>
-                <div class="tab-pane fade" id="return-report" role="tabpanel">
-                    @include('reports.purchase_reports._return_report', ['isFabric' => true])
-                </div>
-                <div class="tab-pane fade" id="performance-report" role="tabpanel">
-                    @include('reports.purchase_reports._supplier_performance')
-                </div>
-                <div class="tab-pane fade" id="casino-po-report" role="tabpanel">
-                    @include('reports.purchase_reports._casino_po_report')
-                </div>
+                @foreach($fabricTabs as $tabKey => [$tabView, $tabData])
+                    <div class="tab-pane fade {{ $tabKey === $initialTab ? 'show active' : '' }}" id="{{ $tabKey }}" role="tabpanel" data-loaded="{{ $tabKey === $initialTab ? '1' : '0' }}">
+                        @if($tabKey === $initialTab)
+                            @include($tabView, $tabData)
+                        @endif
+                    </div>
+                @endforeach
             </div>
         </div>
     </div>
@@ -221,6 +209,57 @@ function getExcelColumnLetter(colIdx) {
 
 function customizeStockReportPdf(doc) {
     var currentTabId = $('#report_type_select').val() || $('.tab-pane.active').attr('id');
+    if (currentTabId === 'consumption-report') {
+        doc.pageMargins = [14, 14, 14, 14];
+        doc.defaultStyle = doc.defaultStyle || {};
+        doc.defaultStyle.fontSize = 7;
+
+        if (doc.styles && doc.styles.tableHeader) {
+            doc.styles.tableHeader.fontSize = 7;
+            doc.styles.tableHeader.fillColor = '#1e3a5f';
+            doc.styles.tableHeader.color = '#ffffff';
+        }
+        if (doc.styles && doc.styles.tableFooter) {
+            doc.styles.tableFooter.fontSize = 7;
+            doc.styles.tableFooter.fillColor = '#1e3a5f';
+            doc.styles.tableFooter.color = '#ffffff';
+        }
+
+        var fromDate = $('.start_date').val() || '';
+        var toDate = $('.end_date').val() || '';
+        var periodLabel = (fromDate && toDate) ? (fromDate + ' to ' + toDate) : (fromDate ? ('From ' + fromDate) : (toDate ? ('Up to ' + toDate) : 'All Dates'));
+        var brandText = $('select[name="brand_id"] option:selected').text().trim() || 'All Brands';
+        var supplierText = $('select[name="supplier_id"] option:selected').text().trim() || 'All Suppliers';
+
+        doc.content.splice(1, 0, {
+            text: 'Period: ' + periodLabel + '  |  Brand: ' + brandText + '  |  Supplier: ' + supplierText,
+            fontSize: 7.5,
+            color: '#475569',
+            alignment: 'center',
+            margin: [0, 0, 0, 6]
+        });
+
+        for (var i = 0; i < doc.content.length; i++) {
+            if (doc.content[i] && doc.content[i].table && doc.content[i].table.body && doc.content[i].table.body.length > 0) {
+                var colCount = doc.content[i].table.body[0].length;
+                if (colCount === 14) {
+                    doc.content[i].table.widths = ['3%', '7%', '8%', '9%', '6%', '8%', '6%', '6%', '8%', '9%', '7%', '8%', '7%', '8%'];
+                    doc.content[i].layout = {
+                        hLineWidth: function() { return 0.5; },
+                        vLineWidth: function() { return 0.5; },
+                        hLineColor: function() { return '#cbd5e1'; },
+                        vLineColor: function() { return '#cbd5e1'; },
+                        paddingLeft: function() { return 3; },
+                        paddingRight: function() { return 3; },
+                        paddingTop: function() { return 3; },
+                        paddingBottom: function() { return 3; }
+                    };
+                }
+                break;
+            }
+        }
+        return;
+    }
     if (currentTabId === 'stock-report' && window.lastStockHighlights) {
         var h = window.lastStockHighlights;
         var hasMover = (h.top_mover.inward_label !== 'No inward' || h.top_mover.outward_label !== 'No outward');
@@ -402,7 +441,7 @@ $(document).ready(function() {
         const submitBtn = form.find('button[type="submit"]');
         const originalBtnHtml = submitBtn.html();
 
-        submitBtn.html('<span class="spinner-border spinner-border-sm me-1"></span> Searching...').prop('disabled', true);
+        // submitBtn.html('<span class="spinner-border spinner-border-sm me-1"></span> Searching...').prop('disabled', true);
         $('.tab-content').css('opacity', '0.6');
 
         $.ajax({
@@ -428,6 +467,28 @@ $(document).ready(function() {
         });
     }
 
+    function loadTabReport(targetTabId) {
+        const $targetTab = $('#' + targetTabId);
+        if (!$targetTab.length) return;
+
+        $targetTab.html('<div class="text-center py-5 text-muted"><span class="spinner-border spinner-border-sm me-2"></span>Loading report...</div>');
+
+        $.ajax({
+            url: $('#fabricReportForm').attr('action'),
+            method: 'GET',
+            data: $('#fabricReportForm').serialize() + '&fetch_report=1&tab=' + encodeURIComponent(targetTabId),
+            dataType: 'json',
+            success: function(response) {
+                if (response && response[targetTabId] !== undefined) {
+                    $targetTab.html(response[targetTabId]).attr('data-loaded', '1');
+                }
+            },
+            error: function() {
+                $targetTab.html('<div class="alert alert-danger m-3">Failed to load report. Please try again.</div>');
+            }
+        });
+    }
+
     $('#report_type_select').on('change', function() {
         let targetTabId = $(this).val();
         let selectedText = $(this).find('option:selected').text();
@@ -435,6 +496,11 @@ $(document).ready(function() {
 
         $('.tab-pane').removeClass('show active');
         $('#' + targetTabId).addClass('show active');
+
+        if ($('#' + targetTabId).attr('data-loaded') !== '1') {
+            loadTabReport(targetTabId);
+            return;
+        }
 
         if (typeof window.backToBrandwiseReport === 'function') {
             window.backToBrandwiseReport();
@@ -758,8 +824,44 @@ $(document).ready(function() {
         triggerFabricExport('.buttons-excel', $(this));
     });
 
+    function downloadReportWithLoader($btn, exportUrl, fallbackFilename) {
+        if ($btn.prop('disabled')) return;
+        const origHtml = $btn.html();
+        $btn.html('<span class="spinner-border spinner-border-sm me-1"></span> Exporting...').prop('disabled', true);
+
+        fetch(exportUrl, { credentials: 'same-origin' })
+            .then(function(response) {
+                if (!response.ok) {
+                    throw new Error('Export failed (' + response.status + ')');
+                }
+                const disposition = response.headers.get('Content-Disposition') || '';
+                const match = disposition.match(/filename\*?=(?:UTF-8'')?["']?([^"';]+)["']?/i);
+                const filename = match ? decodeURIComponent(match[1]) : fallbackFilename;
+                return response.blob().then(function(blob) {
+                    return { blob: blob, filename: filename };
+                });
+            })
+            .then(function(result) {
+                const url = window.URL.createObjectURL(result.blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = result.filename;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                setTimeout(function() { window.URL.revokeObjectURL(url); }, 1000);
+            })
+            .catch(function() {
+                window.location.href = exportUrl;
+            })
+            .finally(function() {
+                $btn.html(origHtml).prop('disabled', false);
+            });
+    }
+
     $('#btn-pdf').on('click', function(e) {
         e.preventDefault();
+        const $btn = $(this);
         let currentTabId = $('#report_type_select').val() || $('.tab-pane.active').attr('id');
         if (currentTabId === 'stock-report') {
             let brandId = $('select[name="brand_id"]').val() || '';
@@ -775,7 +877,7 @@ $(document).ready(function() {
                 + "&supplier_id=" + encodeURIComponent(supplierId)
                 + "&search=" + encodeURIComponent(search);
 
-            window.location.href = exportUrl;
+            downloadReportWithLoader($btn, exportUrl, 'Fabric_Stock_Report.pdf');
             return;
         }
         if (currentTabId === 'brandwise-minstock-report') {

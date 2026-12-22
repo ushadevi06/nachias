@@ -27,6 +27,9 @@ class PurchaseReportController extends Controller
         if ($request->has('export') && $request->export === 'fabric-stock-pdf') {
             return $this->exportFabricStockPdf($request);
         }
+        if ($request->has('export') && $request->export === 'consumption-pdf') {
+            return $this->exportFabricConsumptionPdf($request);
+        }
 
         if ($request->ajax() && ($request->has('draw') || ($request->has('report_type') && !$request->has('fetch_report')))) {
             if ($request->report_type === 'stock-report-drilldown') {
@@ -42,17 +45,30 @@ class PurchaseReportController extends Controller
         }
 
         if ($request->ajax() && $request->has('fetch_report')) {
-            $html = [
-                'po-report' => view('reports.purchase_reports._po_supplier_wise', ['qtyLabel' => 'Meters'])->render(),
-                'stock-report' => view('reports.purchase_reports._stock_report', ['isFabric' => true])->render(),
-                'ageing-report' => view('reports.purchase_reports._ageing_report', ['isFabric' => true])->render(),
-                'consumption-report' => view('reports.purchase_reports._consumption_report')->render(),
-                'minstock-report' => view('reports.purchase_reports._minstock_report', ['isFabric' => true])->render(),
-                'brandwise-minstock-report' => view('reports.purchase_reports._brandwise_minstock_report')->render(),
-                'return-report' => view('reports.purchase_reports._return_report', ['isFabric' => true])->render(),
-                'performance-report' => view('reports.purchase_reports._supplier_performance')->render(),
-                'casino-po-report' => view('reports.purchase_reports._casino_po_report')->render(),
+            $tabMap = [
+                'po-report' => ['reports.purchase_reports._po_supplier_wise', ['qtyLabel' => 'Meters']],
+                'stock-report' => ['reports.purchase_reports._stock_report', ['isFabric' => true]],
+                'ageing-report' => ['reports.purchase_reports._ageing_report', ['isFabric' => true]],
+                'consumption-report' => ['reports.purchase_reports._consumption_report', []],
+                'minstock-report' => ['reports.purchase_reports._minstock_report', ['isFabric' => true]],
+                'brandwise-minstock-report' => ['reports.purchase_reports._brandwise_minstock_report', []],
+                'return-report' => ['reports.purchase_reports._return_report', ['isFabric' => true]],
+                'performance-report' => ['reports.purchase_reports._supplier_performance', []],
+                'casino-po-report' => ['reports.purchase_reports._casino_po_report', []],
             ];
+
+            $requestedTab = $request->input('tab');
+            if ($requestedTab && isset($tabMap[$requestedTab])) {
+                [$viewName, $viewData] = $tabMap[$requestedTab];
+                return response()->json([
+                    $requestedTab => view($viewName, $viewData)->render(),
+                ]);
+            }
+
+            $html = [];
+            foreach ($tabMap as $tabId => [$viewName, $viewData]) {
+                $html[$tabId] = view($viewName, $viewData)->render();
+            }
 
             return response()->json($html);
         }
@@ -65,6 +81,9 @@ class PurchaseReportController extends Controller
 
     public function accessoriesStore(Request $request)
     {
+        if ($request->has('export') && $request->export === 'accessories-stock-excel') {
+            return $this->exportAccessoriesStockExcel($request);
+        }
         if ($request->ajax() && ($request->has('draw') || ($request->has('report_type') && !$request->has('fetch_report')))) {
             return $this->getReportJson($request, false);
         }
@@ -120,6 +139,10 @@ class PurchaseReportController extends Controller
 
     public function dhotiesStore(Request $request)
     {
+        if ($request->has('export') && $request->export === 'dhoties-stock-excel') {
+            return $this->exportDhotiesStockExcel($request);
+        }
+
         if ($request->ajax() && ($request->has('draw') || ($request->has('report_type') && !$request->has('fetch_report')))) {
             return $this->getReportJson($request, false, 7);
         }
@@ -770,7 +793,7 @@ class PurchaseReportController extends Controller
             'jce.item_id',
             'b.brand_name',
             'sp.name as plant_name'
-        )->get();
+        )->orderBy('jce.id', 'desc')->get();
 
         if ($jobCards->isEmpty()) {
             return [];
@@ -1160,7 +1183,7 @@ class PurchaseReportController extends Controller
             'jce.purchase_order_id',
             'jce.stock_entry_ids',
             'b.brand_name'
-        )->get();
+        )->orderBy('jce.id', 'desc')->get();
 
         if ($jobCards->isEmpty()) {
             return [];
@@ -2126,30 +2149,7 @@ class PurchaseReportController extends Controller
                 $totalRecords = count($consumptionData);
 
                 if (!empty($search)) {
-                    $searchLower = strtolower(trim($search));
-                    $consumptionData = array_filter($consumptionData, function($item) use ($searchLower) {
-                        $dtStr = $item['date'] ? date('d-M-Y', strtotime($item['date'])) : '';
-                        return (strpos(strtolower($item['job_card_no'] ?? ''), $searchLower) !== false)
-                            || (strpos(strtolower($item['brand'] ?? ''), $searchLower) !== false)
-                            || (strpos(strtolower($item['style'] ?? ''), $searchLower) !== false)
-                            || (strpos(strtolower($item['issue_plant'] ?? ''), $searchLower) !== false)
-                            || (strpos(strtolower($item['status'] ?? ''), $searchLower) !== false)
-                            || (strpos(strtolower($dtStr), $searchLower) !== false)
-                            || (strpos((string)($item['total_fabric'] ?? ''), $searchLower) !== false)
-                            || (strpos(number_format((float)($item['total_fabric'] ?? 0), 2), $searchLower) !== false)
-                            || (strpos((string)($item['wastage'] ?? ''), $searchLower) !== false)
-                            || (strpos(number_format((float)($item['wastage'] ?? 0), 2), $searchLower) !== false)
-                            || (strpos((string)($item['total_garments'] ?? ''), $searchLower) !== false)
-                            || (strpos(number_format((float)($item['total_garments'] ?? 0)), $searchLower) !== false)
-                            || (strpos((string)($item['issue_mtrs'] ?? ''), $searchLower) !== false)
-                            || (strpos(number_format((float)($item['issue_mtrs'] ?? 0), 2), $searchLower) !== false)
-                            || (strpos((string)($item['average'] ?? ''), $searchLower) !== false)
-                            || (strpos(number_format((float)($item['average'] ?? 0), 2), $searchLower) !== false)
-                            || (strpos((string)($item['cost_per_pc'] ?? ''), $searchLower) !== false)
-                            || (strpos(number_format((float)($item['cost_per_pc'] ?? 0), 2), $searchLower) !== false)
-                            || (strpos((string)($item['rm_cost_per_pc'] ?? ''), $searchLower) !== false)
-                            || (strpos(number_format((float)($item['rm_cost_per_pc'] ?? 0), 2), $searchLower) !== false);
-                    });
+                    $consumptionData = $this->filterFabricConsumptionRows($consumptionData, (string) $search);
                 }
 
                 $filteredRecords = count($consumptionData);
@@ -4377,6 +4377,185 @@ class PurchaseReportController extends Controller
         );
     }
 
+    public function exportAccessoriesStockExcel(Request $request)
+    {
+        return $this->exportGroupedRawStockExcel(
+            $request,
+            2,
+            'ACCESSORIES STOCK',
+            'ACCESSORIES',
+            'Accessories_Stock_'
+        );
+    }
+
+    public function exportDhotiesStockExcel(Request $request)
+    {
+        return $this->exportGroupedRawStockExcel(
+            $request,
+            7,
+            'DHOTIES STOCK',
+            'DHOTIES',
+            'Dhoties_Stock_'
+        );
+    }
+
+    /**
+     * Export 2-level grouped raw material stock (Brand header -> Raw Materials) to Excel.
+     */
+    private function exportGroupedRawStockExcel(
+        Request $request,
+        int $storeCategoryId,
+        string $reportTitle,
+        string $sheetTitle,
+        string $filePrefix
+    ) {
+        $brandId = $request->brand_id;
+        $supplierId = $request->supplier_id;
+        $search = trim((string) ($request->search ?? ''));
+        $fromDate = $request->from_date ? date('Y-m-d', strtotime(str_replace('/', '-', $request->from_date))) : null;
+        $toDate = $request->to_date ? date('Y-m-d 23:59:59', strtotime(str_replace('/', '-', $request->to_date))) : null;
+
+        $supplierNameExpr = 'COALESCE(sup.name, se_sup.name)';
+        $itemNameExpr = "COALESCE(NULLIF(TRIM(rm.name), ''), NULLIF(TRIM(itm.name), ''), NULLIF(TRIM(sei.finished_item_code), ''), 'N/A')";
+
+        $query = DB::table('stock_entry_items as sei')
+            ->leftJoin('brands as b', 'sei.brand_id', '=', 'b.id')
+            ->leftJoin('raw_materials as rm', 'sei.raw_material_id', '=', 'rm.id')
+            ->leftJoin('items as itm', 'sei.item_id', '=', 'itm.id')
+            ->leftJoin('grn_entry_items as gei', 'sei.grn_entry_item_id', '=', 'gei.id')
+            ->leftJoin('grn_entries as ge', 'gei.grn_entry_id', '=', 'ge.id')
+            ->leftJoin('suppliers as sup', 'ge.supplier_id', '=', 'sup.id')
+            ->leftJoin('stock_entries as se', 'sei.stock_entry_id', '=', 'se.id')
+            ->leftJoin('grn_entries as se_ge', 'se.grn_entry_id', '=', 'se_ge.id')
+            ->leftJoin('suppliers as se_sup', 'se_ge.supplier_id', '=', 'se_sup.id')
+            ->where('sei.stock_type', 'raw_material')
+            ->where('sei.store_category_id', $storeCategoryId)
+            ->whereNull('sei.deleted_at')
+            ->select(
+                DB::raw("COALESCE(b.brand_name, 'N/A') as brand_name"),
+                DB::raw("COALESCE(sei.raw_material_id, 0) as raw_material_id"),
+                DB::raw("{$itemNameExpr} as item_name"),
+                DB::raw('SUM(sei.qty_in - sei.qty_out) as net_qty')
+            );
+
+        if ($toDate) {
+            $query->where('sei.created_at', '<=', $toDate);
+        }
+        if ($brandId) {
+            $query->where('sei.brand_id', $brandId);
+        }
+        if ($supplierId) {
+            $query->where(function ($q) use ($supplierId) {
+                $q->where('ge.supplier_id', $supplierId)
+                  ->orWhere('se_ge.supplier_id', $supplierId);
+            });
+        }
+        if ($search !== '') {
+            $query->where(function ($q) use ($search, $supplierNameExpr, $itemNameExpr) {
+                $q->where('b.brand_name', 'like', "%{$search}%")
+                  ->orWhereRaw("{$itemNameExpr} LIKE ?", ["%{$search}%"])
+                  ->orWhereRaw("{$supplierNameExpr} LIKE ?", ["%{$search}%"]);
+            });
+        }
+
+        $rows = $query
+            ->groupBy(
+                'b.brand_name',
+                'sei.raw_material_id',
+                'rm.name',
+                'itm.name',
+                'sei.finished_item_code'
+            )
+            ->havingRaw('ROUND(SUM(sei.qty_in - sei.qty_out), 2) != 0')
+            ->orderBy('brand_name', 'asc')
+            ->orderBy('item_name', 'asc')
+            ->get();
+
+        $rawMaterialIds = $rows->pluck('raw_material_id')->filter(fn($id) => (int) $id > 0)->unique()->values()->toArray();
+        $avgCosts = [];
+        if (!empty($rawMaterialIds)) {
+            $costQuery = \App\Models\PurchaseInvoiceItem::whereIn('raw_material_id', $rawMaterialIds);
+            if ($request->to_date) {
+                $costQuery->whereHas('purchaseInvoice', function ($q) use ($request) {
+                    $q->whereDate('invoice_date', '<=', date('Y-m-d', strtotime(str_replace('/', '-', $request->to_date))));
+                });
+            }
+            $costItems = $costQuery->select(
+                'raw_material_id',
+                DB::raw('SUM(amount) as total_amount'),
+                DB::raw('SUM(quantity) as total_qty')
+            )->groupBy('raw_material_id')->get();
+
+            foreach ($costItems as $c) {
+                $avgCosts[$c->raw_material_id] = $c->total_qty > 0 ? (float) $c->total_amount / (float) $c->total_qty : 0.0;
+            }
+
+            $missingCostIds = array_values(array_filter($rawMaterialIds, fn($id) => ($avgCosts[$id] ?? 0.0) == 0.0));
+            if (!empty($missingCostIds)) {
+                $latestPrices = DB::table('stock_entry_items')
+                    ->whereIn('raw_material_id', $missingCostIds)
+                    ->where('price', '>', 0)
+                    ->whereNull('deleted_at')
+                    ->orderByDesc('id')
+                    ->get(['raw_material_id', 'price'])
+                    ->unique('raw_material_id');
+                foreach ($latestPrices as $lp) {
+                    $avgCosts[$lp->raw_material_id] = (float) $lp->price;
+                }
+            }
+        }
+
+        $groupedItems = [];
+        foreach ($rows as $row) {
+            $brandLabel = strtoupper(trim((string) $row->brand_name));
+            $itemLabel = strtoupper(trim((string) $row->item_name));
+            $rmId = (int) ($row->raw_material_id ?? 0);
+            $qty = floatval($row->net_qty ?? 0);
+            $rate = $avgCosts[$rmId] ?? 0.0;
+
+            if (!isset($groupedItems[$brandLabel][$itemLabel])) {
+                $groupedItems[$brandLabel][$itemLabel] = [
+                    'particulars' => $itemLabel,
+                    'qty' => 0.0,
+                    'value' => 0.0,
+                ];
+            }
+            $groupedItems[$brandLabel][$itemLabel]['qty'] += $qty;
+            $groupedItems[$brandLabel][$itemLabel]['value'] += ($qty * $rate);
+        }
+
+        $tree = [];
+        foreach ($groupedItems as $brandLabel => $itemsByName) {
+            $brandItems = array_values(array_filter($itemsByName, fn($it) => round($it['qty'], 2) != 0.0));
+            if (!empty($brandItems)) {
+                $tree[$brandLabel] = $brandItems;
+            }
+        }
+
+        $companyName = DB::table('settings')->value('company_name') ?: 'NACHIAS FASHION PRIVATE LIMITED';
+        $periodLabel = ($fromDate && $toDate)
+            ? date('d-m-Y', strtotime($fromDate)) . ' to ' . date('d-m-Y', strtotime($toDate))
+            : ($fromDate ? 'From ' . date('d-m-Y', strtotime($fromDate)) : ($toDate ? 'Up to ' . date('d-m-Y', strtotime($toDate)) : 'All Dates'));
+        $brandFilterLabel = $brandId ? (\App\Models\Brand::find($brandId)?->brand_name ?? 'Selected Brand') : 'All Brands';
+        $supplierFilterLabel = $supplierId ? (Supplier::find($supplierId)?->name ?? 'Selected Supplier') : 'All Suppliers';
+
+        $meta = [
+            'report_title' => $reportTitle,
+            'sheet_title' => $sheetTitle,
+            'qty_format' => '#,##0.00',
+            'two_level' => true,
+            'company_name' => $companyName,
+            'filter_summary' => "Period: {$periodLabel}  |  Brand: {$brandFilterLabel}  |  Supplier: {$supplierFilterLabel}",
+        ];
+
+        $fileName = $filePrefix . date('Ymd_His') . '.xlsx';
+
+        return \Maatwebsite\Excel\Facades\Excel::download(
+            new \App\Exports\FabricRawStockExport($tree, $meta),
+            $fileName
+        );
+    }
+
     public function exportFabricStockPdf(Request $request)
     {
         $search = trim((string) ($request->search ?? ''));
@@ -4507,6 +4686,88 @@ class PurchaseReportController extends Controller
         ])->setPaper('a4', 'landscape');
 
         return $pdf->download('Fabric_Stock_Report_' . date('Ymd_His') . '.pdf');
+    }
+
+    /**
+     * Filter fabric consumption rows by search text (shared between DataTable and PDF export).
+     */
+    private function filterFabricConsumptionRows(array $consumptionData, string $search): array
+    {
+        $searchLower = strtolower(trim($search));
+        if ($searchLower === '') {
+            return $consumptionData;
+        }
+
+        return array_values(array_filter($consumptionData, function ($item) use ($searchLower) {
+            $dtStr = !empty($item['date']) ? date('d-M-Y', strtotime($item['date'])) : '';
+            return strpos(strtolower((string) ($item['job_card_no'] ?? '')), $searchLower) !== false
+                || strpos(strtolower((string) ($item['brand'] ?? '')), $searchLower) !== false
+                || strpos(strtolower((string) ($item['style'] ?? '')), $searchLower) !== false
+                || strpos(strtolower((string) ($item['issue_plant'] ?? '')), $searchLower) !== false
+                || strpos(strtolower((string) ($item['status'] ?? '')), $searchLower) !== false
+                || strpos(strtolower($dtStr), $searchLower) !== false
+                || strpos((string) ($item['total_fabric'] ?? ''), $searchLower) !== false
+                || strpos(number_format((float) ($item['total_fabric'] ?? 0), 2), $searchLower) !== false
+                || strpos((string) ($item['wastage'] ?? ''), $searchLower) !== false
+                || strpos(number_format((float) ($item['wastage'] ?? 0), 2), $searchLower) !== false
+                || strpos((string) ($item['total_garments'] ?? ''), $searchLower) !== false
+                || strpos(number_format((float) ($item['total_garments'] ?? 0)), $searchLower) !== false
+                || strpos((string) ($item['issue_mtrs'] ?? ''), $searchLower) !== false
+                || strpos(number_format((float) ($item['issue_mtrs'] ?? 0), 2), $searchLower) !== false
+                || strpos((string) ($item['average'] ?? ''), $searchLower) !== false
+                || strpos(number_format((float) ($item['average'] ?? 0), 2), $searchLower) !== false
+                || strpos((string) ($item['cost_per_pc'] ?? ''), $searchLower) !== false
+                || strpos(number_format((float) ($item['cost_per_pc'] ?? 0), 2), $searchLower) !== false
+                || strpos((string) ($item['rm_cost_per_pc'] ?? ''), $searchLower) !== false
+                || strpos(number_format((float) ($item['rm_cost_per_pc'] ?? 0), 2), $searchLower) !== false;
+        }));
+    }
+
+    /**
+     * Export Fabric Average Consumption report as a formatted A4 Landscape PDF.
+     */
+    public function exportFabricConsumptionPdf(Request $request)
+    {
+        @ini_set('memory_limit', '512M');
+        @set_time_limit(180);
+
+        $search = trim((string) ($request->search ?? ''));
+        $consumptionData = $this->getConsumptionData($request);
+        if ($search !== '') {
+            $consumptionData = $this->filterFabricConsumptionRows($consumptionData, $search);
+        }
+
+        $coll = collect($consumptionData);
+        $totals = [
+            'total_fabric' => number_format((float) $coll->sum('total_fabric'), 2),
+            'total_wastage' => number_format((float) $coll->sum('wastage'), 2),
+            'total_garments' => number_format((float) $coll->sum('total_garments')),
+            'total_issue_mtrs' => number_format((float) $coll->sum('issue_mtrs'), 2),
+        ];
+
+        $fromDate = $request->from_date ? date('d-m-Y', strtotime(str_replace('/', '-', $request->from_date))) : null;
+        $toDate = $request->to_date ? date('d-m-Y', strtotime(str_replace('/', '-', $request->to_date))) : null;
+        $periodLabel = ($fromDate && $toDate)
+            ? "{$fromDate} to {$toDate}"
+            : ($fromDate ? "From {$fromDate}" : ($toDate ? "Up to {$toDate}" : 'All Dates'));
+        $brandLabel = $request->brand_id ? (\App\Models\Brand::find($request->brand_id)?->brand_name ?? 'Selected Brand') : 'All Brands';
+        $supplierLabel = $request->supplier_id ? (Supplier::find($request->supplier_id)?->name ?? 'Selected Supplier') : 'All Suppliers';
+        $companyName = DB::table('settings')->value('company_name') ?: 'NACHIAS FASHION PRIVATE LIMITED';
+
+        $meta = [
+            'company_name' => $companyName,
+            'filter_summary' => "Period: {$periodLabel}  |  Brand: {$brandLabel}  |  Supplier: {$supplierLabel}"
+                . ($search !== '' ? "  |  Search: {$search}" : ''),
+            'generated_at' => date('d-m-Y h:i A'),
+        ];
+
+        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('reports.purchase_reports.fabric_consumption_pdf', [
+            'rows' => $consumptionData,
+            'totals' => $totals,
+            'meta' => $meta,
+        ])->setPaper('a4', 'landscape');
+
+        return $pdf->download('Average_Consumption_Report_' . date('Ymd_His') . '.pdf');
     }
 }
 
