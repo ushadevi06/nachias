@@ -34,6 +34,105 @@
         max-height: 60vh;
         overflow: auto;
     }
+
+    /* Responsive polish for Stock Report tables */
+    .datatables-stock td.dtr-control,
+    #accBrandItemsTable td.dtr-control,
+    #stockDrilldownTable td.dtr-control,
+    #accDrilldownTable td.dtr-control {
+        cursor: pointer;
+    }
+
+    #stockDrilldownTable tfoot td {
+        white-space: nowrap;
+    }
+
+    #stockDrilldownTable,
+    #accDrilldownTable {
+        width: 100% !important;
+    }
+
+    table.dataTable > tbody > tr.child > td.child {
+        padding: 0.6rem 1rem !important;
+        white-space: normal !important;
+        background-color: #fafbfc;
+    }
+
+    table.dataTable > tbody > tr.child ul.dtr-details {
+        display: block;
+        width: 100%;
+        max-width: 100%;
+        box-sizing: border-box;
+        padding: 0;
+        margin: 0;
+    }
+
+    table.dataTable > tbody > tr.child ul.dtr-details > li {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 16px;
+        padding: 0.4rem 0;
+        border-bottom: 1px dashed #e2e8f0;
+        font-size: 0.8rem;
+        white-space: normal;
+        word-break: break-word;
+    }
+
+    table.dataTable > tbody > tr.child ul.dtr-details > li .dtr-title {
+        flex: 0 0 auto;
+        font-weight: 700;
+        color: #475569;
+    }
+
+    table.dataTable > tbody > tr.child ul.dtr-details > li .dtr-data {
+        flex: 1 1 auto;
+        text-align: right;
+        white-space: normal;
+        word-break: break-word;
+        overflow-wrap: anywhere;
+    }
+
+    table.dataTable > tbody > tr.child ul.dtr-details > li:last-child {
+        border-bottom: none;
+    }
+
+    @media (max-width: 991.98px) {
+        .datatables-stock th,
+        .datatables-stock td,
+        #accBrandItemsTable th,
+        #accBrandItemsTable td {
+            font-size: 0.78rem !important;
+            padding: 0.45rem 0.5rem !important;
+        }
+
+        .datatables-stock th:nth-child(2),
+        .datatables-stock td:nth-child(2),
+        #accBrandItemsTable th:nth-child(2),
+        #accBrandItemsTable td:nth-child(2) {
+            white-space: normal;
+            word-break: break-word;
+            min-width: 140px;
+        }
+    }
+
+    @media (max-width: 767.98px) {
+        .datatables-stock_wrapper .dataTables_filter,
+        #accBrandItemsTable_wrapper .dataTables_filter,
+        .datatables-stock_wrapper .dataTables_length,
+        #accBrandItemsTable_wrapper .dataTables_length {
+            text-align: left !important;
+            justify-content: flex-start !important;
+            margin-bottom: 0.5rem;
+        }
+
+        .datatables-stock_wrapper .dataTables_filter input,
+        #accBrandItemsTable_wrapper .dataTables_filter input {
+            width: 100% !important;
+            margin-left: 0 !important;
+            margin-top: 0.25rem;
+        }
+    }
 </style>
 
 <!-- Breadcrumb Bar for Drilldown -->
@@ -188,21 +287,30 @@
                         </tr>
                     </thead>
                     <tbody></tbody>
-                    <tfoot>
-                        <tr class="fw-bold" style="background: #f1f5f9;">
-                            <td colspan="8" class="text-end">TOTAL</td>
-                            <td id="footer-drill-opening-qty" class="text-end">0.00</td>
-                            <td id="footer-drill-opening-val" class="text-end">₹ 0.00</td>
-                            <td id="footer-drill-inward-qty" class="text-end text-success">0.00</td>
-                            <td id="footer-drill-inward-val" class="text-end text-success">₹ 0.00</td>
-                            <td colspan="3"></td>
-                            <td id="footer-drill-outward-qty" class="text-end text-danger">0.00</td>
-                            <td id="footer-drill-outward-val" class="text-end text-danger">₹ 0.00</td>
-                            <td id="footer-drill-closing-qty" class="text-end fw-bold">0.00</td>
-                            <td id="footer-drill-closing-val" class="text-end fw-bold text-primary">₹ 0.00</td>
-                        </tr>
-                    </tfoot>
                 </table>
+            </div>
+            <!-- Responsive Totals Summary Bar (never misaligns when columns collapse) -->
+            <div class="row g-2 mt-2 p-2 rounded border" style="background: #f1f5f9;">
+                <div class="col-6 col-md-3">
+                    <div class="text-muted small fw-semibold">OPENING TOTAL</div>
+                    <div class="fw-bold text-dark"><span id="footer-drill-opening-qty">0.00</span></div>
+                    <div class="small text-secondary text-nowrap" id="footer-drill-opening-val">₹ 0.00</div>
+                </div>
+                <div class="col-6 col-md-3">
+                    <div class="text-muted small fw-semibold">INWARD TOTAL</div>
+                    <div class="fw-bold text-success"><span id="footer-drill-inward-qty">0.00</span></div>
+                    <div class="small text-success text-nowrap" id="footer-drill-inward-val">₹ 0.00</div>
+                </div>
+                <div class="col-6 col-md-3">
+                    <div class="text-muted small fw-semibold">OUTWARD TOTAL</div>
+                    <div class="fw-bold text-danger"><span id="footer-drill-outward-qty">0.00</span></div>
+                    <div class="small text-danger text-nowrap" id="footer-drill-outward-val">₹ 0.00</div>
+                </div>
+                <div class="col-6 col-md-3">
+                    <div class="text-muted small fw-semibold">CLOSING TOTAL</div>
+                    <div class="fw-bold text-dark"><span id="footer-drill-closing-qty">0.00</span></div>
+                    <div class="small fw-bold text-primary text-nowrap" id="footer-drill-closing-val">₹ 0.00</div>
+                </div>
             </div>
         </div>
     </div>
@@ -273,23 +381,30 @@
                         </tr>
                     </thead>
                     <tbody></tbody>
-                    <tfoot>
-                        <tr class="fw-bold" style="background: #f1f5f9;">
-                            <td colspan="4" class="text-end">TOTAL</td>
-                            <td id="acc-drill-opening-qty" class="text-end">0.00</td>
-                            <td id="acc-drill-opening-val" class="text-end">₹ 0.00</td>
-                            <td colspan="2"></td>
-                            <td id="acc-drill-inward-qty" class="text-end text-success">0.00</td>
-                            <td id="acc-drill-inward-val" class="text-end text-success">₹ 0.00</td>
-                            <td colspan="3"></td>
-                            <td id="acc-drill-outward-qty" class="text-end text-danger">0.00</td>
-                            <td id="acc-drill-outward-val" class="text-end text-danger">₹ 0.00</td>
-                            <td id="acc-drill-closing-stock" class="text-end fw-bold">0.00</td>
-                            <td id="acc-drill-total-val" class="text-end fw-bold text-primary">₹ 0.00</td>
-                            <td colspan="7"></td>
-                        </tr>
-                    </tfoot>
                 </table>
+            </div>
+            <!-- Responsive Totals Summary Bar (never misaligns when columns collapse) -->
+            <div class="row g-2 mt-2 p-2 rounded border" style="background: #f1f5f9;">
+                <div class="col-6 col-md-3">
+                    <div class="text-muted small fw-semibold">OPENING TOTAL</div>
+                    <div class="fw-bold text-dark"><span id="acc-drill-opening-qty">0.00</span></div>
+                    <div class="small text-secondary text-nowrap" id="acc-drill-opening-val">₹ 0.00</div>
+                </div>
+                <div class="col-6 col-md-3">
+                    <div class="text-muted small fw-semibold">INWARD TOTAL</div>
+                    <div class="fw-bold text-success"><span id="acc-drill-inward-qty">0.00</span></div>
+                    <div class="small text-success text-nowrap" id="acc-drill-inward-val">₹ 0.00</div>
+                </div>
+                <div class="col-6 col-md-3">
+                    <div class="text-muted small fw-semibold">OUTWARD TOTAL</div>
+                    <div class="fw-bold text-danger"><span id="acc-drill-outward-qty">0.00</span></div>
+                    <div class="small text-danger text-nowrap" id="acc-drill-outward-val">₹ 0.00</div>
+                </div>
+                <div class="col-6 col-md-3">
+                    <div class="text-muted small fw-semibold">CLOSING TOTAL</div>
+                    <div class="fw-bold text-dark"><span id="acc-drill-closing-stock">0.00</span></div>
+                    <div class="small fw-bold text-primary text-nowrap" id="acc-drill-total-val">₹ 0.00</div>
+                </div>
             </div>
         </div>
     </div>
@@ -397,15 +512,16 @@
                 const dtBrandItems = $('#accBrandItemsTable').DataTable({
                     data: items,
                     autoWidth: false,
+                    responsive: true,
                     search: { smart: false },
                     columns: [
-                        { data: 'DT_RowIndex', orderable: false, searchable: false, className: 'text-center' },
-                        { data: 'item_name', className: 'text-start ps-3 fw-semibold' },
+                        { data: 'DT_RowIndex', orderable: false, searchable: false, className: 'text-center', responsivePriority: 4 },
+                        { data: 'item_name', className: 'text-start ps-3 fw-semibold', responsivePriority: 1 },
                         { data: 'opening', className: 'text-end' },
                         { data: 'inward', className: 'text-end text-success fw-semibold' },
                         { data: 'outward', className: 'text-end text-danger fw-semibold' },
-                        { data: 'closing', className: 'text-end fw-bold' },
-                        { data: 'closing_cost', className: 'text-end fw-bold text-primary' }
+                        { data: 'closing', className: 'text-end fw-bold', responsivePriority: 2 },
+                        { data: 'closing_cost', className: 'text-end fw-bold text-primary', responsivePriority: 3 }
                     ],
                     dom: '<"row p-3 align-items-center"<"col-sm-12 col-md-6"l><"col-sm-12 col-md-6 d-flex justify-content-end"f>>t<"row p-3 align-items-center"<"col-sm-12 col-md-6"i><"col-sm-12 col-md-6 d-flex justify-content-end"p>>',
                     pageLength: 10,
@@ -418,7 +534,7 @@
                 });
 
                 $('#accBrandItemsTable tbody').off('click', 'tr').on('click', 'tr', function(e) {
-                    if ($(e.target).is('a, button, input')) return;
+                    if ($(e.target).is('a, button, input') || $(e.target).closest('td.dtr-control, tr.child').length) return;
                     var row = dtBrandItems.row($(this));
                     if (!row || !row.data()) return;
                     var data = row.data();
@@ -534,9 +650,7 @@
             destroy: true,
             processing: true,
             autoWidth: false,
-            scrollX: true,
-            scrollY: '65vh',
-            scrollCollapse: true,
+            responsive: true,
             search: { smart: false },
             ajax: {
                 url: window.location.pathname,
@@ -568,25 +682,25 @@
                 }
             },
             columns: [
-                { data: 'sno', className: 'text-center' },
-                { data: 'width', className: 'text-center fw-semibold' },
-                { data: 'location', className: 'text-center fw-bold text-primary' },
-                { data: 'art_no', className: 'fw-bold text-dark' },
+                { data: 'sno', className: 'text-center', responsivePriority: 9 },
+                { data: 'width', className: 'text-center fw-semibold', responsivePriority: 7 },
+                { data: 'location', className: 'text-center fw-bold text-primary', responsivePriority: 8 },
+                { data: 'art_no', className: 'fw-bold text-dark', responsivePriority: 1 },
                 { data: 'uom', className: 'text-center' },
                 { data: 'inward_date', className: 'text-center' },
                 { data: 'doc_type' },
                 { data: 'doc_number', className: 'fw-semibold' },
-                { data: 'opening_qty', className: 'text-end' },
-                { data: 'opening_value', className: 'text-end' },
-                { data: 'inward_qty', className: 'text-end text-success fw-semibold' },
-                { data: 'inward_value', className: 'text-end text-success fw-semibold' },
+                { data: 'opening_qty', className: 'text-end', responsivePriority: 4 },
+                { data: 'opening_value', className: 'text-end text-nowrap' },
+                { data: 'inward_qty', className: 'text-end text-success fw-semibold', responsivePriority: 5 },
+                { data: 'inward_value', className: 'text-end text-success fw-semibold text-nowrap' },
                 { data: 'outward_doc_type' },
                 { data: 'outward_doc_number', className: 'fw-semibold text-danger text-nowrap' },
                 { data: 'outward_date', className: 'text-center' },
-                { data: 'outward_qty', className: 'text-end text-danger fw-semibold' },
-                { data: 'outward_value', className: 'text-end text-danger fw-semibold' },
-                { data: 'closing_qty', className: 'text-end fw-bold' },
-                { data: 'closing_value', className: 'text-end fw-bold text-primary' }
+                { data: 'outward_qty', className: 'text-end text-danger fw-semibold', responsivePriority: 6 },
+                { data: 'outward_value', className: 'text-end text-danger fw-semibold text-nowrap' },
+                { data: 'closing_qty', className: 'text-end fw-bold', responsivePriority: 2 },
+                { data: 'closing_value', className: 'text-end fw-bold text-primary text-nowrap', responsivePriority: 3 }
             ],
             dom: '<"row mb-3 align-items-center"<"col-sm-12 col-md-6"l><"col-sm-12 col-md-6 d-flex justify-content-end"f>>t<"row mt-3 align-items-center"<"col-sm-12 col-md-6"i><"col-sm-12 col-md-6 d-flex justify-content-end"p>>',
             pageLength: 10,
@@ -651,25 +765,26 @@
                 $('#accDrilldownTable').DataTable({
                     data: items,
                     autoWidth: false,
+                    responsive: true,
                     search: { smart: false },
                     columns: [
-                        { data: 'sno', className: 'text-center' },
-                        { data: 'description', className: 'fw-bold text-dark' },
-                        { data: 'uom', className: 'text-center' },
-                        { data: 'rate', className: 'text-end' },
-                        { data: 'opening_qty', className: 'text-end' },
-                        { data: 'opening_value', className: 'text-end' },
+                        { data: 'sno', className: 'text-center', responsivePriority: 9 },
+                        { data: 'description', className: 'fw-bold text-dark', responsivePriority: 1 },
+                        { data: 'uom', className: 'text-center', responsivePriority: 7 },
+                        { data: 'rate', className: 'text-end text-nowrap', responsivePriority: 8 },
+                        { data: 'opening_qty', className: 'text-end', responsivePriority: 4 },
+                        { data: 'opening_value', className: 'text-end text-nowrap' },
                         { data: 'doc_number', className: 'text-center fw-semibold' },
                         { data: 'inward_date', className: 'text-center' },
-                        { data: 'inward_qty', className: 'text-end text-success fw-semibold' },
-                        { data: 'inward_value', className: 'text-end text-success fw-semibold' },
+                        { data: 'inward_qty', className: 'text-end text-success fw-semibold', responsivePriority: 5 },
+                        { data: 'inward_value', className: 'text-end text-success fw-semibold text-nowrap' },
                         { data: 'outward_doc_type', className: 'text-center' },
                         { data: 'outward_doc_number', className: 'text-center fw-semibold text-danger' },
                         { data: 'outward_date', className: 'text-center' },
-                        { data: 'outward_qty', className: 'text-end text-danger fw-semibold' },
-                        { data: 'outward_value', className: 'text-end text-danger fw-semibold' },
-                        { data: 'closing_stock', className: 'text-end fw-bold' },
-                        { data: 'total_value', className: 'text-end fw-bold text-primary' },
+                        { data: 'outward_qty', className: 'text-end text-danger fw-semibold', responsivePriority: 6 },
+                        { data: 'outward_value', className: 'text-end text-danger fw-semibold text-nowrap' },
+                        { data: 'closing_stock', className: 'text-end fw-bold', responsivePriority: 2 },
+                        { data: 'total_value', className: 'text-end fw-bold text-primary text-nowrap', responsivePriority: 3 },
                         { data: 'delivery_days', className: 'text-center' },
                         { data: 'min_stock', className: 'text-end' },
                         { data: 'diff', className: 'text-center' },
@@ -678,7 +793,7 @@
                         { data: 'order_info' },
                         { data: 'delivery_date', className: 'text-center' }
                     ],
-                    dom: '<"row mb-3 align-items-center"<"col-sm-12 col-md-6"l><"col-sm-12 col-md-6 d-flex justify-content-end"f>><"acc-drill-scroll"t><"row mt-3 align-items-center"<"col-sm-12 col-md-6"i><"col-sm-12 col-md-6 d-flex justify-content-end"p>>',
+                    dom: '<"row mb-3 align-items-center"<"col-sm-12 col-md-6"l><"col-sm-12 col-md-6 d-flex justify-content-end"f>>t<"row mt-3 align-items-center"<"col-sm-12 col-md-6"i><"col-sm-12 col-md-6 d-flex justify-content-end"p>>',
                     pageLength: 10,
                     bLengthChange: true,
                     bFilter: true,
@@ -704,9 +819,9 @@
 
         const isFabric = {{ $isFabric ? 'true' : 'false' }};
         const columns = isFabric ? [
-            { data: 'DT_RowIndex', orderable: false, searchable: false, className: 'text-center' },
-            { data: 'brand', className: 'text-start ps-3 fw-bold' },
-            { data: 'width', className: 'text-center' },
+            { data: 'DT_RowIndex', orderable: false, searchable: false, className: 'text-center', responsivePriority: 5 },
+            { data: 'brand', className: 'text-start ps-3 fw-bold', responsivePriority: 1 },
+            { data: 'width', className: 'text-center', responsivePriority: 4 },
             {
                 data: 'opening',
                 className: 'text-end',
@@ -727,6 +842,7 @@
             {
                 data: 'closing',
                 className: 'text-end',
+                responsivePriority: 2,
                 render: function(data, type, row) {
                     if (type !== 'display') return data;
                     if (!row.closing_styles || !row.closing_styles.length) return '<div class="fw-bold text-dark">' + data + '</div>';
@@ -739,23 +855,24 @@
                     return '<div class="fw-bold text-dark">' + data + '</div>' + lines;
                 }
             },
-            { data: 'closing_value', className: 'text-end fw-bold text-primary' },
+            { data: 'closing_value', className: 'text-end fw-bold text-primary', responsivePriority: 3 },
             { data: 'average', className: 'text-center' },
             { data: 'avg_shirts', className: 'text-end fw-semibold' }
         ] : [
-            { data: 'DT_RowIndex', orderable: false, searchable: false, className: 'text-center' },
-            { data: 'brand', className: 'text-start ps-3 fw-bold' },
+            { data: 'DT_RowIndex', orderable: false, searchable: false, className: 'text-center', responsivePriority: 4 },
+            { data: 'brand', className: 'text-start ps-3 fw-bold', responsivePriority: 1 },
             { data: 'opening', className: 'text-end' },
             { data: 'inward', className: 'text-end text-success fw-semibold' },
             { data: 'outward', className: 'text-end text-danger fw-semibold' },
-            { data: 'closing', className: 'text-end fw-bold' },
-            { data: 'closing_cost', className: 'text-end fw-bold text-primary' }
+            { data: 'closing', className: 'text-end fw-bold', responsivePriority: 2 },
+            { data: 'closing_cost', className: 'text-end fw-bold text-primary', responsivePriority: 3 }
         ];
 
         const dt = $table.DataTable({
             destroy: true,
             processing: true,
             serverSide: true,
+            responsive: true,
             pageLength: 10,
             bLengthChange: true,
             bFilter: true,
@@ -841,7 +958,7 @@
 
         if (isFabric) {
             $table.find('tbody').off('click', 'tr').on('click', 'tr', function(e) {
-                if ($(e.target).is('a, button, input')) return;
+                if ($(e.target).is('a, button, input') || $(e.target).closest('td.dtr-control, tr.child').length) return;
 
                 var tr = $(this);
                 var row = dt.row(tr);
@@ -852,7 +969,7 @@
             });
         } else {
             $table.find('tbody').off('click', 'tr').on('click', 'tr', function(e) {
-                if ($(e.target).is('a, button, input')) return;
+                if ($(e.target).is('a, button, input') || $(e.target).closest('td.dtr-control, tr.child').length) return;
 
                 var tr = $(this);
                 var row = dt.row(tr);
