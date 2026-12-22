@@ -333,6 +333,7 @@ class PurchaseReportController extends Controller
             $dnQuery = DB::table('debit_note_items as dni')
                 ->join('debit_notes as dn', 'dni.debit_note_id', '=', 'dn.id')
                 ->whereIn('dni.stock_entry_item_id', $idChunk)
+                ->whereNull('dni.deleted_at')
                 ->whereNull('dn.deleted_at')
                 ->where('dn.status', '!=', 'Cancelled');
             $whereDate($dnQuery, 'DATE(COALESCE(dn.debit_note_date, dni.created_at))');
@@ -1013,50 +1014,40 @@ class PurchaseReportController extends Controller
                     return true;
                 });
 
-                $totalCost = 0.0;
-                if ($fabricIssueItems->isNotEmpty()) {
-                    $groupedByArt = $fabricIssueItems->groupBy(function ($it) use ($fdArtMap) {
-                        return $fdArtMap[$it->job_card_article_matrix_id] ?? trim((string) ($it->rm_code ?? 'N/A'));
-                    });
+                $accIssueItems = $jcIssueItems->filter(function ($it) {
+                    $hasNonFabricCat = ($it->rm_cat_id && (int) $it->rm_cat_id !== 1)
+                        || ($it->sei_cat_id && (int) $it->sei_cat_id !== 1);
+                    $notFabricRm = !$it->rm_cat_id || (int) $it->rm_cat_id !== 1;
+                    $notFabricSei = !$it->sei_cat_id || (int) $it->sei_cat_id !== 1;
+                    return $hasNonFabricCat && $notFabricRm && $notFabricSei;
+                });
 
-                    $jcSeIds = $parseSeIds($jc->stock_entry_ids);
-
-                    foreach ($groupedByArt as $artNo => $items) {
-                        $seiPrices = $items->pluck('sei_price')->filter(fn($p) => $p !== null && $p > 0);
-                        $finalPrice = $seiPrices->isNotEmpty()
-                            ? floatval($seiPrices->avg())
-                            : floatval($items->avg('unit_price'));
-
-                        if ($finalPrice <= 0 && !empty($jcSeIds)) {
-                            foreach ($jcSeIds as $seId) {
-                                $key = $seId . '::' . $artNo;
-                                if ($sePricesBySeArt->has($key)) {
-                                    $finalPrice = floatval($sePricesBySeArt->get($key)->first()->price);
-                                    break;
-                                }
-                            }
-                        }
-
-                        if ($finalPrice <= 0 && $jc->purchase_order_id) {
-                            $key = $jc->purchase_order_id . '::' . $artNo;
-                            if ($poPricesByPoArt->has($key)) {
-                                $finalPrice = floatval($poPricesByPoArt->get($key)->first()->price);
-                            }
-                        }
-
-                        $producedQty = ($artTotalMap[$artNo] ?? 0) > 0
-                            ? floatval($artTotalMap[$artNo])
-                            : ($garments > 0 ? $garments : floatval($items->max('produced_qty')));
-
-                        $qtyUsed = floatval($items->sum('qty_used'));
-                        $qtyWastage = floatval($items->sum('qty_wastage'));
-                        $qtyPerPc = $producedQty > 0 ? ($qtyUsed + $qtyWastage) / $producedQty : 0;
-                        $artCostPerPc = round($qtyPerPc * $finalPrice, 2);
-                        $totalCost += $artCostPerPc * $producedQty;
-                    }
-                }
+                $jcSeIds = $parseSeIds($jc->stock_entry_ids);
+                $totalCost = $this->computeIssueItemsCost(
+                    $fabricIssueItems,
+                    $fdArtMap,
+                    $artTotalMap,
+                    $garments,
+                    $jcSeIds,
+                    $sePricesBySeArt,
+                    $poPricesByPoArt,
+                    $jc->purchase_order_id ? (int) $jc->purchase_order_id : null,
+                    true
+                );
+                $rmTotalCost = $this->computeIssueItemsCost(
+                    $accIssueItems,
+                    $fdArtMap,
+                    $artTotalMap,
+                    $garments,
+                    $jcSeIds,
+                    $sePricesBySeArt,
+                    $poPricesByPoArt,
+                    $jc->purchase_order_id ? (int) $jc->purchase_order_id : null,
+                    false
+                );
 
                 $costPerPc = round($totalCost / $garments, 2);
+                $rmCostPerPc = round($rmTotalCost / $garments, 2);
 
                 $consumptionData[] = [
                     'date' => $jc->job_card_date,
@@ -1070,12 +1061,73 @@ class PurchaseReportController extends Controller
                     'issue_plant' => $jc->plant_name ?: 'N/A',
                     'average' => $average,
                     'cost_per_pc' => $costPerPc,
+                    'rm_cost_per_pc' => $rmCostPerPc,
                     'status' => $jc->status,
                 ];
             }
         }
 
         return $consumptionData;
+    }
+
+    /**
+     * Compute total consumption cost across grouped issue items for a job card.
+     */
+    private function computeIssueItemsCost(
+        $issueItems,
+        array $fdArtMap,
+        array $artTotalMap,
+        float $garments,
+        array $jcSeIds,
+        $sePricesBySeArt,
+        $poPricesByPoArt,
+        ?int $purchaseOrderId,
+        bool $includeWastage = false
+    ): float {
+        if (!$issueItems || $issueItems->isEmpty()) {
+            return 0.0;
+        }
+
+        $groupedByArt = $issueItems->groupBy(function ($it) use ($fdArtMap) {
+            return $fdArtMap[$it->job_card_article_matrix_id] ?? trim((string) ($it->rm_code ?? 'N/A'));
+        });
+
+        $totalCost = 0.0;
+        foreach ($groupedByArt as $artNo => $items) {
+            $seiPrices = $items->pluck('sei_price')->filter(fn($p) => $p !== null && $p > 0);
+            $finalPrice = $seiPrices->isNotEmpty()
+                ? floatval($seiPrices->avg())
+                : floatval($items->avg('unit_price'));
+
+            if ($finalPrice <= 0 && !empty($jcSeIds)) {
+                foreach ($jcSeIds as $seId) {
+                    $key = $seId . '::' . $artNo;
+                    if ($sePricesBySeArt->has($key)) {
+                        $finalPrice = floatval($sePricesBySeArt->get($key)->first()->price);
+                        break;
+                    }
+                }
+            }
+
+            if ($finalPrice <= 0 && $purchaseOrderId) {
+                $key = $purchaseOrderId . '::' . $artNo;
+                if ($poPricesByPoArt->has($key)) {
+                    $finalPrice = floatval($poPricesByPoArt->get($key)->first()->price);
+                }
+            }
+
+            $producedQty = ($artTotalMap[$artNo] ?? 0) > 0
+                ? floatval($artTotalMap[$artNo])
+                : ($garments > 0 ? $garments : floatval($items->max('produced_qty')));
+
+            $qtyUsed = floatval($items->sum('qty_used'));
+            $qtyWastage = $includeWastage ? floatval($items->sum('qty_wastage')) : 0.0;
+            $qtyPerPc = $producedQty > 0 ? ($qtyUsed + $qtyWastage) / $producedQty : 0;
+            $artCostPerPc = round($qtyPerPc * $finalPrice, 2);
+            $totalCost += $artCostPerPc * $producedQty;
+        }
+
+        return $totalCost;
     }
 
     /**
@@ -1236,48 +1288,19 @@ class PurchaseReportController extends Controller
                 }
             }
 
-            $groupedByArt = $accIssueItems->groupBy(function ($it) use ($fdArtMap) {
-                return $fdArtMap[$it->job_card_article_matrix_id] ?? trim((string) ($it->rm_code ?? 'N/A'));
-            });
-
             $jcSeIds = $parseSeIds($jc->stock_entry_ids);
-            $totalQtyUsed = 0.0;
-            $totalCost = 0.0;
-
-            foreach ($groupedByArt as $artNo => $items) {
-                $seiPrices = $items->pluck('sei_price')->filter(fn($p) => $p !== null && $p > 0);
-                $finalPrice = $seiPrices->isNotEmpty()
-                    ? floatval($seiPrices->avg())
-                    : floatval($items->avg('unit_price'));
-
-                if ($finalPrice <= 0 && !empty($jcSeIds)) {
-                    foreach ($jcSeIds as $seId) {
-                        $key = $seId . '::' . $artNo;
-                        if ($sePricesBySeArt->has($key)) {
-                            $finalPrice = floatval($sePricesBySeArt->get($key)->first()->price);
-                            break;
-                        }
-                    }
-                }
-
-                if ($finalPrice <= 0 && $jc->purchase_order_id) {
-                    $key = $jc->purchase_order_id . '::' . $artNo;
-                    if ($poPricesByPoArt->has($key)) {
-                        $finalPrice = floatval($poPricesByPoArt->get($key)->first()->price);
-                    }
-                }
-
-                $producedQty = ($artTotalMap[$artNo] ?? 0) > 0
-                    ? floatval($artTotalMap[$artNo])
-                    : ($garments > 0 ? $garments : floatval($items->max('produced_qty')));
-
-                $qtyUsed = floatval($items->sum('qty_used'));
-                $qtyPerPc = $producedQty > 0 ? ($qtyUsed / $producedQty) : 0;
-                $artCostPerPc = round($qtyPerPc * $finalPrice, 2);
-
-                $totalQtyUsed += $qtyUsed;
-                $totalCost += $artCostPerPc * $producedQty;
-            }
+            $totalQtyUsed = floatval($accIssueItems->sum('qty_used'));
+            $totalCost = $this->computeIssueItemsCost(
+                $accIssueItems,
+                $fdArtMap,
+                $artTotalMap,
+                $garments,
+                $jcSeIds,
+                $sePricesBySeArt,
+                $poPricesByPoArt,
+                $jc->purchase_order_id ? (int) $jc->purchase_order_id : null,
+                false
+            );
 
             if ($totalQtyUsed > 0) {
                 $consumptionData[] = [
@@ -2123,7 +2146,9 @@ class PurchaseReportController extends Controller
                             || (strpos((string)($item['average'] ?? ''), $searchLower) !== false)
                             || (strpos(number_format((float)($item['average'] ?? 0), 2), $searchLower) !== false)
                             || (strpos((string)($item['cost_per_pc'] ?? ''), $searchLower) !== false)
-                            || (strpos(number_format((float)($item['cost_per_pc'] ?? 0), 2), $searchLower) !== false);
+                            || (strpos(number_format((float)($item['cost_per_pc'] ?? 0), 2), $searchLower) !== false)
+                            || (strpos((string)($item['rm_cost_per_pc'] ?? ''), $searchLower) !== false)
+                            || (strpos(number_format((float)($item['rm_cost_per_pc'] ?? 0), 2), $searchLower) !== false);
                     });
                 }
 
@@ -2156,6 +2181,7 @@ class PurchaseReportController extends Controller
                         'issue_plant' => $row['issue_plant'],
                         'average' => number_format($row['average'], 2),
                         'cost_per_pc' => number_format($row['cost_per_pc'], 2),
+                        'rm_cost_per_pc' => number_format($row['rm_cost_per_pc'] ?? 0, 2),
                         'status' => $statusBadge,
                     ];
                 }
@@ -3353,6 +3379,7 @@ class PurchaseReportController extends Controller
             $dnOutwardsByStockItem = DB::table('debit_note_items as dni')
                 ->join('debit_notes as dn', 'dni.debit_note_id', '=', 'dn.id')
                 ->whereIn('dni.stock_entry_item_id', $stockItemIds)
+                ->whereNull('dni.deleted_at')
                 ->whereNull('dn.deleted_at')
                 ->where('dn.status', '!=', 'Cancelled')
                 ->select('dni.stock_entry_item_id', 'dn.debit_note_no', 'dn.debit_note_date', 'dni.quantity')
@@ -3619,6 +3646,7 @@ class PurchaseReportController extends Controller
             $dnOutwardsByStockItem = DB::table('debit_note_items as dni')
                 ->join('debit_notes as dn', 'dni.debit_note_id', '=', 'dn.id')
                 ->whereIn('dni.stock_entry_item_id', $stockItemIds)
+                ->whereNull('dni.deleted_at')
                 ->whereNull('dn.deleted_at')
                 ->where('dn.status', '!=', 'Cancelled')
                 ->select('dni.stock_entry_item_id', 'dn.debit_note_no', 'dn.debit_note_date', 'dni.quantity')
@@ -3737,110 +3765,79 @@ class PurchaseReportController extends Controller
             }
 
             if (count($outwardEvents) > 0) {
-                $runningBal = $qtyIn;
-                $totOpeningQty += $openingQty;
-                $totOpeningVal += $openingVal;
-                $totInwardQty += $inwardQty;
-                $totInwardVal += $inwardVal;
+                $outwardDocTypes = [];
+                $outwardDocNos = [];
+                $outwardDates = [];
+                $outwardQty = 0.0;
+                $outwardVal = 0.0;
 
-                foreach ($outwardEvents as $idx => $ev) {
-                    $outwardQty = $ev['qty'];
-                    $outwardVal = $ev['val'];
-                    $runningBal = max(0, $runningBal - $outwardQty);
-                    $closingBal = $runningBal;
-                    $closingVal = $closingBal * $rate;
-
-                    $rowOpeningQty = $idx === 0 ? $openingQty : 0;
-                    $rowOpeningVal = $idx === 0 ? $openingVal : 0;
-                    $rowInwardQty = $idx === 0 ? $inwardQty : 0;
-                    $rowInwardVal = $idx === 0 ? $inwardVal : 0;
-
-                    $diff = $closingBal - $minStock;
-                    $diffHtml = $diff >= 0
-                        ? '<span class="badge bg-label-success fw-bold">+' . number_format($diff, 2) . '</span>'
-                        : '<span class="badge bg-label-danger fw-bold">' . number_format($diff, 2) . '</span>';
-
-                    $reorderQty = $minStock > 0 ? max(0, ($minStock * 2) - $closingBal) : 0;
-
-                    $totOutwardQty += $outwardQty;
-                    $totOutwardVal += $outwardVal;
-                    if ($idx === count($outwardEvents) - 1) {
-                        $totClosingQty += $closingBal;
-                        $totClosingVal += $closingVal;
+                foreach ($outwardEvents as $ev) {
+                    if (!empty($ev['doc_type']) && $ev['doc_type'] !== '-') {
+                        $outwardDocTypes[] = $ev['doc_type'];
                     }
-
-                    $drilldownRows[] = [
-                        'sno' => $sno++,
-                        'description' => $desc,
-                        'uom' => $uom,
-                        'rate' => '₹ ' . number_format($rate, 2),
-                        'opening_qty' => number_format($rowOpeningQty, 2),
-                        'opening_value' => '₹ ' . number_format($rowOpeningVal, 2),
-                        'doc_number' => $docNumber,
-                        'inward_date' => $inwardDate,
-                        'inward_qty' => number_format($rowInwardQty, 2),
-                        'inward_value' => '₹ ' . number_format($rowInwardVal, 2),
-                        'outward_doc_type' => $ev['doc_type'],
-                        'outward_doc_number' => $ev['doc_number'],
-                        'outward_date' => $ev['date'],
-                        'outward_qty' => number_format($outwardQty, 2),
-                        'outward_value' => '₹ ' . number_format($outwardVal, 2),
-                        'closing_stock' => number_format($closingBal, 2),
-                        'total_value' => '₹ ' . number_format($closingVal, 2),
-                        'delivery_days' => $deliveryDays,
-                        'min_stock' => number_format($minStock, 2),
-                        'diff' => $diffHtml,
-                        'reorder' => number_format($reorderQty, 2),
-                        'supplier_name' => $supplierName,
-                        'order_info' => $orderInfo,
-                        'delivery_date' => $deliveryDate,
-                    ];
+                    if (!empty($ev['doc_number']) && $ev['doc_number'] !== '-') {
+                        $outwardDocNos[] = $ev['doc_number'];
+                    }
+                    if (!empty($ev['date']) && $ev['date'] !== '-') {
+                        $outwardDates[] = $ev['date'];
+                    }
+                    $outwardQty += (float) $ev['qty'];
+                    $outwardVal += (float) $ev['val'];
                 }
+
+                $outwardDocType = !empty($outwardDocTypes) ? implode(', ', array_values(array_unique($outwardDocTypes))) : '-';
+                $outwardDocNumber = !empty($outwardDocNos) ? implode(', ', array_values(array_unique($outwardDocNos))) : '-';
+                $outwardDate = !empty($outwardDates) ? implode(', ', array_values(array_unique($outwardDates))) : '-';
+                $closingBal = max(0, $qtyIn - $outwardQty);
             } else {
+                $outwardDocType = '-';
+                $outwardDocNumber = '-';
+                $outwardDate = '-';
                 $outwardQty = max(0, (float)($item->qty_out ?? 0));
                 $outwardVal = $outwardQty * $rate;
                 $closingBal = max(0, (float)($item->qty_in - $item->qty_out));
-                $closingVal = $closingBal * $rate;
-
-                $diff = $closingBal - $minStock;
-                $diffHtml = $diff >= 0
-                    ? '<span class="badge bg-label-success fw-bold">+' . number_format($diff, 2) . '</span>'
-                    : '<span class="badge bg-label-danger fw-bold">' . number_format($diff, 2) . '</span>';
-
-                $reorderQty = $minStock > 0 ? max(0, ($minStock * 2) - $closingBal) : 0;
-
-                $totOpeningQty += $openingQty; $totOpeningVal += $openingVal;
-                $totInwardQty += $inwardQty;   $totInwardVal += $inwardVal;
-                $totOutwardQty += $outwardQty; $totOutwardVal += $outwardVal;
-                $totClosingQty += $closingBal; $totClosingVal += $closingVal;
-
-                $drilldownRows[] = [
-                    'sno' => $sno++,
-                    'description' => $desc,
-                    'uom' => $uom,
-                    'rate' => '₹ ' . number_format($rate, 2),
-                    'opening_qty' => number_format($openingQty, 2),
-                    'opening_value' => '₹ ' . number_format($openingVal, 2),
-                    'doc_number' => $docNumber,
-                    'inward_date' => $inwardDate,
-                    'inward_qty' => number_format($inwardQty, 2),
-                    'inward_value' => '₹ ' . number_format($inwardVal, 2),
-                    'outward_doc_type' => '-',
-                    'outward_doc_number' => '-',
-                    'outward_date' => '-',
-                    'outward_qty' => number_format($outwardQty, 2),
-                    'outward_value' => '₹ ' . number_format($outwardVal, 2),
-                    'closing_stock' => number_format($closingBal, 2),
-                    'total_value' => '₹ ' . number_format($closingVal, 2),
-                    'delivery_days' => $deliveryDays,
-                    'min_stock' => number_format($minStock, 2),
-                    'diff' => $diffHtml,
-                    'reorder' => number_format($reorderQty, 2),
-                    'supplier_name' => $supplierName,
-                    'order_info' => $orderInfo,
-                    'delivery_date' => $deliveryDate,
-                ];
             }
+
+            $closingVal = $closingBal * $rate;
+
+            $diff = $closingBal - $minStock;
+            $diffHtml = $diff >= 0
+                ? '<span class="badge bg-label-success fw-bold">+' . number_format($diff, 2) . '</span>'
+                : '<span class="badge bg-label-danger fw-bold">' . number_format($diff, 2) . '</span>';
+
+            $reorderQty = $minStock > 0 ? max(0, ($minStock * 2) - $closingBal) : 0;
+
+            $totOpeningQty += $openingQty; $totOpeningVal += $openingVal;
+            $totInwardQty += $inwardQty;   $totInwardVal += $inwardVal;
+            $totOutwardQty += $outwardQty; $totOutwardVal += $outwardVal;
+            $totClosingQty += $closingBal; $totClosingVal += $closingVal;
+
+            $drilldownRows[] = [
+                'sno' => $sno++,
+                'description' => $desc,
+                'uom' => $uom,
+                'rate' => '₹ ' . number_format($rate, 2),
+                'opening_qty' => number_format($openingQty, 2),
+                'opening_value' => '₹ ' . number_format($openingVal, 2),
+                'doc_number' => $docNumber,
+                'inward_date' => $inwardDate,
+                'inward_qty' => number_format($inwardQty, 2),
+                'inward_value' => '₹ ' . number_format($inwardVal, 2),
+                'outward_doc_type' => $outwardDocType,
+                'outward_doc_number' => $outwardDocNumber,
+                'outward_date' => $outwardDate,
+                'outward_qty' => number_format($outwardQty, 2),
+                'outward_value' => '₹ ' . number_format($outwardVal, 2),
+                'closing_stock' => number_format($closingBal, 2),
+                'total_value' => '₹ ' . number_format($closingVal, 2),
+                'delivery_days' => $deliveryDays,
+                'min_stock' => number_format($minStock, 2),
+                'diff' => $diffHtml,
+                'reorder' => number_format($reorderQty, 2),
+                'supplier_name' => $supplierName,
+                'order_info' => $orderInfo,
+                'delivery_date' => $deliveryDate,
+            ];
         }
 
         return response()->json([
@@ -4321,23 +4318,41 @@ class PurchaseReportController extends Controller
 
             $supName = trim((string) ($row->supplier_name ?? ''));
             $artNo = trim((string) $row->art_no);
-            $particulars = $supName !== '' ? "{$artNo} {$supName}" : $artNo;
 
-            if (!isset($groupedItems[$brandLabel][$subGroupLabel][$particulars])) {
-                $groupedItems[$brandLabel][$subGroupLabel][$particulars] = [
-                    'particulars' => $particulars,
+            if (!isset($groupedItems[$brandLabel][$subGroupLabel][$artNo])) {
+                $groupedItems[$brandLabel][$subGroupLabel][$artNo] = [
+                    'art_no' => $artNo,
+                    'suppliers' => [],
                     'qty' => 0.0,
                     'value' => 0.0,
                 ];
             }
-            $groupedItems[$brandLabel][$subGroupLabel][$particulars]['qty'] += floatval($row->net_qty ?? 0);
-            $groupedItems[$brandLabel][$subGroupLabel][$particulars]['value'] += floatval($row->net_val ?? 0);
+            if ($supName !== '') {
+                $groupedItems[$brandLabel][$subGroupLabel][$artNo]['suppliers'][$supName] = true;
+            }
+            $groupedItems[$brandLabel][$subGroupLabel][$artNo]['qty'] += floatval($row->net_qty ?? 0);
+            $groupedItems[$brandLabel][$subGroupLabel][$artNo]['value'] += floatval($row->net_val ?? 0);
         }
 
         $tree = [];
         foreach ($groupedItems as $brandLabel => $subGroups) {
-            foreach ($subGroups as $subGroupLabel => $itemsByKey) {
-                $tree[$brandLabel][$subGroupLabel] = array_values($itemsByKey);
+            foreach ($subGroups as $subGroupLabel => $itemsByArt) {
+                $subGroupItems = [];
+                foreach ($itemsByArt as $entry) {
+                    if (round($entry['qty'], 2) == 0.0) {
+                        continue;
+                    }
+                    $supList = implode(', ', array_keys($entry['suppliers']));
+                    $particulars = $supList !== '' ? "{$entry['art_no']} {$supList}" : $entry['art_no'];
+                    $subGroupItems[] = [
+                        'particulars' => $particulars,
+                        'qty' => $entry['qty'],
+                        'value' => $entry['value'],
+                    ];
+                }
+                if (!empty($subGroupItems)) {
+                    $tree[$brandLabel][$subGroupLabel] = $subGroupItems;
+                }
             }
         }
 

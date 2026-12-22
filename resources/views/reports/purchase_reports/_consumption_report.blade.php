@@ -13,7 +13,8 @@
                 <th class="text-center">ISSUE MTRS</th>
                 <th>ISSUE PLANT</th>
                 <th class="text-center">AVG CONSUMPTION (MTR/PC)</th>
-                <th class="text-center">COST/PC</th>
+                <th class="text-center">FABRIC COST/PC</th>
+                <th class="text-center">RM COST/PC</th>
                 <th class="text-center">STATUS</th>
             </tr>
         </thead>
@@ -27,6 +28,7 @@
                 <td id="footer-consumption-issue-mtrs" class="text-center text-primary">0.00</td>
                 <td></td>
                 <td id="footer-consumption-avg" class="text-center text-primary">0.000</td>
+                <td></td>
                 <td></td>
                 <td></td>
             </tr>
@@ -75,6 +77,7 @@
                 { data: 'issue_plant' },
                 { data: 'average', className: 'text-center fw-bold' },
                 { data: 'cost_per_pc', className: 'text-center' },
+                { data: 'rm_cost_per_pc', className: 'text-center' },
                 { data: 'status', className: 'text-center', orderable: false, searchable: false }
             ],
             drawCallback: function(settings) {
