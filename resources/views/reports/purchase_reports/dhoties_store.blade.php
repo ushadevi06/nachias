@@ -201,7 +201,26 @@ $(document).ready(function() {
             + "&search=" + encodeURIComponent(search);
         window.location.href = exportUrl;
     });
-    $('#btn-pdf').on('click', function() { triggerDhotiesExport('.buttons-pdf', $(this)); });
+    $('#btn-pdf').on('click', function(e) {
+        e.preventDefault();
+        if (!$('#accBrandItemsContainer').is(':visible') && !$('#accDrilldownContainer').is(':visible')) {
+            let brandId = $('select[name="brand_id"]').val() || '';
+            let fromDate = $('.start_date').val() || '';
+            let toDate = $('.end_date').val() || '';
+            let supplierId = $('select[name="supplier_id"]').val() || '';
+            let search = $('.datatables-stock_filter input').val() || '';
+
+            let pdfUrl = "{{ url('purchase_reports/dhoties') }}?export=dhoties-stock-pdf"
+                + "&brand_id=" + encodeURIComponent(brandId)
+                + "&from_date=" + encodeURIComponent(fromDate)
+                + "&to_date=" + encodeURIComponent(toDate)
+                + "&supplier_id=" + encodeURIComponent(supplierId)
+                + "&search=" + encodeURIComponent(search);
+            window.location.href = pdfUrl;
+            return;
+        }
+        triggerDhotiesExport('.buttons-pdf', $(this));
+    });
     $('#btn-print').on('click', function() { triggerDhotiesExport('.buttons-print', $(this)); });
 });
 </script>

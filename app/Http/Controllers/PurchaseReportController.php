@@ -84,6 +84,10 @@ class PurchaseReportController extends Controller
         if ($request->has('export') && $request->export === 'accessories-stock-excel') {
             return $this->exportAccessoriesStockExcel($request);
         }
+
+        if ($request->has('export') && $request->export === 'accessories-stock-pdf') {
+            return $this->exportAccessoriesStockPdf($request);
+        }
         if ($request->ajax() && ($request->has('draw') || ($request->has('report_type') && !$request->has('fetch_report')))) {
             return $this->getReportJson($request, false);
         }
@@ -141,6 +145,10 @@ class PurchaseReportController extends Controller
     {
         if ($request->has('export') && $request->export === 'dhoties-stock-excel') {
             return $this->exportDhotiesStockExcel($request);
+        }
+
+        if ($request->has('export') && $request->export === 'dhoties-stock-pdf') {
+            return $this->exportAccessoriesStockPdf($request, 7, 'DHOTIES STOCK REPORT', 'Dhoties_Stock_Report_');
         }
 
         if ($request->ajax() && ($request->has('draw') || ($request->has('report_type') && !$request->has('fetch_report')))) {
@@ -4769,6 +4777,91 @@ class PurchaseReportController extends Controller
         ])->setPaper('a4', 'landscape');
 
         return $pdf->download('Average_Consumption_Report_' . date('Ymd_His') . '.pdf');
+    }
+
+    /**
+     * Export Accessories Store Stock Report as styled DomPDF (brand-wise).
+     */
+    private function exportAccessoriesStockPdf(Request $request, int $storeCategoryId = 2, string $reportTitle = 'ACCESSORIES STOCK REPORT', string $filePrefix = 'Accessories_Stock_Report_')
+    {
+        $stockData = $this->getStockData($storeCategoryId, $request, true);
+
+        $brandGrouped = [];
+        foreach ($stockData as $row) {
+            $bId = (int) ($row['brand_id'] ?? 0);
+            $bName = $row['brand'] ?? 'N/A';
+            $bKey = $bId > 0 ? ('b_' . $bId) : ('n_' . strtoupper(trim((string) $bName)));
+            if (!isset($brandGrouped[$bKey])) {
+                $brandGrouped[$bKey] = [
+                    'brand_id' => $bId,
+                    'brand' => $bName,
+                    'opening' => 0.0,
+                    'inward' => 0.0,
+                    'outward' => 0.0,
+                    'closing' => 0.0,
+                    'closing_cost' => 0.0,
+                ];
+            }
+            $brandGrouped[$bKey]['opening'] += (float) ($row['opening'] ?? 0);
+            $brandGrouped[$bKey]['inward'] += (float) ($row['inward'] ?? 0);
+            $brandGrouped[$bKey]['outward'] += (float) ($row['outward'] ?? 0);
+            $brandGrouped[$bKey]['closing'] += (float) ($row['closing'] ?? 0);
+            $brandGrouped[$bKey]['closing_cost'] += (float) ($row['closing_cost'] ?? 0);
+        }
+
+        $rows = array_values($brandGrouped);
+        usort($rows, function ($a, $b) {
+            return strcasecmp((string) ($a['brand'] ?? ''), (string) ($b['brand'] ?? ''));
+        });
+
+        $search = trim((string) ($request->input('search', '')));
+        if ($search !== '') {
+            $sLower = strtolower($search);
+            $rows = array_values(array_filter($rows, function ($item) use ($sLower) {
+                return strpos(strtolower((string) ($item['brand'] ?? '')), $sLower) !== false
+                    || strpos(number_format((float) ($item['opening'] ?? 0), 2), $sLower) !== false
+                    || strpos(number_format((float) ($item['inward'] ?? 0), 2), $sLower) !== false
+                    || strpos(number_format((float) ($item['outward'] ?? 0), 2), $sLower) !== false
+                    || strpos(number_format((float) ($item['closing'] ?? 0), 2), $sLower) !== false
+                    || strpos(number_format((float) ($item['closing_cost'] ?? 0), 2), $sLower) !== false;
+            }));
+        }
+
+        $coll = collect($rows);
+        $totals = [
+            'opening' => number_format((float) $coll->sum('opening'), 2),
+            'inward' => number_format((float) $coll->sum('inward'), 2),
+            'outward' => number_format((float) $coll->sum('outward'), 2),
+            'closing' => number_format((float) $coll->sum('closing'), 2),
+            'closing_cost' => '₹ ' . number_format((float) $coll->sum('closing_cost'), 2),
+        ];
+
+        $periodLabel = ($request->from_date && $request->to_date)
+            ? date('d-m-Y', strtotime($request->from_date)) . ' to ' . date('d-m-Y', strtotime($request->to_date))
+            : 'All Dates';
+        $brandLabel = 'All Brands';
+        if ($request->brand_id) {
+            $brandLabel = \App\Models\Brand::where('id', $request->brand_id)->value('brand_name') ?: 'Selected Brand';
+        }
+        $supplierLabel = 'All Suppliers';
+        if ($request->supplier_id) {
+            $supplierLabel = Supplier::where('id', $request->supplier_id)->value('supplier_name') ?: 'Selected Supplier';
+        }
+
+        $meta = [
+            'title' => $reportTitle,
+            'filter_summary' => 'Period: ' . $periodLabel . ' | Brand: ' . $brandLabel . ' | Supplier: ' . $supplierLabel,
+            'as_on_date' => $request->to_date ? date('d M Y', strtotime($request->to_date)) : date('d M Y'),
+            'generated_at' => date('d-m-Y h:i A'),
+        ];
+
+        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('reports.purchase_reports.accessories_stock_pdf', [
+            'rows' => $rows,
+            'meta' => $meta,
+            'totals' => $totals,
+        ])->setPaper('a4', 'landscape');
+
+        return $pdf->download($filePrefix . date('Ymd_His') . '.pdf');
     }
 }
 

@@ -771,7 +771,7 @@ $(document).ready(function() {
                 + "&warehouse_id=" + encodeURIComponent(warehouseId)
                 + "&aging_filter=" + encodeURIComponent(agingFilter);
 
-            window.open(pdfUrl, '_blank');
+            window.location.href = pdfUrl;
             return;
         }
         if (activeTabId === 'brandwise-finalized-stock') {

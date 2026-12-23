@@ -553,6 +553,23 @@ $(document).ready(function() {
     });
     $('#btn-pdf').on('click', function(e) {
         e.preventDefault();
+        let activeTabId = $('#report_type_select').val() || $('.tab-pane.active').attr('id');
+        if (activeTabId === 'stock-report' && !$('#accBrandItemsContainer').is(':visible') && !$('#accDrilldownContainer').is(':visible')) {
+            let brandId = $('select[name="brand_id"]').val() || '';
+            let fromDate = $('.start_date').val() || '';
+            let toDate = $('.end_date').val() || '';
+            let supplierId = $('select[name="supplier_id"]').val() || '';
+            let search = $('.datatables-stock_filter input').val() || '';
+
+            let pdfUrl = "{{ url('purchase_reports/accessories') }}?export=accessories-stock-pdf"
+                + "&brand_id=" + encodeURIComponent(brandId)
+                + "&from_date=" + encodeURIComponent(fromDate)
+                + "&to_date=" + encodeURIComponent(toDate)
+                + "&supplier_id=" + encodeURIComponent(supplierId)
+                + "&search=" + encodeURIComponent(search);
+            window.location.href = pdfUrl;
+            return;
+        }
         triggerAccessoriesExport('.buttons-pdf', $(this));
     });
     $('#btn-print').on('click', function(e) {

@@ -7980,7 +7980,7 @@ class WarehouseReportController extends Controller
         $pdf = Pdf::loadView('reports.warehouse_report.brandwise_stock_pdf', compact('rows', 'meta', 'totals'))
             ->setPaper('a4', 'landscape');
 
-        return $pdf->stream('Brandwise_Stock_Report_' . date('Ymd_His') . '.pdf');
+        return $pdf->download('Brandwise_Stock_Report_' . date('Ymd_His') . '.pdf');
     }
 
     /**
