@@ -681,7 +681,6 @@
             </td>
         </tr>
     </table>
-
     <!-- Footer Section -->
     <table style="width: 98%; margin: auto; padding-top: 6px;">
         <tr>

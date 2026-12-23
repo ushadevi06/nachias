@@ -249,6 +249,18 @@
         $showFabricType = in_array('fabric_type', $showFields);
         $showSupplierDesign = in_array('supplier_design', $showFields);
         $showColor = in_array('color', $showFields);
+
+        $pdfStoreTypeId = (int) ($purchaseOrder->store_type_id ?? 0);
+        if ($pdfStoreTypeId === 15) {
+            $showBrand = false;
+            $showStyle = false;
+            $showFabricWidth = false;
+            $showColor = false;
+        } elseif ($pdfStoreTypeId === 2) {
+            $showStyle = false;
+            $showFabricWidth = false;
+            $showColor = false;
+        }
         $showUom = in_array('uom', $showFields);
         $showQuantity = in_array('quantity', $showFields);
         $showAmount = in_array('amount', $showFields);

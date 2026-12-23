@@ -115,23 +115,34 @@
                     <div class="table-responsive">
                         <table class="table table-hover align-middle mb-0">
                             <thead class="bg-light">
+                                @php
+                                    $poStoreTypeId = (int) ($purchaseOrder->store_type_id ?? 0);
+                                    $isMaintenanceStore = ($poStoreTypeId === 15) || ($purchaseOrder->storeType && strtolower($purchaseOrder->storeType->store_type_name) === 'maintenance store');
+                                    $isAccessoriesStore = ($poStoreTypeId === 2) || ($purchaseOrder->storeType && strtolower($purchaseOrder->storeType->store_type_name) === 'accessories');
+                                    $isAccessories = $isAccessoriesStore || $isMaintenanceStore;
+                                    $isOtherState = (bool)($purchaseOrder->other_state ?? false) || in_array(strtolower((string)($purchaseOrder->other_state ?? '')), ['yes', 'y', '1', 'true'], true) || ($purchaseOrder->items->sum('igst_amount') > 0);
+                                    $hideBrandCol = $isMaintenanceStore;
+                                    $hideFabricSpecCols = $isAccessoriesStore || $isMaintenanceStore;
+                                @endphp
                                 <tr>
                                     <th class="ps-4 text-uppercase small fw-bold">#</th>
                                     <th class="text-uppercase small fw-bold">Store Category</th>
-                                    <th class="text-uppercase small fw-bold">Brand</th>
+                                    @if(!$hideBrandCol)
+                                        <th class="text-uppercase small fw-bold">Brand</th>
+                                    @endif
                                     <th class="text-uppercase small fw-bold" style="min-width: 150px;">Raw Material</th>
-                                    <th class="text-uppercase small fw-bold">Style</th>
-                                    <th class="text-uppercase small fw-bold">Fabric Width</th>
+                                    @if(!$hideFabricSpecCols)
+                                        <th class="text-uppercase small fw-bold">Style</th>
+                                        <th class="text-uppercase small fw-bold">Fabric Width</th>
+                                    @endif
                                     <th class="text-uppercase small fw-bold">Fabric Type</th>
                                     <th class="text-uppercase small fw-bold">Supplier Design Name</th>
-                                    <th class="text-uppercase small fw-bold">Color</th>
+                                    @if(!$hideFabricSpecCols)
+                                        <th class="text-uppercase small fw-bold">Color</th>
+                                    @endif
                                     <th class="text-center text-uppercase small fw-bold">UOM</th>
                                     <th class="text-center text-uppercase small fw-bold">Qty</th>
                                     <th class="text-end text-uppercase small fw-bold">Rate</th>
-                                    @php 
-                                        $isAccessories = $purchaseOrder->storeType && strtolower($purchaseOrder->storeType->store_type_name) == 'accessories'; 
-                                        $isOtherState = (bool)($purchaseOrder->other_state ?? false) || in_array(strtolower((string)($purchaseOrder->other_state ?? '')), ['yes', 'y', '1', 'true'], true) || ($purchaseOrder->items->sum('igst_amount') > 0); 
-                                    @endphp
                                     @if($isAccessories)
                                         @if($isOtherState)
                                             <th class="text-end text-uppercase small fw-bold">IGST %</th>
@@ -158,12 +169,14 @@
                                         <span class="text-primary small">({{ $item->storeCategory->code }})</span>
                                         @endif
                                     </td>
+                                    @if(!$hideBrandCol)
                                     <td class="small fw-bold text-dark">
                                         {{ $item->brand->brand_name ?? '-' }}
                                         @if($item->brand && $item->brand->code)
                                         <span class="text-primary small">({{ $item->brand->code }})</span>
                                         @endif
                                     </td>
+                                    @endif
                                     <td>
                                         <div class="fw-bold text-dark">
                                             {{ $item->rawMaterial->name ?? '-' }}
@@ -172,11 +185,15 @@
                                             @endif
                                         </div>
                                     </td>
+                                    @if(!$hideFabricSpecCols)
                                     <td class="small text-dark">{{ $item->style->style_name ?? '-' }}</td>
                                     <td class="small text-dark">{{ $item->fabricWidth->width ?? '-' }}</td>
+                                    @endif
                                     <td class="small text-dark">{{ $item->fabricType->fabric_type ?? '-' }}</td>
                                     <td class="small text-dark text-break">{{ $item->supplier_design_name ?? '-' }}</td>
+                                    @if(!$hideFabricSpecCols)
                                     <td class="small text-dark">{{ $item->color->color_name ?? '-' }}</td>
+                                    @endif
                                     <td class="text-center">
                                         <span class="badge bg-light text-dark">{{ $item->uom->uom_code ?? '-' }}</span>
                                     </td>
@@ -309,6 +326,11 @@
                         $poShowFields = is_array($purchaseOrder->show_fields)
                             ? $purchaseOrder->show_fields
                             : array_keys($poFieldOptions);
+                        if ($isMaintenanceStore) {
+                            unset($poFieldOptions['brand'], $poFieldOptions['style'], $poFieldOptions['fabric_width'], $poFieldOptions['color']);
+                        } elseif ($isAccessoriesStore) {
+                            unset($poFieldOptions['style'], $poFieldOptions['fabric_width'], $poFieldOptions['color']);
+                        }
                     @endphp
                     <div class="card border-0 shadow-sm mt-4" style="border-radius: 12px;">
                         <div class="card-header bg-light py-3">

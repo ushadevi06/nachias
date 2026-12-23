@@ -6,6 +6,17 @@
     <div class="row">
         <div class="col-lg-12">
             @include('flash_messages')
+            @if ($errors->any())
+                <div class="alert alert-danger alert-dismissible fade show" role="alert">
+                    <strong>Validation / Save Errors:</strong>
+                    <ul class="mb-0 mt-1">
+                        @foreach ($errors->all() as $err)
+                            <li>{{ $err }}</li>
+                        @endforeach
+                    </ul>
+                    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+                </div>
+            @endif
         </div>
         <div class="col-lg-12">
             <form action="{{ $purchaseOrder ? url('purchase_orders/add/' . $purchaseOrder->id) : url('purchase_orders/add') }}" method="POST" enctype="multipart/form-data" class="common-form" autocomplete="off" novalidate>
@@ -148,13 +159,13 @@
                                 <thead class="table-primary">
                                     <tr>
                                         <th style="min-width: 200px;">Store Category *</th>
-                                        <th style="min-width: 200px;">Brand *</th>
+                                        <th style="min-width: 200px;" class="th-brand">Brand *</th>
                                         <th style="min-width: 200px;">Raw Material *</th>
                                         <th style="min-width: 150px;" class="th-style">Style</th>
                                         <th style="min-width: 150px;" class="th-fabric-width">Fabric Width</th>
                                         <th style="min-width: 150px;" class="th-fabric-type">Fabric Type</th>
                                         <th style="min-width: 180px;">Supplier Design Name</th>
-                                        <th style="min-width: 150px;">Color</th>
+                                        <th style="min-width: 150px;" class="th-color">Color</th>
                                         <th style="min-width: 100px;">UOM *</th>
                                         <th style="min-width: 150px;">Qty *</th>
                                         <th style="min-width: 150px;">Rate</th>
@@ -186,7 +197,7 @@
                                                         <div class="text-danger small mt-1">{{ $message }}</div>
                                                     @enderror
                                                 </td>
-                                                <td>
+                                                <td class="td-brand">
                                                     @php
                                                         $rowCatId = $item['store_category_id'] ?? null;
                                                         $rowBrands = $rowCatId ? $brands->filter(fn($b) => $b->storeCategories->contains('id', $rowCatId)) : $brands;
@@ -274,7 +285,7 @@
                                                         <div class="text-danger small mt-1">{{ $message }}</div>
                                                     @enderror
                                                 </td>
-                                                <td>
+                                                <td class="td-color">
                                                     <select class="select2 form-select color @error('items.' . $index . '.color_id') is-invalid @enderror" name="items[{{ $index }}][color_id]" data-placeholder="Select Color">
                                                         <option value="">Select Color</option>
                                                         @foreach($colors as $color)
@@ -380,7 +391,7 @@
                                                         <div class="text-danger small mt-1">{{ $message }}</div>
                                                     @enderror
                                                 </td>
-                                                <td>
+                                                <td class="td-brand">
                                                     @php
                                                         $rowCatId = $item->store_category_id ?? null;
                                                         $rowBrands = $rowCatId ? $brands->filter(fn($b) => $b->storeCategories->contains('id', $rowCatId)) : $brands;
@@ -465,7 +476,7 @@
                                                         <div class="text-danger small mt-1">{{ $message }}</div>
                                                     @enderror
                                                 </td>
-                                                <td>
+                                                <td class="td-color">
                                                     <select class="select2 form-select color @error('items.' . $index . '.color_id') is-invalid @enderror" name="items[{{ $index }}][color_id]" data-placeholder="Select Color">
                                                         <option value="">Select Color</option>
                                                         @foreach($colors as $color)
@@ -580,7 +591,7 @@
                                                     @endforeach
                                                 </select>
                                             </td>
-                                            <td>
+                                            <td class="td-brand">
                                                 @php
                                                     $defaultCatId = old('store_type_id', $purchaseOrder->store_type_id ?? '');
                                                     $defaultBrands = $defaultCatId ? $brands->filter(fn($b) => $b->storeCategories->contains('id', $defaultCatId)) : $brands;
@@ -628,7 +639,7 @@
                                             <td>
                                                 <input type="text" class="form-control supplier_design_name" name="items[0][supplier_design_name]" placeholder="Enter Supplier Design Name">
                                             </td>
-                                            <td>
+                                            <td class="td-color">
                                                 <select class="select2 form-select color" name="items[0][color_id]" data-placeholder="Select Color">
                                                     <option value="">Select Color</option>
                                                     @foreach($colors as $color)
@@ -825,7 +836,7 @@
                                             @endphp
                                             <div class="row g-2">
                                                 @foreach($poFieldOptions as $fieldKey => $fieldLabel)
-                                                    <div class="col-md-6 col-lg-4">
+                                                    <div class="col-md-6 col-lg-4 show-field-wrap show-field-{{ $fieldKey }}">
                                                         <div class="form-check">
                                                             <input class="form-check-input" type="checkbox" id="show_{{ $fieldKey }}" name="show_fields[]" value="{{ $fieldKey }}" {{ in_array($fieldKey, $selectedShowFields) ? 'checked' : '' }}>
                                                             <label class="form-check-label" for="show_{{ $fieldKey }}">{{ $fieldLabel }}</label>
@@ -1039,7 +1050,7 @@
                             @endforeach
                         </select>
                     </td>
-                    <td>
+                    <td class="td-brand">
                         <select class="select2 form-select brand" name="items[${itemIndex}][brand_id]" disabled data-placeholder="Select Brand">
                             <option value="">Select Brand</option>
                             @foreach($brands as $brand)
@@ -1083,7 +1094,7 @@
                     <td>
                         <input type="text" class="form-control supplier_design_name" name="items[${itemIndex}][supplier_design_name]" placeholder="Enter Supplier Design Name">
                     </td>
-                    <td>
+                    <td class="td-color">
                         <select class="select2 form-select color" name="items[${itemIndex}][color_id]" data-placeholder="Select Color">
                             <option value="">Select Color</option>
                             @foreach($colors as $color)
@@ -1187,6 +1198,9 @@
             $(document).on('change', '.po_store_category', function () {
                 let category_id = $(this).val();
                 let row = $(this).closest('tr');
+                if (typeof toggleTaxDivs === 'function') {
+                    toggleTaxDivs();
+                }
                 let materialSelect = row.find('.material');
                 let currentMaterialId = materialSelect.val();
                 let brandSelect = row.find('.brand');
@@ -1404,7 +1418,7 @@
 
             $(document).on('input', '.quantity, .rate, .cgst_percent, .sgst_percent, .igst_percent', function () {
                 let row = $(this).closest('tr');
-                let isAccessories = $('#store_type_id').val() == 2;
+                let isAccessories = $('#store_type_id').val() == 2 || $('#store_type_id').val() == 15;
                 let qty = parseFloat(row.find('.quantity').val()) || 0;
                 let rate = parseFloat(row.find('.rate').val()) || 0;
 
@@ -1511,7 +1525,7 @@
                 let totalQty = 0;
                 
                 let storeTypeId = $('#store_type_id').val();
-                let isAccessories = storeTypeId == 2;
+                let isAccessories = storeTypeId == 2 || storeTypeId == 15;
                 let otherState = $('input[name="other_state"]:checked').val();
                 let orderIgst = parseFloat($('#igst_percent').val()) || 0;
                 let orderCgst = parseFloat($('#cgst_percent').val()) || 0;
@@ -1661,13 +1675,31 @@
 
             function toggleTaxDivs() {
                 let otherState = $('input[name="other_state"]:checked').val();
-                let storeTypeId = $('#store_type_id').val();
-                let isAccessories = storeTypeId == 2;
-                
+                let storeTypeId = String($('#store_type_id').val() || $('#store_type_id_hidden').val() || '');
+                let rowCatId = String($('.po_store_category').first().val() || '');
+                let effectiveTypeId = storeTypeId || rowCatId;
+                let isMaintenance = effectiveTypeId === '15';
+                let isAccessories = !isMaintenance && (effectiveTypeId === '2' || rowCatId === '2');
+                let showItemGst = isAccessories || isMaintenance;
+
+                // Column & PDF-checkbox visibility based on Store Type
+                if (isMaintenance) {
+                    $('.th-brand, .td-brand, .th-fabric-width, .td-fabric-width, .th-style, .td-style, .th-color, .td-color').addClass('d-none');
+                    $('.show-field-brand, .show-field-style, .show-field-fabric_width, .show-field-color').addClass('d-none').find('input[type="checkbox"]').prop('checked', false);
+                } else if (isAccessories) {
+                    $('.th-brand, .td-brand').removeClass('d-none');
+                    $('.th-fabric-width, .td-fabric-width, .th-style, .td-style, .th-color, .td-color').addClass('d-none');
+                    $('.show-field-brand').removeClass('d-none').find('input[type="checkbox"]').prop('checked', true);
+                    $('.show-field-style, .show-field-fabric_width, .show-field-color').addClass('d-none').find('input[type="checkbox"]').prop('checked', false);
+                } else {
+                    $('.th-brand, .td-brand, .th-fabric-width, .td-fabric-width, .th-style, .td-style, .th-color, .td-color').removeClass('d-none');
+                    $('.show-field-brand, .show-field-style, .show-field-fabric_width, .show-field-color').removeClass('d-none').find('input[type="checkbox"]').prop('checked', true);
+                }
+
                 if (otherState === 'yes') {
                     $('.igst-field').removeClass('d-none');
                     $('.cgst-field, .sgst-field').addClass('d-none');
-                    if (isAccessories) {
+                    if (showItemGst) {
                         $('.th-igst, .td-igst').removeClass('d-none');
                         $('.th-cgst, .th-sgst, .td-cgst, .td-sgst').addClass('d-none');
                         $('.tax-percent-input').addClass('d-none');
@@ -1678,7 +1710,7 @@
                 } else {
                     $('.igst-field').addClass('d-none');
                     $('.cgst-field, .sgst-field').removeClass('d-none');
-                    if (isAccessories) {
+                    if (showItemGst) {
                         $('.th-igst, .td-igst').addClass('d-none');
                         $('.th-cgst, .th-sgst, .td-cgst, .td-sgst').removeClass('d-none');
                         $('.tax-percent-input').addClass('d-none');
@@ -1874,7 +1906,9 @@
                 let storeTypeId = $(this).val();
                 $('#store_type_id_hidden').val(storeTypeId);
                 if (storeTypeId) {
-                    $('.po_store_category').val(storeTypeId).trigger('change.select2').trigger('change');
+                    if ($('.po_store_category').first().find('option[value="' + storeTypeId + '"]').length > 0) {
+                        $('.po_store_category').val(storeTypeId).trigger('change.select2').trigger('change');
+                    }
                 } else {
                     $('.po_store_category').val('').trigger('change.select2').trigger('change');
                 }
