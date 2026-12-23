@@ -755,6 +755,25 @@ $(document).ready(function() {
     });
     $('#btn-pdf').on('click', function() {
         var activeTabId = $('.tab-pane.active').attr('id') || $('#report_type_select').val();
+        if (activeTabId === 'brand-stock' || activeTabId === 'brandwise-stock') {
+            var fromDate = $('.start_date').val() || '';
+            var toDate = $('.end_date').val() || '';
+            var brandId = $('select[name="brand_id"]').val() || '';
+            var storeId = $('select[name="store_id"]').val() || '';
+            var warehouseId = $('#filter_warehouse_id').val() || $('#top_warehouse_select').val() || 'all';
+            var agingFilter = $('#aging_filter').val() || '';
+
+            var pdfUrl = "{{ url('warehouse_reports/export/brandwise-stock-pdf') }}"
+                + "?from_date=" + encodeURIComponent(fromDate)
+                + "&to_date=" + encodeURIComponent(toDate)
+                + "&brand_id=" + encodeURIComponent(brandId)
+                + "&store_id=" + encodeURIComponent(storeId)
+                + "&warehouse_id=" + encodeURIComponent(warehouseId)
+                + "&aging_filter=" + encodeURIComponent(agingFilter);
+
+            window.open(pdfUrl, '_blank');
+            return;
+        }
         if (activeTabId === 'brandwise-finalized-stock') {
             var fromDate = $('.start_date').val() || '';
             var toDate = $('.end_date').val() || '';

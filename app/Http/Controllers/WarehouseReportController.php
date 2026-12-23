@@ -2056,6 +2056,86 @@ class WarehouseReportController extends Controller
                 }
 
                 $brandwiseStock = $query->get();
+
+                $pageBrandIds = $brandwiseStock->pluck('brand_id')->filter()->values()->all();
+                $styleBreakdown = [];
+                if (!empty($pageBrandIds)) {
+                    $styleQuery = StockEntryItem::query()
+                        ->leftJoin('stock_entries', 'stock_entry_items.stock_entry_id', '=', 'stock_entries.id')
+                        ->leftJoin('styles', 'stock_entry_items.style_id', '=', 'styles.id')
+                        ->leftJoin('brands', function($join) {
+                            $join->on(function($q) {
+                                $q->on('stock_entry_items.brand_id', '=', 'brands.id')
+                                    ->orOn(function($sub) {
+                                        $sub->whereNull('stock_entry_items.brand_id')
+                                            ->on('stock_entry_items.art_no', 'LIKE', DB::raw("CONCAT(brands.code, '%')"))
+                                            ->whereRaw("NOT EXISTS (
+                                                SELECT 1 FROM brands b2 
+                                                WHERE stock_entry_items.art_no LIKE CONCAT(b2.code, '%') 
+                                                AND LENGTH(b2.code) > LENGTH(brands.code)
+                                            )");
+                                    });
+                            });
+                        })
+                        ->where('stock_entry_items.stock_type', 'finished_goods')
+                        ->whereNull('stock_entry_items.deleted_at')
+                        ->whereIn('brands.id', $pageBrandIds);
+
+                    if ($fromDate || $toDate) {
+                        if ($fromDate && $toDate) {
+                            $styleQuery->whereBetween(DB::raw('DATE(COALESCE(stock_entries.stock_date, stock_entry_items.created_at))'), [$fromDate, $toDate]);
+                        } elseif ($fromDate) {
+                            $styleQuery->where(DB::raw('DATE(COALESCE(stock_entries.stock_date, stock_entry_items.created_at))'), '>=', $fromDate);
+                        } elseif ($toDate) {
+                            $styleQuery->where(DB::raw('DATE(COALESCE(stock_entries.stock_date, stock_entry_items.created_at))'), '<=', $toDate);
+                        }
+                    }
+
+                    if ($agingFilter === '0-30') {
+                        $styleQuery->whereRaw('DATEDIFF(NOW(), COALESCE(stock_entries.stock_date, stock_entry_items.created_at)) <= 30');
+                    } elseif ($agingFilter === '31-60') {
+                        $styleQuery->whereRaw('DATEDIFF(NOW(), COALESCE(stock_entries.stock_date, stock_entry_items.created_at)) BETWEEN 31 AND 60');
+                    } elseif ($agingFilter === '61-90') {
+                        $styleQuery->whereRaw('DATEDIFF(NOW(), COALESCE(stock_entries.stock_date, stock_entry_items.created_at)) BETWEEN 61 AND 90');
+                    } elseif ($agingFilter === '91+') {
+                        $styleQuery->whereRaw('DATEDIFF(NOW(), COALESCE(stock_entries.stock_date, stock_entry_items.created_at)) > 90');
+                    }
+
+                    if ($warehouseId) {
+                        $styleQuery->where('stock_entry_items.warehouse_id', $warehouseId);
+                    }
+                    if ($request->store_id) {
+                        $styleQuery->where('stock_entry_items.store_location_id', $request->store_id);
+                    }
+
+                    $styleRows = $styleQuery
+                        ->select(
+                            'brands.id as brand_id',
+                            'styles.style_name',
+                            DB::raw('SUM(stock_entry_items.qty_in - stock_entry_items.qty_out) as style_qty')
+                        )
+                        ->groupBy('brands.id', 'styles.style_name')
+                        ->havingRaw('ROUND(SUM(stock_entry_items.qty_in - stock_entry_items.qty_out), 2) != 0')
+                        ->get();
+
+                    $mergedStyles = [];
+                    foreach ($styleRows as $sr) {
+                        $sName = trim((string) ($sr->style_name ?? ''));
+                        $sKey = $sName !== '' ? strtoupper($sName) : 'OTHER';
+                        $mergedStyles[$sr->brand_id][$sKey] = ($mergedStyles[$sr->brand_id][$sKey] ?? 0.0) + (float) $sr->style_qty;
+                    }
+                    foreach ($mergedStyles as $bId => $sMap) {
+                        $sMap = array_filter($sMap, fn ($v) => round((float) $v, 2) != 0.0);
+                        arsort($sMap);
+                        foreach ($sMap as $sName => $sQty) {
+                            $styleBreakdown[$bId][] = [
+                                'style' => $sName,
+                                'qty' => (float) $sQty,
+                            ];
+                        }
+                    }
+                }
+
                 $data = [];
                 
                 foreach ($brandwiseStock as $stock) {
@@ -2071,6 +2151,17 @@ class WarehouseReportController extends Controller
                         $daysBadge = '-';
                     }
 
+                    $stockHtml = '<div><span class="badge bg-label-primary fs-6 fw-bold">' . number_format($stock->total_qty ?? 0, 0) . '</span></div>';
+                    if (!empty($styleBreakdown[$brandId])) {
+                        $stockHtml .= '<div class="mt-1">';
+                        foreach ($styleBreakdown[$brandId] as $sb) {
+                            $stockHtml .= '<div class="text-muted style-split-item" style="font-size: 0.72rem; line-height: 1.35; white-space: nowrap;">'
+                                . e($sb['style']) . ': ' . number_format($sb['qty'], 0)
+                                . '</div>';
+                        }
+                        $stockHtml .= '</div>';
+                    }
+
                     $data[] = [
                         'DT_RowAttr' => [
                             'onclick' => "drillDownToStyle({$brandId}, '{$brandName}')",
@@ -2079,7 +2170,7 @@ class WarehouseReportController extends Controller
                             'data-brand-name' => $stock->brand ?? '-'
                         ],
                         'brand' => '<strong class="text-uppercase text-primary">' . ($stock->brand ?? '-') . '</strong>',
-                        'total_qty' => '<span class="badge bg-label-primary fs-6 fw-bold">' . number_format($stock->total_qty ?? 0, 0) . '</span>',
+                        'total_qty' => $stockHtml,
                         'stock_days' => $daysBadge,
                         'stock_value' => '₹' . number_format($stock->stock_value ?? 0, 2),
                     ];
@@ -7686,6 +7777,161 @@ class WarehouseReportController extends Controller
             'brands.id as brand_id',
             DB::raw('SUM(credit_note_items.quantity) as return_qty')
         )->groupBy('brands.id')->pluck('return_qty', 'brand_id');
+    }
+
+    public function exportBrandwiseStockPdf(Request $request)
+    {
+        $agingFilter = $request->aging_filter;
+        $warehouseId = ($request->warehouse_id && $request->warehouse_id !== 'all') ? $request->warehouse_id : null;
+        $fromDate = $request->from_date ? date('Y-m-d', strtotime(str_replace('/', '-', $request->from_date))) : null;
+        $toDate = $request->to_date ? date('Y-m-d', strtotime(str_replace('/', '-', $request->to_date))) : null;
+
+        $applyFilters = function ($q) use ($fromDate, $toDate, $agingFilter, $warehouseId, $request) {
+            if ($fromDate || $toDate) {
+                if ($fromDate && $toDate) {
+                    $q->whereBetween(DB::raw('DATE(COALESCE(stock_entries.stock_date, stock_entry_items.created_at))'), [$fromDate, $toDate]);
+                } elseif ($fromDate) {
+                    $q->where(DB::raw('DATE(COALESCE(stock_entries.stock_date, stock_entry_items.created_at))'), '>=', $fromDate);
+                } elseif ($toDate) {
+                    $q->where(DB::raw('DATE(COALESCE(stock_entries.stock_date, stock_entry_items.created_at))'), '<=', $toDate);
+                }
+            }
+            if ($agingFilter === '0-30') {
+                $q->whereRaw('DATEDIFF(NOW(), COALESCE(stock_entries.stock_date, stock_entry_items.created_at)) <= 30');
+            } elseif ($agingFilter === '31-60') {
+                $q->whereRaw('DATEDIFF(NOW(), COALESCE(stock_entries.stock_date, stock_entry_items.created_at)) BETWEEN 31 AND 60');
+            } elseif ($agingFilter === '61-90') {
+                $q->whereRaw('DATEDIFF(NOW(), COALESCE(stock_entries.stock_date, stock_entry_items.created_at)) BETWEEN 61 AND 90');
+            } elseif ($agingFilter === '91+') {
+                $q->whereRaw('DATEDIFF(NOW(), COALESCE(stock_entries.stock_date, stock_entry_items.created_at)) > 90');
+            }
+            if ($warehouseId) {
+                $q->where('stock_entry_items.warehouse_id', $warehouseId);
+            }
+            if ($request->brand_id) {
+                $q->where('brands.id', $request->brand_id);
+            }
+            if ($request->store_id) {
+                $q->where('stock_entry_items.store_location_id', $request->store_id);
+            }
+        };
+
+        $brandJoin = function ($join) {
+            $join->on(function ($q) {
+                $q->on('stock_entry_items.brand_id', '=', 'brands.id')
+                    ->orOn(function ($sub) {
+                        $sub->whereNull('stock_entry_items.brand_id')
+                            ->on('stock_entry_items.art_no', 'LIKE', DB::raw("CONCAT(brands.code, '%')"))
+                            ->whereRaw("NOT EXISTS (
+                                SELECT 1 FROM brands b2 
+                                WHERE stock_entry_items.art_no LIKE CONCAT(b2.code, '%') 
+                                AND LENGTH(b2.code) > LENGTH(brands.code)
+                            )");
+                    });
+            });
+        };
+
+        $query = StockEntryItem::query()
+            ->leftJoin('stock_entries', 'stock_entry_items.stock_entry_id', '=', 'stock_entries.id')
+            ->leftJoin('brands', $brandJoin)
+            ->select(
+                'brands.id as brand_id',
+                'brands.brand_name as brand',
+                DB::raw('SUM(stock_entry_items.qty_in - stock_entry_items.qty_out) as total_qty'),
+                DB::raw('SUM((stock_entry_items.qty_in - stock_entry_items.qty_out) * stock_entry_items.price) as stock_value'),
+                DB::raw('ROUND(AVG(DATEDIFF(NOW(), COALESCE(stock_entries.stock_date, stock_entry_items.created_at)))) as avg_stock_days')
+            )
+            ->where('stock_entry_items.stock_type', 'finished_goods')
+            ->whereNull('stock_entry_items.deleted_at')
+            ->whereNotNull('brands.id');
+        $applyFilters($query);
+        $brandRows = $query->groupBy('brands.id', 'brands.brand_name')->orderBy('brands.brand_name', 'asc')->get();
+
+        $styleBreakdown = [];
+        $brandIds = $brandRows->pluck('brand_id')->filter()->values()->all();
+        if (!empty($brandIds)) {
+            $styleQuery = StockEntryItem::query()
+                ->leftJoin('stock_entries', 'stock_entry_items.stock_entry_id', '=', 'stock_entries.id')
+                ->leftJoin('styles', 'stock_entry_items.style_id', '=', 'styles.id')
+                ->leftJoin('brands', $brandJoin)
+                ->where('stock_entry_items.stock_type', 'finished_goods')
+                ->whereNull('stock_entry_items.deleted_at')
+                ->whereIn('brands.id', $brandIds);
+            $applyFilters($styleQuery);
+
+            $styleRows = $styleQuery
+                ->select(
+                    'brands.id as brand_id',
+                    'styles.style_name',
+                    DB::raw('SUM(stock_entry_items.qty_in - stock_entry_items.qty_out) as style_qty')
+                )
+                ->groupBy('brands.id', 'styles.style_name')
+                ->havingRaw('ROUND(SUM(stock_entry_items.qty_in - stock_entry_items.qty_out), 2) != 0')
+                ->get();
+
+            $mergedStyles = [];
+            foreach ($styleRows as $sr) {
+                $sName = trim((string) ($sr->style_name ?? ''));
+                $sKey = $sName !== '' ? strtoupper($sName) : 'OTHER';
+                $mergedStyles[$sr->brand_id][$sKey] = ($mergedStyles[$sr->brand_id][$sKey] ?? 0.0) + (float) $sr->style_qty;
+            }
+            foreach ($mergedStyles as $bId => $sMap) {
+                $sMap = array_filter($sMap, fn ($v) => round((float) $v, 2) != 0.0);
+                arsort($sMap);
+                foreach ($sMap as $sName => $sQty) {
+                    $styleBreakdown[$bId][] = [
+                        'style' => $sName,
+                        'qty' => (float) $sQty,
+                    ];
+                }
+            }
+        }
+
+        $rows = [];
+        $sumQty = 0.0;
+        $sumValue = 0.0;
+        foreach ($brandRows as $r) {
+            $qty = (float) ($r->total_qty ?? 0);
+            $val = (float) ($r->stock_value ?? 0);
+            if ($qty > 0) {
+                $sumQty += $qty;
+            }
+            if ($val > 0) {
+                $sumValue += $val;
+            }
+            $rows[] = [
+                'brand' => $r->brand ?? '-',
+                'total_qty' => $qty,
+                'styles' => $styleBreakdown[$r->brand_id] ?? [],
+                'avg_days_label' => ($r->avg_stock_days !== null && $qty > 0) ? intval($r->avg_stock_days) . ' Days' : '-',
+                'stock_value' => $val,
+            ];
+        }
+
+        $brandLabel = 'All Brands';
+        if ($request->brand_id) {
+            $brandLabel = Brand::where('id', $request->brand_id)->value('brand_name') ?: 'Selected Brand';
+        }
+        $periodLabel = ($fromDate && $toDate)
+            ? date('d-m-Y', strtotime($fromDate)) . ' to ' . date('d-m-Y', strtotime($toDate))
+            : 'All Dates';
+        $agingLabel = $agingFilter ? ('Aging: ' . $agingFilter . ' Days') : 'All Aging';
+
+        $meta = [
+            'filter_summary' => 'Period: ' . $periodLabel . ' | Brand: ' . $brandLabel . ' | ' . $agingLabel,
+            'as_on_date' => $toDate ? date('d M Y', strtotime($toDate)) : date('d M Y'),
+            'generated_at' => date('d-m-Y h:i A'),
+        ];
+
+        $totals = [
+            'total_qty' => number_format($sumQty, 0),
+            'stock_value' => '₹ ' . number_format($sumValue, 2),
+        ];
+
+        $pdf = Pdf::loadView('reports.warehouse_report.brandwise_stock_pdf', compact('rows', 'meta', 'totals'))
+            ->setPaper('a4', 'landscape');
+
+        return $pdf->stream('Brandwise_Stock_Report_' . date('Ymd_His') . '.pdf');
     }
 
     /**

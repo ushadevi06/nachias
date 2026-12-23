@@ -955,6 +955,7 @@ Route::middleware(['auth.admin', 'auth.session', 'role.active', 'employee.active
     Route::get('reports', [ReportController::class, 'index']);
     Route::get('warehouse_reports', [WarehouseReportController::class, 'index']);
     Route::get('warehouse_reports/export/brandwise-fg-stock', [WarehouseReportController::class, 'exportBrandwiseFgStock']);
+    Route::get('warehouse_reports/export/brandwise-stock-pdf', [WarehouseReportController::class, 'exportBrandwiseStockPdf']);
     Route::get('warehouse_reports/export/stock-inward-sales', [WarehouseReportController::class, 'exportStockInwardSales']);
     Route::get('warehouse_reports/export/stock-inward-sales-pdf', [WarehouseReportController::class, 'exportStockInwardSalesPdf']);
     Route::get('warehouse_reports/export/brandwise-finalized-stock-pdf', [WarehouseReportController::class, 'exportBrandwiseFinalizedStockPdf']);
