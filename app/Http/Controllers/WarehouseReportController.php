@@ -1458,6 +1458,7 @@ class WarehouseReportController extends Controller
                 $inwardQuery = DB::table('stock_entry_items')
                     ->leftJoin('stock_entries', 'stock_entry_items.stock_entry_id', '=', 'stock_entries.id')
                     ->leftJoin('store_locations', 'stock_entry_items.store_location_id', '=', 'store_locations.id')
+                    ->leftJoin('styles', 'stock_entry_items.style_id', '=', 'styles.id')
                     ->leftJoin('brands', function($join) {
                         $join->on(function($query) {
                             $query->on('stock_entry_items.brand_id', '=', 'brands.id')
@@ -1492,12 +1493,15 @@ class WarehouseReportController extends Controller
 
                 $inwardRows = $inwardQuery->select(
                     'brands.id as brand_id',
+                    'styles.style_name',
                     DB::raw('COALESCE(stock_entry_items.warehouse_id, store_locations.warehouse_id, 0) as resolved_warehouse_id'),
                     DB::raw('SUM(stock_entry_items.qty_in) as inward_qty')
-                )->groupBy('brands.id', DB::raw('COALESCE(stock_entry_items.warehouse_id, store_locations.warehouse_id, 0)'))->get();
+                )->groupBy('brands.id', 'styles.style_name', DB::raw('COALESCE(stock_entry_items.warehouse_id, store_locations.warehouse_id, 0)'))->get();
 
                 $inwardByBrandWh = [];
                 $inwardPerBrand = [];
+                $inwardStylesByBrandWh = [];
+                $inwardStylesPerBrand = [];
                 foreach ($inwardRows as $r) {
                     $bId = (int) $r->brand_id;
                     $wId = (int) $r->resolved_warehouse_id;
@@ -1505,17 +1509,22 @@ class WarehouseReportController extends Controller
                         $wId = 0;
                     }
                     $qty = floatval($r->inward_qty);
+                    $sName = trim((string) ($r->style_name ?? ''));
+                    $sKey = $sName !== '' ? strtoupper($sName) : 'OTHER';
                     if ($wId === 0 && $qty != 0.0) {
                         $hasUnassignedWh = true;
                     }
                     $inwardByBrandWh[$bId][$wId] = ($inwardByBrandWh[$bId][$wId] ?? 0) + $qty;
                     $inwardPerBrand[$bId] = ($inwardPerBrand[$bId] ?? 0) + $qty;
+                    $inwardStylesByBrandWh[$bId][$wId][$sKey] = ($inwardStylesByBrandWh[$bId][$wId][$sKey] ?? 0) + $qty;
+                    $inwardStylesPerBrand[$bId][$sKey] = ($inwardStylesPerBrand[$bId][$sKey] ?? 0) + $qty;
                 }
 
                 $salesQuery = DB::table('sales_invoice_items')
                     ->join('sales_invoices', 'sales_invoice_items.sales_invoice_id', '=', 'sales_invoices.id')
                     ->leftJoin('stock_entry_items', 'sales_invoice_items.stock_entry_item_id', '=', 'stock_entry_items.id')
                     ->leftJoin('store_locations', 'stock_entry_items.store_location_id', '=', 'store_locations.id')
+                    ->leftJoin('styles', 'stock_entry_items.style_id', '=', 'styles.id')
                     ->leftJoin('brands', function($join) {
                         $join->on(function($query) {
                             $query->on('stock_entry_items.brand_id', '=', 'brands.id')
@@ -1549,12 +1558,15 @@ class WarehouseReportController extends Controller
 
                 $salesRows = $salesQuery->select(
                     'brands.id as brand_id',
+                    'styles.style_name',
                     DB::raw('COALESCE(stock_entry_items.warehouse_id, store_locations.warehouse_id, 0) as resolved_warehouse_id'),
                     DB::raw('SUM(sales_invoice_items.quantity) as sales_qty')
-                )->groupBy('brands.id', DB::raw('COALESCE(stock_entry_items.warehouse_id, store_locations.warehouse_id, 0)'))->get();
+                )->groupBy('brands.id', 'styles.style_name', DB::raw('COALESCE(stock_entry_items.warehouse_id, store_locations.warehouse_id, 0)'))->get();
 
                 $salesByBrandWh = [];
                 $salesPerBrand = [];
+                $salesStylesByBrandWh = [];
+                $salesStylesPerBrand = [];
                 foreach ($salesRows as $r) {
                     $bId = (int) $r->brand_id;
                     $wId = (int) $r->resolved_warehouse_id;
@@ -1562,11 +1574,15 @@ class WarehouseReportController extends Controller
                         $wId = 0;
                     }
                     $qty = floatval($r->sales_qty);
+                    $sName = trim((string) ($r->style_name ?? ''));
+                    $sKey = $sName !== '' ? strtoupper($sName) : 'OTHER';
                     if ($wId === 0 && $qty != 0.0) {
                         $hasUnassignedWh = true;
                     }
                     $salesByBrandWh[$bId][$wId] = ($salesByBrandWh[$bId][$wId] ?? 0) + $qty;
                     $salesPerBrand[$bId] = ($salesPerBrand[$bId] ?? 0) + $qty;
+                    $salesStylesByBrandWh[$bId][$wId][$sKey] = ($salesStylesByBrandWh[$bId][$wId][$sKey] ?? 0) + $qty;
+                    $salesStylesPerBrand[$bId][$sKey] = ($salesStylesPerBrand[$bId][$sKey] ?? 0) + $qty;
                 }
 
                 if ($hasUnassignedWh && !$warehouseIdFilter) {
@@ -1586,6 +1602,7 @@ class WarehouseReportController extends Controller
                 );
 
                 $currentStockQuery = DB::table('stock_entry_items')
+                    ->leftJoin('styles', 'stock_entry_items.style_id', '=', 'styles.id')
                     ->leftJoin('brands', function($join) {
                         $join->on(function($query) {
                             $query->on('stock_entry_items.brand_id', '=', 'brands.id')
@@ -1616,13 +1633,25 @@ class WarehouseReportController extends Controller
                     $this->applyFgStoreTypeFilter($currentStockQuery, (int) $storeTypeIdFilter);
                 }
 
-                $currentStockPerBrand = $currentStockQuery->select(
+                $currentStockRows = $currentStockQuery->select(
                     'brands.id as brand_id',
+                    'styles.style_name',
                     DB::raw('SUM(stock_entry_items.qty_in - stock_entry_items.qty_out) as total_qty')
-                )->groupBy('brands.id')->pluck('total_qty', 'brand_id');
+                )->groupBy('brands.id', 'styles.style_name')->get();
+                $currentStockPerBrand = [];
+                $currentStockStylesPerBrand = [];
+                foreach ($currentStockRows as $r) {
+                    $bId = (int) $r->brand_id;
+                    $qty = floatval($r->total_qty);
+                    $sName = trim((string) ($r->style_name ?? ''));
+                    $sKey = $sName !== '' ? strtoupper($sName) : 'OTHER';
+                    $currentStockPerBrand[$bId] = ($currentStockPerBrand[$bId] ?? 0) + $qty;
+                    $currentStockStylesPerBrand[$bId][$sKey] = ($currentStockStylesPerBrand[$bId][$sKey] ?? 0) + $qty;
+                }
 
                 $inwardFromDateTillNowQuery = DB::table('stock_entry_items')
                     ->leftJoin('stock_entries', 'stock_entry_items.stock_entry_id', '=', 'stock_entries.id')
+                    ->leftJoin('styles', 'stock_entry_items.style_id', '=', 'styles.id')
                     ->leftJoin('brands', function($join) {
                         $join->on(function($query) {
                             $query->on('stock_entry_items.brand_id', '=', 'brands.id')
@@ -1654,14 +1683,26 @@ class WarehouseReportController extends Controller
                 if ($storeTypeIdFilter) {
                     $this->applyFgStoreTypeFilter($inwardFromDateTillNowQuery, (int) $storeTypeIdFilter);
                 }
-                $inwardTillNowPerBrand = $inwardFromDateTillNowQuery->select(
+                $inwardTillNowRows = $inwardFromDateTillNowQuery->select(
                     'brands.id as brand_id',
+                    'styles.style_name',
                     DB::raw('SUM(stock_entry_items.qty_in) as inward_qty')
-                )->groupBy('brands.id')->pluck('inward_qty', 'brand_id');
+                )->groupBy('brands.id', 'styles.style_name')->get();
+                $inwardTillNowPerBrand = [];
+                $inwardTillNowStylesPerBrand = [];
+                foreach ($inwardTillNowRows as $r) {
+                    $bId = (int) $r->brand_id;
+                    $qty = floatval($r->inward_qty);
+                    $sName = trim((string) ($r->style_name ?? ''));
+                    $sKey = $sName !== '' ? strtoupper($sName) : 'OTHER';
+                    $inwardTillNowPerBrand[$bId] = ($inwardTillNowPerBrand[$bId] ?? 0) + $qty;
+                    $inwardTillNowStylesPerBrand[$bId][$sKey] = ($inwardTillNowStylesPerBrand[$bId][$sKey] ?? 0) + $qty;
+                }
 
                 $salesFromDateTillNowQuery = DB::table('sales_invoice_items')
                     ->join('sales_invoices', 'sales_invoice_items.sales_invoice_id', '=', 'sales_invoices.id')
                     ->leftJoin('stock_entry_items', 'sales_invoice_items.stock_entry_item_id', '=', 'stock_entry_items.id')
+                    ->leftJoin('styles', 'stock_entry_items.style_id', '=', 'styles.id')
                     ->leftJoin('brands', function($join) {
                         $join->on(function($query) {
                             $query->on('stock_entry_items.brand_id', '=', 'brands.id')
@@ -1692,10 +1733,21 @@ class WarehouseReportController extends Controller
                 if ($storeTypeIdFilter) {
                     $salesFromDateTillNowQuery->whereRaw('COALESCE(stock_entry_items.store_type_id, sales_invoices.store_id) = ?', [$storeTypeIdFilter]);
                 }
-                $salesTillNowPerBrand = $salesFromDateTillNowQuery->select(
+                $salesTillNowRows = $salesFromDateTillNowQuery->select(
                     'brands.id as brand_id',
+                    'styles.style_name',
                     DB::raw('SUM(sales_invoice_items.quantity) as sales_qty')
-                )->groupBy('brands.id')->pluck('sales_qty', 'brand_id');
+                )->groupBy('brands.id', 'styles.style_name')->get();
+                $salesTillNowPerBrand = [];
+                $salesTillNowStylesPerBrand = [];
+                foreach ($salesTillNowRows as $r) {
+                    $bId = (int) $r->brand_id;
+                    $qty = floatval($r->sales_qty);
+                    $sName = trim((string) ($r->style_name ?? ''));
+                    $sKey = $sName !== '' ? strtoupper($sName) : 'OTHER';
+                    $salesTillNowPerBrand[$bId] = ($salesTillNowPerBrand[$bId] ?? 0) + $qty;
+                    $salesTillNowStylesPerBrand[$bId][$sKey] = ($salesTillNowStylesPerBrand[$bId][$sKey] ?? 0) + $qty;
+                }
 
                 $returnsTillNowPerBrand = $this->getStockInwardReturnsPerBrand(
                     $brandIdFilter,
@@ -1746,9 +1798,51 @@ class WarehouseReportController extends Controller
                     $totSalesReturn += $salesReturn;
                     $totNetClosing += $netClosing;
 
+                    $formatStyleLines = function (array $styleMap): string {
+                        $clean = [];
+                        foreach ($styleMap as $sName => $sQty) {
+                            if (round((float) $sQty, 0) != 0) {
+                                $clean[$sName] = (float) $sQty;
+                            }
+                        }
+                        if (empty($clean)) {
+                            return '';
+                        }
+                        arsort($clean);
+                        $html = '<div class="mt-1">';
+                        foreach ($clean as $sName => $sQty) {
+                            $html .= '<div class="text-muted style-split-item" style="font-size: 0.70rem; line-height: 1.3; white-space: nowrap;">'
+                                . e($sName) . ': ' . number_format($sQty, 0)
+                                . '</div>';
+                        }
+                        $html .= '</div>';
+                        return $html;
+                    };
+
+                    $allBrandStyleKeys = array_unique(array_merge(
+                        array_keys($currentStockStylesPerBrand[$bId] ?? []),
+                        array_keys($inwardTillNowStylesPerBrand[$bId] ?? []),
+                        array_keys($salesTillNowStylesPerBrand[$bId] ?? []),
+                        array_keys($inwardStylesPerBrand[$bId] ?? []),
+                        array_keys($salesStylesPerBrand[$bId] ?? [])
+                    ));
+                    $opStyleMap = [];
+                    $closingStyleMap = [];
+                    foreach ($allBrandStyleKeys as $sKey) {
+                        $cs = floatval($currentStockStylesPerBrand[$bId][$sKey] ?? 0);
+                        $itn = floatval($inwardTillNowStylesPerBrand[$bId][$sKey] ?? 0);
+                        $stn = floatval($salesTillNowStylesPerBrand[$bId][$sKey] ?? 0);
+                        $inP = floatval($inwardStylesPerBrand[$bId][$sKey] ?? 0);
+                        $saP = floatval($salesStylesPerBrand[$bId][$sKey] ?? 0);
+                        $opS = $cs - $itn + $stn;
+                        $clS = $opS + $inP - $saP;
+                        $opStyleMap[$sKey] = $opS;
+                        $closingStyleMap[$sKey] = $clS;
+                    }
+
                     $bNameSafe = addslashes($brand->brand_name);
                     $salesLink = $sales > 0 
-                        ? '<a href="javascript:void(0)" onclick="drillDownToStockInwardSalesInvoices(event, ' . $bId . ', \'' . $bNameSafe . '\', \'\')" class="text-primary fw-bold text-decoration-underline" title="View Sales Invoices">' . number_format($sales, 0) . '</a>'
+                        ? '<a href="javascript:void(0)" onclick="drillDownToStockInwardSalesInvoices(event, ' . $bId . ', \'' . $bNameSafe . '\', \'\')" class="text-primary fw-bold text-decoration-underline" title="View Sales Invoices">' . number_format($sales, 0) . '</a>' . $formatStyleLines($salesStylesPerBrand[$bId] ?? [])
                         : '';
 
                     $rowArr = [
@@ -1759,12 +1853,12 @@ class WarehouseReportController extends Controller
                             'data-brand-name' => $brand->brand_name
                         ],
                         'brand' => '<strong>' . htmlspecialchars($brand->brand_name) . '</strong>',
-                        'op_stock' => $opStock != 0 ? number_format($opStock, 0) : '',
-                        'inward' => $inward > 0 ? number_format($inward, 0) : '',
+                        'op_stock' => $opStock != 0 ? ('<div class="fw-bold text-dark">' . number_format($opStock, 0) . '</div>' . $formatStyleLines($opStyleMap)) : '',
+                        'inward' => $inward > 0 ? ('<div class="fw-bold text-dark">' . number_format($inward, 0) . '</div>' . $formatStyleLines($inwardStylesPerBrand[$bId] ?? [])) : '',
                         'sales' => $salesLink,
-                        'closing' => $closing != 0 ? number_format($closing, 0) : '',
-                        'sales_return' => $salesReturn > 0 ? number_format($salesReturn, 0) : '',
-                        'net_closing' => $netClosing != 0 ? number_format($netClosing, 0) : '',
+                        'closing' => $closing != 0 ? ('<div class="fw-bold text-dark">' . number_format($closing, 0) . '</div>' . $formatStyleLines($closingStyleMap)) : '',
+                        'sales_return' => $salesReturn > 0 ? ('<div class="fw-bold text-dark">' . number_format($salesReturn, 0) . '</div>') : '',
+                        'net_closing' => $netClosing != 0 ? ('<div class="fw-bold text-dark">' . number_format($netClosing, 0) . '</div>' . $formatStyleLines($closingStyleMap)) : '',
                     ];
 
                     foreach ($warehouses as $wh) {
@@ -1774,9 +1868,11 @@ class WarehouseReportController extends Controller
                         $totInwardByWh[$wId] += $whIn;
                         $totSalesByWh[$wId] += $whSa;
 
-                        $rowArr['inward_wh_' . $wId] = $whIn > 0 ? number_format($whIn, 0) : '';
+                        $rowArr['inward_wh_' . $wId] = $whIn > 0
+                            ? ('<div class="fw-bold text-dark">' . number_format($whIn, 0) . '</div>' . $formatStyleLines($inwardStylesByBrandWh[$bId][$wId] ?? []))
+                            : '';
                         $rowArr['sales_wh_' . $wId] = $whSa > 0
-                            ? '<a href="javascript:void(0)" onclick="drillDownToStockInwardSalesInvoices(event, ' . $bId . ', \'' . $bNameSafe . '\', \'\')" class="text-primary fw-bold text-decoration-underline" title="View Sales Invoices">' . number_format($whSa, 0) . '</a>'
+                            ? ('<div><a href="javascript:void(0)" onclick="drillDownToStockInwardSalesInvoices(event, ' . $bId . ', \'' . $bNameSafe . '\', \'\')" class="text-primary fw-bold text-decoration-underline" title="View Sales Invoices">' . number_format($whSa, 0) . '</a></div>' . $formatStyleLines($salesStylesByBrandWh[$bId][$wId] ?? []))
                             : '';
                     }
 
@@ -6727,6 +6823,7 @@ class WarehouseReportController extends Controller
         $inwardQuery = DB::table('stock_entry_items')
             ->leftJoin('stock_entries', 'stock_entry_items.stock_entry_id', '=', 'stock_entries.id')
             ->leftJoin('store_locations', 'stock_entry_items.store_location_id', '=', 'store_locations.id')
+            ->leftJoin('styles', 'stock_entry_items.style_id', '=', 'styles.id')
             ->leftJoin('brands', $brandJoin('stock_entry_items'))
             ->where('stock_entry_items.stock_type', 'finished_goods')
             ->where('stock_entry_items.qty_in', '>', 0)
@@ -6748,12 +6845,15 @@ class WarehouseReportController extends Controller
 
         $inwardRows = $inwardQuery->select(
             'brands.id as brand_id',
+            'styles.style_name',
             DB::raw('COALESCE(stock_entry_items.warehouse_id, store_locations.warehouse_id, 0) as resolved_warehouse_id'),
             DB::raw('SUM(stock_entry_items.qty_in) as inward_qty')
-        )->groupBy('brands.id', DB::raw('COALESCE(stock_entry_items.warehouse_id, store_locations.warehouse_id, 0)'))->get();
+        )->groupBy('brands.id', 'styles.style_name', DB::raw('COALESCE(stock_entry_items.warehouse_id, store_locations.warehouse_id, 0)'))->get();
 
         $inwardByBrandWh = [];
         $inwardPerBrand = [];
+        $inwardStylesByBrandWh = [];
+        $inwardStylesPerBrand = [];
         $activeWhIds = array_column($warehouses, 'id');
         $hasUnassignedWh = false;
         foreach ($inwardRows as $r) {
@@ -6763,17 +6863,22 @@ class WarehouseReportController extends Controller
                 $wId = 0;
             }
             $qty = floatval($r->inward_qty);
+            $sName = trim((string) ($r->style_name ?? ''));
+            $sKey = $sName !== '' ? strtoupper($sName) : 'OTHER';
             if ($wId === 0 && $qty != 0.0) {
                 $hasUnassignedWh = true;
             }
             $inwardByBrandWh[$bId][$wId] = ($inwardByBrandWh[$bId][$wId] ?? 0) + $qty;
             $inwardPerBrand[$bId] = ($inwardPerBrand[$bId] ?? 0) + $qty;
+            $inwardStylesByBrandWh[$bId][$wId][$sKey] = ($inwardStylesByBrandWh[$bId][$wId][$sKey] ?? 0) + $qty;
+            $inwardStylesPerBrand[$bId][$sKey] = ($inwardStylesPerBrand[$bId][$sKey] ?? 0) + $qty;
         }
 
         $salesQuery = DB::table('sales_invoice_items')
             ->join('sales_invoices', 'sales_invoice_items.sales_invoice_id', '=', 'sales_invoices.id')
             ->leftJoin('stock_entry_items', 'sales_invoice_items.stock_entry_item_id', '=', 'stock_entry_items.id')
             ->leftJoin('store_locations', 'stock_entry_items.store_location_id', '=', 'store_locations.id')
+            ->leftJoin('styles', 'stock_entry_items.style_id', '=', 'styles.id')
             ->leftJoin('brands', function ($join) {
                 $join->on(function ($query) {
                     $query->on('stock_entry_items.brand_id', '=', 'brands.id')
@@ -6807,12 +6912,15 @@ class WarehouseReportController extends Controller
 
         $salesRows = $salesQuery->select(
             'brands.id as brand_id',
+            'styles.style_name',
             DB::raw('COALESCE(stock_entry_items.warehouse_id, store_locations.warehouse_id, 0) as resolved_warehouse_id'),
             DB::raw('SUM(sales_invoice_items.quantity) as sales_qty')
-        )->groupBy('brands.id', DB::raw('COALESCE(stock_entry_items.warehouse_id, store_locations.warehouse_id, 0)'))->get();
+        )->groupBy('brands.id', 'styles.style_name', DB::raw('COALESCE(stock_entry_items.warehouse_id, store_locations.warehouse_id, 0)'))->get();
 
         $salesByBrandWh = [];
         $salesPerBrand = [];
+        $salesStylesByBrandWh = [];
+        $salesStylesPerBrand = [];
         foreach ($salesRows as $r) {
             $bId = (int) $r->brand_id;
             $wId = (int) $r->resolved_warehouse_id;
@@ -6820,11 +6928,15 @@ class WarehouseReportController extends Controller
                 $wId = 0;
             }
             $qty = floatval($r->sales_qty);
+            $sName = trim((string) ($r->style_name ?? ''));
+            $sKey = $sName !== '' ? strtoupper($sName) : 'OTHER';
             if ($wId === 0 && $qty != 0.0) {
                 $hasUnassignedWh = true;
             }
             $salesByBrandWh[$bId][$wId] = ($salesByBrandWh[$bId][$wId] ?? 0) + $qty;
             $salesPerBrand[$bId] = ($salesPerBrand[$bId] ?? 0) + $qty;
+            $salesStylesByBrandWh[$bId][$wId][$sKey] = ($salesStylesByBrandWh[$bId][$wId][$sKey] ?? 0) + $qty;
+            $salesStylesPerBrand[$bId][$sKey] = ($salesStylesPerBrand[$bId][$sKey] ?? 0) + $qty;
         }
 
         if ($hasUnassignedWh && !$warehouseIdFilter) {
@@ -6844,6 +6956,7 @@ class WarehouseReportController extends Controller
         );
 
         $currentStockQuery = DB::table('stock_entry_items')
+            ->leftJoin('styles', 'stock_entry_items.style_id', '=', 'styles.id')
             ->leftJoin('brands', $brandJoin('stock_entry_items'))
             ->where('stock_entry_items.stock_type', 'finished_goods')
             ->whereNull('stock_entry_items.deleted_at');
@@ -6861,13 +6974,25 @@ class WarehouseReportController extends Controller
             $this->applyFgStoreTypeFilter($currentStockQuery, $storeTypeIdFilter);
         }
 
-        $currentStockPerBrand = $currentStockQuery->select(
+        $currentStockRows = $currentStockQuery->select(
             'brands.id as brand_id',
+            'styles.style_name',
             DB::raw('SUM(stock_entry_items.qty_in - stock_entry_items.qty_out) as total_qty')
-        )->groupBy('brands.id')->pluck('total_qty', 'brand_id');
+        )->groupBy('brands.id', 'styles.style_name')->get();
+        $currentStockPerBrand = [];
+        $currentStockStylesPerBrand = [];
+        foreach ($currentStockRows as $r) {
+            $bId = (int) $r->brand_id;
+            $qty = floatval($r->total_qty);
+            $sName = trim((string) ($r->style_name ?? ''));
+            $sKey = $sName !== '' ? strtoupper($sName) : 'OTHER';
+            $currentStockPerBrand[$bId] = ($currentStockPerBrand[$bId] ?? 0) + $qty;
+            $currentStockStylesPerBrand[$bId][$sKey] = ($currentStockStylesPerBrand[$bId][$sKey] ?? 0) + $qty;
+        }
 
         $inwardFromDateTillNowQuery = DB::table('stock_entry_items')
             ->leftJoin('stock_entries', 'stock_entry_items.stock_entry_id', '=', 'stock_entries.id')
+            ->leftJoin('styles', 'stock_entry_items.style_id', '=', 'styles.id')
             ->leftJoin('brands', $brandJoin('stock_entry_items'))
             ->where('stock_entry_items.stock_type', 'finished_goods')
             ->where('stock_entry_items.qty_in', '>', 0)
@@ -6886,14 +7011,26 @@ class WarehouseReportController extends Controller
         if ($storeTypeIdFilter) {
             $this->applyFgStoreTypeFilter($inwardFromDateTillNowQuery, $storeTypeIdFilter);
         }
-        $inwardTillNowPerBrand = $inwardFromDateTillNowQuery->select(
+        $inwardTillNowRows = $inwardFromDateTillNowQuery->select(
             'brands.id as brand_id',
+            'styles.style_name',
             DB::raw('SUM(stock_entry_items.qty_in) as inward_qty')
-        )->groupBy('brands.id')->pluck('inward_qty', 'brand_id');
+        )->groupBy('brands.id', 'styles.style_name')->get();
+        $inwardTillNowPerBrand = [];
+        $inwardTillNowStylesPerBrand = [];
+        foreach ($inwardTillNowRows as $r) {
+            $bId = (int) $r->brand_id;
+            $qty = floatval($r->inward_qty);
+            $sName = trim((string) ($r->style_name ?? ''));
+            $sKey = $sName !== '' ? strtoupper($sName) : 'OTHER';
+            $inwardTillNowPerBrand[$bId] = ($inwardTillNowPerBrand[$bId] ?? 0) + $qty;
+            $inwardTillNowStylesPerBrand[$bId][$sKey] = ($inwardTillNowStylesPerBrand[$bId][$sKey] ?? 0) + $qty;
+        }
 
         $salesFromDateTillNowQuery = DB::table('sales_invoice_items')
             ->join('sales_invoices', 'sales_invoice_items.sales_invoice_id', '=', 'sales_invoices.id')
             ->leftJoin('stock_entry_items', 'sales_invoice_items.stock_entry_item_id', '=', 'stock_entry_items.id')
+            ->leftJoin('styles', 'stock_entry_items.style_id', '=', 'styles.id')
             ->leftJoin('brands', function ($join) {
                 $join->on(function ($query) {
                     $query->on('stock_entry_items.brand_id', '=', 'brands.id')
@@ -6924,10 +7061,21 @@ class WarehouseReportController extends Controller
         if ($storeTypeIdFilter) {
             $salesFromDateTillNowQuery->whereRaw('COALESCE(stock_entry_items.store_type_id, sales_invoices.store_id) = ?', [$storeTypeIdFilter]);
         }
-        $salesTillNowPerBrand = $salesFromDateTillNowQuery->select(
+        $salesTillNowRows = $salesFromDateTillNowQuery->select(
             'brands.id as brand_id',
+            'styles.style_name',
             DB::raw('SUM(sales_invoice_items.quantity) as sales_qty')
-        )->groupBy('brands.id')->pluck('sales_qty', 'brand_id');
+        )->groupBy('brands.id', 'styles.style_name')->get();
+        $salesTillNowPerBrand = [];
+        $salesTillNowStylesPerBrand = [];
+        foreach ($salesTillNowRows as $r) {
+            $bId = (int) $r->brand_id;
+            $qty = floatval($r->sales_qty);
+            $sName = trim((string) ($r->style_name ?? ''));
+            $sKey = $sName !== '' ? strtoupper($sName) : 'OTHER';
+            $salesTillNowPerBrand[$bId] = ($salesTillNowPerBrand[$bId] ?? 0) + $qty;
+            $salesTillNowStylesPerBrand[$bId][$sKey] = ($salesTillNowStylesPerBrand[$bId][$sKey] ?? 0) + $qty;
+        }
 
         $returnsTillNowPerBrand = $this->getStockInwardReturnsPerBrand(
             $brandIdFilter,
@@ -6970,14 +7118,50 @@ class WarehouseReportController extends Controller
                 continue;
             }
 
+            $cleanStyles = function (array $styleMap): array {
+                $out = [];
+                foreach ($styleMap as $sName => $sQty) {
+                    if (round((float) $sQty, 0) != 0) {
+                        $out[$sName] = (float) $sQty;
+                    }
+                }
+                arsort($out);
+                return $out;
+            };
+
+            $allBrandStyleKeys = array_unique(array_merge(
+                array_keys($currentStockStylesPerBrand[$bId] ?? []),
+                array_keys($inwardTillNowStylesPerBrand[$bId] ?? []),
+                array_keys($salesTillNowStylesPerBrand[$bId] ?? []),
+                array_keys($inwardStylesPerBrand[$bId] ?? []),
+                array_keys($salesStylesPerBrand[$bId] ?? [])
+            ));
+            $opStyleMap = [];
+            $closingStyleMap = [];
+            foreach ($allBrandStyleKeys as $sKey) {
+                $cs = floatval($currentStockStylesPerBrand[$bId][$sKey] ?? 0);
+                $itn = floatval($inwardTillNowStylesPerBrand[$bId][$sKey] ?? 0);
+                $stn = floatval($salesTillNowStylesPerBrand[$bId][$sKey] ?? 0);
+                $inP = floatval($inwardStylesPerBrand[$bId][$sKey] ?? 0);
+                $saP = floatval($salesStylesPerBrand[$bId][$sKey] ?? 0);
+                $opS = $cs - $itn + $stn;
+                $clS = $opS + $inP - $saP;
+                $opStyleMap[$sKey] = $opS;
+                $closingStyleMap[$sKey] = $clS;
+            }
+
             $brandInwardWh = [];
             $brandSalesWh = [];
+            $brandInwardStylesWh = [];
+            $brandSalesStylesWh = [];
             foreach ($warehouses as $wh) {
                 $wId = $wh['id'];
                 $inQty = floatval($inwardByBrandWh[$bId][$wId] ?? 0);
                 $saQty = floatval($salesByBrandWh[$bId][$wId] ?? 0);
                 $brandInwardWh[$wId] = $inQty;
                 $brandSalesWh[$wId] = $saQty;
+                $brandInwardStylesWh[$wId] = $cleanStyles($inwardStylesByBrandWh[$bId][$wId] ?? []);
+                $brandSalesStylesWh[$wId] = $cleanStyles($salesStylesByBrandWh[$bId][$wId] ?? []);
                 $totals['inward_by_wh'][$wId] += $inQty;
                 $totals['sales_by_wh'][$wId] += $saQty;
             }
@@ -6990,11 +7174,16 @@ class WarehouseReportController extends Controller
             $rows[] = [
                 'brand_name' => $brand->brand_name,
                 'op_stock' => $opStock,
+                'op_stock_styles' => $cleanStyles($opStyleMap),
                 'inward_by_wh' => $brandInwardWh,
+                'inward_styles_by_wh' => $brandInwardStylesWh,
                 'sales_by_wh' => $brandSalesWh,
+                'sales_styles_by_wh' => $brandSalesStylesWh,
                 'closing' => $closing,
+                'closing_styles' => $cleanStyles($closingStyleMap),
                 'sales_return' => $salesReturn,
                 'net_closing' => $netClosing,
+                'net_closing_styles' => $cleanStyles($closingStyleMap),
             ];
         }
 

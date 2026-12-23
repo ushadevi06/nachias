@@ -158,12 +158,19 @@
             vertical-align: middle;
         }
         .report-table tbody td {
-            padding: 6px 7px;
+            padding: 5px 6px;
             border: 1px solid #d8b4fe;
-            font-size: 9.5px;
+            font-size: 9px;
             text-align: center;
-            vertical-align: middle;
+            vertical-align: top;
             color: #1e293b;
+        }
+        .style-line {
+            font-size: 6.8px;
+            color: #64748b;
+            line-height: 1.25;
+            font-weight: normal;
+            white-space: nowrap;
         }
         .report-table tbody tr:nth-child(odd) {
             background-color: #ffffff;
@@ -429,21 +436,42 @@
             @forelse($rows as $row)
                 <tr>
                     <td class="brand-cell">{{ $row['brand_name'] }}</td>
-                    <td class="num-strong">{{ number_format($row['op_stock'] ?? 0, 0) }}</td>
+                    <td class="num-strong">
+                        @if(($row['op_stock'] ?? 0) != 0)
+                            <div>{{ number_format($row['op_stock'] ?? 0, 0) }}</div>
+                            @foreach(($row['op_stock_styles'] ?? []) as $sName => $sQty)
+                                <div class="style-line">{{ $sName }}: {{ number_format($sQty, 0) }}</div>
+                            @endforeach
+                        @else
+                            0
+                        @endif
+                    </td>
                     @if(count($warehouses) > 0)
                         @foreach($warehouses as $wh)
-                            @php $inQty = $row['inward_by_wh'][$wh['id']] ?? 0; @endphp
+                            @php
+                                $inQty = $row['inward_by_wh'][$wh['id']] ?? 0;
+                                $inStyles = $row['inward_styles_by_wh'][$wh['id']] ?? [];
+                            @endphp
                             <td>
                                 @if($inQty != 0)
-                                    <span class="qty-inward">{{ number_format($inQty, 0) }}</span>
+                                    <div class="qty-inward">{{ number_format($inQty, 0) }}</div>
+                                    @foreach($inStyles as $sName => $sQty)
+                                        <div class="style-line">{{ $sName }}: {{ number_format($sQty, 0) }}</div>
+                                    @endforeach
                                 @endif
                             </td>
                         @endforeach
                         @foreach($warehouses as $wh)
-                            @php $saQty = $row['sales_by_wh'][$wh['id']] ?? 0; @endphp
+                            @php
+                                $saQty = $row['sales_by_wh'][$wh['id']] ?? 0;
+                                $saStyles = $row['sales_styles_by_wh'][$wh['id']] ?? [];
+                            @endphp
                             <td>
                                 @if($saQty != 0)
-                                    <span class="qty-sales">{{ number_format($saQty, 0) }}</span>
+                                    <div class="qty-sales">{{ number_format($saQty, 0) }}</div>
+                                    @foreach($saStyles as $sName => $sQty)
+                                        <div class="style-line">{{ $sName }}: {{ number_format($sQty, 0) }}</div>
+                                    @endforeach
                                 @endif
                             </td>
                         @endforeach
@@ -451,14 +479,32 @@
                         <td></td>
                         <td></td>
                     @endif
-                    <td class="num-strong">{{ number_format($row['closing'] ?? 0, 0) }}</td>
+                    <td class="num-strong">
+                        @if(($row['closing'] ?? 0) != 0)
+                            <div>{{ number_format($row['closing'] ?? 0, 0) }}</div>
+                            @foreach(($row['closing_styles'] ?? []) as $sName => $sQty)
+                                <div class="style-line">{{ $sName }}: {{ number_format($sQty, 0) }}</div>
+                            @endforeach
+                        @else
+                            0
+                        @endif
+                    </td>
                     @php $retQty = $row['sales_return'] ?? 0; @endphp
                     <td>
                         @if($retQty != 0)
                             <span class="qty-return">{{ number_format($retQty, 0) }}</span>
                         @endif
                     </td>
-                    <td class="num-strong">{{ number_format($row['net_closing'] ?? 0, 0) }}</td>
+                    <td class="num-strong">
+                        @if(($row['net_closing'] ?? 0) != 0)
+                            <div>{{ number_format($row['net_closing'] ?? 0, 0) }}</div>
+                            @foreach(($row['net_closing_styles'] ?? []) as $sName => $sQty)
+                                <div class="style-line">{{ $sName }}: {{ number_format($sQty, 0) }}</div>
+                            @endforeach
+                        @else
+                            0
+                        @endif
+                    </td>
                 </tr>
             @empty
                 <tr>
