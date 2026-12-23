@@ -58,7 +58,7 @@ class BrandwiseFgStockExport implements FromArray, WithTitle, WithStyles, WithEv
 
     protected function rateFormula(string $qtyCol, string $valCol, int $row): string
     {
-        return "=IF({$qtyCol}{$row}>0,{$valCol}{$row}/{$qtyCol}{$row},0)";
+        return "=IF({$qtyCol}{$row}<>0,{$valCol}{$row}/{$qtyCol}{$row},0)";
     }
 
     protected function emptyTotalsBucket(): array

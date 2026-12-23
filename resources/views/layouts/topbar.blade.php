@@ -691,11 +691,11 @@ $isSuper = $user->id == 1;
                                                 </li>
                                             @endif
                                             
-                                            {{-- <li class="menu-item {{ request()->is('swatches*') ? 'active' : '' }}">
+                                             <li class="menu-item {{ request()->is('swatches*') ? 'active' : '' }}">
                                                 <a href="{{ url('swatches') }}" class="menu-link">
                                                     <div>Swatch Management</div>
                                                 </a>
-                                            </li> --}}
+                                            </li> 
                                         </ul>
                                     </li>
                                 @endif
