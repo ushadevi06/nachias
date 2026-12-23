@@ -163,26 +163,37 @@ class PurchaseReportController extends Controller
             return response()->json($html);
         }
 
-        $mappedBrandIds = DB::table('brand_store_categories')
-            ->where('store_category_id', 7)
-            ->pluck('brand_id')
-            ->toArray();
-
-        $stockBrandIds = DB::table('stock_entry_items')
-            ->whereNotNull('brand_id')
-            ->where('brand_id', '>', 0)
-            ->where('store_category_id', 7)
-            ->whereNull('deleted_at')
-            ->pluck('brand_id')
-            ->toArray();
-
-        $dhotiBrandIds = array_unique(array_merge($mappedBrandIds, $stockBrandIds));
+        $dhotiBrandIds = $this->getMappedStoreBrandIds(7);
+        if (empty($dhotiBrandIds)) {
+            $dhotiBrandIds = DB::table('stock_entry_items')
+                ->whereNotNull('brand_id')
+                ->where('brand_id', '>', 0)
+                ->where('store_category_id', 7)
+                ->whereNull('deleted_at')
+                ->distinct()
+                ->pluck('brand_id')
+                ->toArray();
+        }
         $brands = empty($dhotiBrandIds)
             ? collect()
             : \App\Models\Brand::whereIn('id', $dhotiBrandIds)->orderBy('brand_name', 'asc')->get();
 
         $suppliers = Supplier::where('status', 'Active')->get();
         return view('reports.purchase_reports.dhoties_store', compact('suppliers', 'brands'));
+    }
+
+    /**
+     * Get brand IDs explicitly mapped to a store category in Brand Master.
+     */
+    private function getMappedStoreBrandIds(int $storeCategoryId): array
+    {
+        return DB::table('brand_store_categories')
+            ->where('store_category_id', $storeCategoryId)
+            ->pluck('brand_id')
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
     }
 
     private function buildSupplierPerformanceData($suppliers, Request $request)
@@ -393,6 +404,13 @@ class PurchaseReportController extends Controller
             $query->whereHas('rawMaterial', function ($q) use ($storeCategoryId) {
                 $q->where('store_category_id', $storeCategoryId);
             });
+        }
+
+        if ((int) $storeCategoryId === 7) {
+            $mappedBrandIds = $this->getMappedStoreBrandIds(7);
+            if (!empty($mappedBrandIds)) {
+                $query->whereIn('brand_id', $mappedBrandIds);
+            }
         }
 
         if ($request->supplier_id) {
@@ -3588,6 +3606,13 @@ class PurchaseReportController extends Controller
         ->where('store_category_id', $storeCategoryId)
         ->whereNull('deleted_at');
 
+        if ((int) $storeCategoryId === 7) {
+            $mappedBrandIds = $this->getMappedStoreBrandIds(7);
+            if (!empty($mappedBrandIds)) {
+                $query->whereIn('brand_id', $mappedBrandIds);
+            }
+        }
+
         if ($rawMaterialId && $rawMaterialId > 0) {
             $query->where('raw_material_id', $rawMaterialId);
         } elseif ($itemId && $itemId > 0) {
@@ -4281,6 +4306,12 @@ class PurchaseReportController extends Controller
         if ($toDate) {
             $query->where('sei.created_at', '<=', $toDate);
         }
+        if ((int) $storeCategoryId === 7) {
+            $mappedBrandIds = $this->getMappedStoreBrandIds(7);
+            if (!empty($mappedBrandIds)) {
+                $query->whereIn('sei.brand_id', $mappedBrandIds);
+            }
+        }
         if ($brandId) {
             $query->where('sei.brand_id', $brandId);
         }
@@ -4449,6 +4480,12 @@ class PurchaseReportController extends Controller
 
         if ($toDate) {
             $query->where('sei.created_at', '<=', $toDate);
+        }
+        if ((int) $storeCategoryId === 7) {
+            $mappedBrandIds = $this->getMappedStoreBrandIds(7);
+            if (!empty($mappedBrandIds)) {
+                $query->whereIn('sei.brand_id', $mappedBrandIds);
+            }
         }
         if ($brandId) {
             $query->where('sei.brand_id', $brandId);
