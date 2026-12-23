@@ -2333,8 +2333,8 @@ class JobCardEntryController extends Controller
                     if (!isset($lm['meter']) || $lm['meter'] === '' || floatval($lm['meter']) <= 0) {
                         $validator->errors()->add("fabrics.{$fIdx}.lay_marks.{$lmIdx}.meter", "This field is required");
                     }
-                    if (!isset($lm['no_of_lay']) || $lm['no_of_lay'] === '' || intval($lm['no_of_lay']) <= 0) {
-                        $validator->errors()->add("fabrics.{$fIdx}.lay_marks.{$lmIdx}.no_of_lay", "This field is required");
+                    if (!isset($lm['no_of_lay']) || $lm['no_of_lay'] === '' || intval($lm['no_of_lay']) <= 0 || floor((float)$lm['no_of_lay']) != (float)$lm['no_of_lay']) {
+                        $validator->errors()->add("fabrics.{$fIdx}.lay_marks.{$lmIdx}.no_of_lay", "This field must be a whole number");
                     }
                 }
             }
@@ -2675,8 +2675,8 @@ class JobCardEntryController extends Controller
                     if (!isset($lm['meter']) || $lm['meter'] === '' || floatval($lm['meter']) <= 0) {
                         $validator->errors()->add("fabrics.{$fIdx}.lay_marks.{$lmIdx}.meter", "This field is required");
                     }
-                    if (!isset($lm['no_of_lay']) || $lm['no_of_lay'] === '' || intval($lm['no_of_lay']) <= 0) {
-                        $validator->errors()->add("fabrics.{$fIdx}.lay_marks.{$lmIdx}.no_of_lay", "This field is required");
+                    if (!isset($lm['no_of_lay']) || $lm['no_of_lay'] === '' || intval($lm['no_of_lay']) <= 0 || floor((float)$lm['no_of_lay']) != (float)$lm['no_of_lay']) {
+                        $validator->errors()->add("fabrics.{$fIdx}.lay_marks.{$lmIdx}.no_of_lay", "This field must be a whole number");
                     }
                 }
             }

@@ -606,42 +606,45 @@ class PurchaseInvoiceController extends Controller
                                 ]);
                             }
 
-                            if ($id) {
-                                $existingItem = PurchaseInvoiceItem::where('purchase_invoice_id', $id)->where('purchase_order_item_id', $item['purchase_order_item_id'] ?? null)->first();
-                                if ($existingItem) {
-                                    $oldRate = floatval($existingItem->rate);
-                                    $newRate = floatval($item['rate']);
+                            $existingItem = $id
+                                ? PurchaseInvoiceItem::where('purchase_invoice_id', $id)
+                                    ->where('purchase_order_item_id', $item['purchase_order_item_id'] ?? null)
+                                    ->first()
+                                : null;
 
-                                    $existingItem->update([
-                                        'brand_id' => $item['brand_id'] ?? $existingItem->brand_id,
-                                        'style_id' => $item['style_id'] ?? $existingItem->style_id,
-                                        'fabric_width_id' => $item['fabric_width_id'] ?? $existingItem->fabric_width_id,
-                                        'hsn_code' => $item['hsn_code'] ?? $existingItem->hsn_code,
-                                        'rate' => $newRate,
-                                        'quantity' => $item['quantity'],
-                                        'amount' => $item['quantity'] * $newRate,
-                                        'qty_received' => $item['quantity'],
-                                        'qty_invoiced' => $item['quantity'],
-                                        'cgst_percent' => $item['cgst_percent'] ?? 0,
-                                        'cgst_amount' => $item['cgst_amount'] ?? 0,
-                                        'sgst_percent' => $item['sgst_percent'] ?? 0,
-                                        'sgst_amount' => $item['sgst_amount'] ?? 0,
-                                        'igst_percent' => $item['igst_percent'] ?? 0,
-                                        'igst_amount' => $item['igst_amount'] ?? 0,
-                                    ]);
+                            if ($existingItem) {
+                                $oldRate = floatval($existingItem->rate);
+                                $newRate = floatval($item['rate']);
 
-                                    if ($oldRate !== $newRate) {
-                                        $grnItems = \DB::table('grn_entry_items')->where('purchase_invoice_item_id', $existingItem->id)->get();
-                                        foreach ($grnItems as $grnItem) {
-                                            \DB::table('grn_entry_items')->where('id', $grnItem->id)->update([
-                                                'rate' => $newRate,
-                                                'amount' => $grnItem->qty_received * $newRate
-                                            ]);
-                                            
-                                            \DB::table('stock_entry_items')->where('grn_entry_item_id', $grnItem->id)->update([
-                                                'price' => $newRate
-                                            ]);
-                                        }
+                                $existingItem->update([
+                                    'brand_id' => $item['brand_id'] ?? $existingItem->brand_id,
+                                    'style_id' => $item['style_id'] ?? $existingItem->style_id,
+                                    'fabric_width_id' => $item['fabric_width_id'] ?? $existingItem->fabric_width_id,
+                                    'hsn_code' => $item['hsn_code'] ?? $existingItem->hsn_code,
+                                    'rate' => $newRate,
+                                    'quantity' => $item['quantity'],
+                                    'amount' => $item['quantity'] * $newRate,
+                                    'qty_received' => $item['quantity'],
+                                    'qty_invoiced' => $item['quantity'],
+                                    'cgst_percent' => $item['cgst_percent'] ?? 0,
+                                    'cgst_amount' => $item['cgst_amount'] ?? 0,
+                                    'sgst_percent' => $item['sgst_percent'] ?? 0,
+                                    'sgst_amount' => $item['sgst_amount'] ?? 0,
+                                    'igst_percent' => $item['igst_percent'] ?? 0,
+                                    'igst_amount' => $item['igst_amount'] ?? 0,
+                                ]);
+
+                                if ($oldRate !== $newRate) {
+                                    $grnItems = \DB::table('grn_entry_items')->where('purchase_invoice_item_id', $existingItem->id)->get();
+                                    foreach ($grnItems as $grnItem) {
+                                        \DB::table('grn_entry_items')->where('id', $grnItem->id)->update([
+                                            'rate' => $newRate,
+                                            'amount' => $grnItem->qty_received * $newRate
+                                        ]);
+
+                                        \DB::table('stock_entry_items')->where('grn_entry_item_id', $grnItem->id)->update([
+                                            'price' => $newRate
+                                        ]);
                                     }
                                 }
                             } else {
@@ -688,6 +691,8 @@ class PurchaseInvoiceController extends Controller
                         ]);
                     }
                 }
+
+                $this->recalculateInvoiceTotals($invoice);
 
                 DB::commit();
                 return redirect('purchase_invoices')->with('success', $message);
@@ -1185,6 +1190,103 @@ class PurchaseInvoiceController extends Controller
         return response()->json([
             'success' => true,
             'payments' => $payments
+        ]);
+    }
+
+    /**
+     * Recalculate and persist invoice totals from active items and charges
+     * so header totals always match the saved line items.
+     */
+    private function recalculateInvoiceTotals(PurchaseInvoice $invoice): void
+    {
+        $activeItems = PurchaseInvoiceItem::where('purchase_invoice_id', $invoice->id)->get();
+        $activeCharges = PurchaseInvoiceCharge::where('purchase_invoice_id', $invoice->id)->get();
+
+        $subTotal = round((float) $activeItems->sum('amount'), 2);
+        $discountPercent = (float) ($invoice->discount_percent ?? 0);
+        $discountAmount = round(($subTotal * $discountPercent) / 100, 2);
+
+        $preGstCharges = 0.0;
+        $postGstCharges = 0.0;
+        $brokerageAmount = 0.0;
+
+        foreach ($activeCharges as $charge) {
+            $chargeName = strtoupper(trim((string) $charge->charge_name));
+            $chargeAmount = (float) ($charge->charge_amount ?? 0);
+            if ($chargeName === 'BROKERAGE') {
+                $brokerageAmount += $chargeAmount;
+            } elseif ($charge->tax_type === 'Pre-GST') {
+                $preGstCharges += $chargeAmount;
+            } else {
+                $postGstCharges += $chargeAmount;
+            }
+        }
+
+        $commissionPercent = (float) ($invoice->commission ?? 0);
+        $baseCommissionAmount = ($subTotal * $commissionPercent) / 100;
+        $totalCommission = round($baseCommissionAmount + $brokerageAmount, 2);
+
+        $itemTotal = $subTotal - $discountAmount - $totalCommission;
+        $taxableAmount = max(0.0, round($itemTotal + $preGstCharges, 2));
+        $factor = $subTotal > 0 ? ($taxableAmount / $subTotal) : 1.0;
+
+        $isOtherState = (string) $invoice->other_state === '1';
+        $totalCgst = 0.0;
+        $totalSgst = 0.0;
+        $totalIgst = 0.0;
+
+        foreach ($activeItems as $activeItem) {
+            $rowTaxable = (float) $activeItem->amount * $factor;
+            if ($isOtherState) {
+                $igstAmt = round(($rowTaxable * (float) $activeItem->igst_percent) / 100, 2);
+                $activeItem->update([
+                    'igst_amount' => $igstAmt,
+                    'cgst_amount' => 0,
+                    'sgst_amount' => 0,
+                ]);
+                $totalIgst += $igstAmt;
+            } else {
+                $cgstAmt = round(($rowTaxable * (float) $activeItem->cgst_percent) / 100, 2);
+                $sgstAmt = round(($rowTaxable * (float) $activeItem->sgst_percent) / 100, 2);
+                $activeItem->update([
+                    'cgst_amount' => $cgstAmt,
+                    'sgst_amount' => $sgstAmt,
+                    'igst_amount' => 0,
+                ]);
+                $totalCgst += $cgstAmt;
+                $totalSgst += $sgstAmt;
+            }
+        }
+
+        $totalCgst = round($totalCgst, 2);
+        $totalSgst = round($totalSgst, 2);
+        $totalIgst = round($totalIgst, 2);
+        $taxAmount = $isOtherState ? $totalIgst : round($totalCgst + $totalSgst, 2);
+
+        $postGstCharges = round($postGstCharges, 2);
+        $totalBeforeRoundOff = round($taxableAmount + $taxAmount + $postGstCharges, 2);
+        $roundOff = round((float) ($invoice->round_off ?? 0), 2);
+        $grandTotal = ($invoice->round_off_type === 'Add')
+            ? round($totalBeforeRoundOff + $roundOff, 2)
+            : round($totalBeforeRoundOff - $roundOff, 2);
+        $grandTotal = max(0.0, $grandTotal);
+
+        $totalReceived = (float) PurchaseInvoicePayment::where('purchase_invoice_id', $invoice->id)->sum('amount');
+        $dueAmount = round($grandTotal - $totalReceived, 2);
+
+        $invoice->update([
+            'sub_total' => $subTotal,
+            'discount_amount' => $discountAmount,
+            'commission_amount' => $totalCommission,
+            'taxable_amount' => $taxableAmount,
+            'cgst_amount' => $totalCgst,
+            'sgst_amount' => $totalSgst,
+            'igst_amount' => $totalIgst,
+            'tax_amount' => $taxAmount,
+            'other_charges' => $postGstCharges,
+            'grand_total' => $grandTotal,
+            'received_amount' => $totalReceived,
+            'due_amount' => $dueAmount,
         ]);
     }
 }

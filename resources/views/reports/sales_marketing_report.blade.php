@@ -1751,7 +1751,7 @@ $(document).ready(function() {
 
         $('#orderReportTheadTr').html(`
             <th class="text-center" style="width: 40px;">#</th>
-            <th class="fw-bold">ITEM NAME</th>
+            <th class="fw-bold">ART NO</th>
             <th class="text-center fw-bold">SIZE</th>
             <th class="text-center fw-bold">SLEEVE</th>
             <th class="text-end fw-bold pe-3">QUANTITY</th>
@@ -1790,7 +1790,7 @@ $(document).ready(function() {
                         return meta.row + meta.settings._iDisplayStart + 1;
                     }
                 },
-                { data: 'name', name: 'item_name', className: 'fw-medium text-dark' },
+                { data: 'name', name: 'art_no', className: 'fw-medium text-dark' },
                 {
                     data: 'size',
                     name: 'size_id',

@@ -538,7 +538,7 @@ class OrderaxeService
         $artNo = strtoupper(trim(str_ireplace('Aero Cut', '', $itemName)));
         $cleanColor = strtoupper(trim((string) ($apiColor ?? '')));
 
-        if ($artNo !== '' && $cleanColor !== '' && !str_ends_with($artNo, '-' . $cleanColor)) {
+        if ($artNo !== '' && $cleanColor !== '' && ctype_digit($cleanColor) && !str_ends_with($artNo, '-' . $cleanColor)) {
             $artNo .= '-' . $cleanColor;
         }
 

@@ -471,8 +471,6 @@ $(document).ready(function() {
         const $targetTab = $('#' + targetTabId);
         if (!$targetTab.length) return;
 
-        $targetTab.html('<div class="text-center py-5 text-muted"><span class="spinner-border spinner-border-sm me-2"></span>Loading report...</div>');
-
         $.ajax({
             url: $('#fabricReportForm').attr('action'),
             method: 'GET',

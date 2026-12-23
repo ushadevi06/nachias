@@ -1235,6 +1235,20 @@
 
 <script>
     $(document).ready(function() {
+        $(document).on('keydown keypress', '.no-of-lay-input, .qty-direct-input, .qty-input', function(e) {
+            if (e.key === '.' || e.key === ',' || e.which === 190 || e.which === 110 || e.which === 188 || (e.type === 'keypress' && e.which === 46)) {
+                e.preventDefault();
+                return false;
+            }
+        });
+
+        $(document).on('input paste', '.no-of-lay-input, .qty-direct-input, .qty-input', function() {
+            var val = String($(this).val() || '');
+            if (/[^\d]/.test(val)) {
+                $(this).val(val.replace(/\D/g, ''));
+            }
+        });
+
         $(document).on('keydown keypress', 'input[type="number"], .stage-rate, .qty-input, .mtr-input, .lay-mark-table input[type="number"], .qty-direct-input, #cutting-size-table input[type="number"], #article-qty-matrix input[type="number"], #production-stages-table input[type="number"]', function(e) {
             if ($(this).hasClass('fg-art-input') || $(this).attr('type') === 'text') return;
             if (e.key === '-' || e.key === '+' || e.key === 'e' || e.key === 'E' || e.which === 45 || e.which === 43 || e.which === 189 || e.which === 109 || e.which === 107 || e.which === 187) {
@@ -2661,7 +2675,7 @@
                                     <span class="badge bg-primary fs-6 px-3 py-1">${s}</span>
                                 </td>
                                 <td class="text-center align-middle">
-                                    <input type="number" min="0" name="article_matrix[${index}][fs_${s}]" class="form-control form-control-sm qty-input text-center fw-bold" data-col="fs-${s}" data-art="${art}" data-size="${s}" value="${fsVal}" ${readonlyAttr} placeholder="0">
+                                    <input type="number" step="1" min="0" name="article_matrix[${index}][fs_${s}]" class="form-control form-control-sm qty-input text-center fw-bold" data-col="fs-${s}" data-art="${art}" data-size="${s}" value="${fsVal}" ${readonlyAttr} placeholder="0">
                                 </td>
                                 <td class="align-middle">
                                     <select name="article_matrix[${index}][size_materials][${s}]" class="form-select form-select-sm canvas-material-select" data-index="${index}" data-art="${art}" data-size="${s}" style="width: 100%;" ${isFgConverted ? 'disabled' : ''}>
@@ -2849,7 +2863,7 @@
                     const isEmptySize = isSizeMarkedEmpty('fs', s) && !(parseFloat(fsVal) > 0);
                     if (isEmptySize) fsVal = '';
                     const cellPlaceholder = isEmptySize ? '' : '0';
-                    rowHtml += `<td><input type="number" min="0" name="article_matrix[${index}][fs_${s}]" class="form-control form-control-sm qty-input text-center" data-col="fs-${s}" data-art="${art}" value="${fsVal}" ${readonlyAttr} placeholder="${cellPlaceholder}"></td>`;
+                    rowHtml += `<td><input type="number" step="1" min="0" name="article_matrix[${index}][fs_${s}]" class="form-control form-control-sm qty-input text-center" data-col="fs-${s}" data-art="${art}" value="${fsVal}" ${readonlyAttr} placeholder="${cellPlaceholder}"></td>`;
                 });
 
                 activeHsSizes.forEach(s => {
@@ -2866,7 +2880,7 @@
                     const isEmptySize = isSizeMarkedEmpty('hs', s) && !(parseFloat(hsVal) > 0);
                     if (isEmptySize) hsVal = '';
                     const cellPlaceholder = isEmptySize ? '' : '0';
-                    rowHtml += `<td><input type="number" min="0" name="article_matrix[${index}][hs_${s}]" class="form-control form-control-sm qty-input text-center" data-col="hs-${s}" data-art="${art}" value="${hsVal}" ${readonlyAttr} placeholder="${cellPlaceholder}"></td>`;
+                    rowHtml += `<td><input type="number" step="1" min="0" name="article_matrix[${index}][hs_${s}]" class="form-control form-control-sm qty-input text-center" data-col="hs-${s}" data-art="${art}" value="${hsVal}" ${readonlyAttr} placeholder="${cellPlaceholder}"></td>`;
                 });
 
                 rowHtml += `<td><input type="text" class="form-control form-control-sm row-total text-center fw-bold" readonly tabindex="-1"></td></tr>`;
@@ -3713,7 +3727,9 @@
                             const savedSizes = lm.sizes ? (Array.isArray(lm.sizes) ? lm.sizes : JSON.parse(lm.sizes)) : [];
                             const savedSleeve = lm.sleeve_type || 'F/S';
                             const savedMeter = (lm.lay_mark_meter !== null && lm.lay_mark_meter !== undefined) ? lm.lay_mark_meter : '';
-                            const savedNoOfLay = (lm.no_of_lay !== null && lm.no_of_lay !== undefined) ? lm.no_of_lay : '';
+                            const savedNoOfLay = (lm.no_of_lay !== null && lm.no_of_lay !== undefined && lm.no_of_lay !== '')
+                                ? (Number(lm.no_of_lay) === parseInt(lm.no_of_lay, 10) ? parseInt(lm.no_of_lay, 10) : lm.no_of_lay)
+                                : '';
 
                             sizeTableHtml += `
                                 <tr class="lay-mark-row">
@@ -3740,7 +3756,7 @@
                                     </td>
                                     <td style="padding: 10px; vertical-align: top;">
                                         <div style="display:flex; flex-direction:column; justify-content:center; align-items:center; height:100%;">
-                                            <input type="number" step="0.01" min="0.01" class="form-control form-control-sm text-center no-of-lay-input" name="fabrics[${index}][lay_marks][${lmIndex}][no_of_lay]" placeholder="0" value="${savedNoOfLay}" ${isTaskReadOnly}>
+                                            <input type="number" step="1" min="1" class="form-control form-control-sm text-center no-of-lay-input" name="fabrics[${index}][lay_marks][${lmIndex}][no_of_lay]" placeholder="0" value="${savedNoOfLay}" ${isTaskReadOnly}>
                                             <div class="text-danger small mt-1 lay-mark-error" style="display:none; text-align: left; width: 100%; font-weight: 500;">This field is required</div>
                                         </div>
                                     </td>
@@ -3920,7 +3936,7 @@
                     </td>
                     <td style="padding: 10px; vertical-align: top;">
                         <div style="display:flex; flex-direction:column; justify-content:center; align-items:center; height:100%;">
-                            <input type="number" step="0.01" min="0.01" class="form-control form-control-sm text-center no-of-lay-input" name="fabrics[${index}][lay_marks][${newIndex}][no_of_lay]" placeholder="0">
+                            <input type="number" step="1" min="1" class="form-control form-control-sm text-center no-of-lay-input" name="fabrics[${index}][lay_marks][${newIndex}][no_of_lay]" placeholder="0">
                             <div class="text-danger small mt-1 lay-mark-error" style="display:none; text-align: left; width: 100%; font-weight: 500;">This field is required</div>
                         </div>
                     </td>
@@ -4116,7 +4132,7 @@
                     }
 
                     vRow += `<td>
-                        <input type="number" min="0" class="form-control form-control-sm text-center fw-bold qty-direct-input dummy-input-${type}-summary-${s}" data-type="${type}" data-size="${s}" data-instance="${instanceId}" value="${finalVal}" placeholder="-">
+                        <input type="number" step="1" min="0" class="form-control form-control-sm text-center fw-bold qty-direct-input dummy-input-${type}-summary-${s}" data-type="${type}" data-size="${s}" data-instance="${instanceId}" value="${finalVal}" placeholder="-">
                     </td>`;
                 });
 

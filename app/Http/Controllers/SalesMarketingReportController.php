@@ -1388,7 +1388,8 @@ class SalesMarketingReportController extends Controller
                     $filteredQuery = clone $itemsBaseQuery;
                     if ($search) {
                         $filteredQuery->where(function($q) use ($search) {
-                            $q->where('item_name', 'like', "%{$search}%")
+                            $q->where('art_no', 'like', "%{$search}%")
+                              ->orWhere('item_name', 'like', "%{$search}%")
                               ->orWhere('size_id', 'like', "%{$search}%")
                               ->orWhere('sleeve', 'like', "%{$search}%")
                               ->orWhere('qty', 'like', "%{$search}%");
@@ -1399,7 +1400,7 @@ class SalesMarketingReportController extends Controller
                     $orderColIdx = $request->input('order.0.column');
                     $orderDir = $request->input('order.0.dir', 'asc');
                     $columnsMap = [
-                        1 => 'item_name',
+                        1 => 'art_no',
                         2 => 'size_id',
                         3 => 'sleeve',
                         4 => 'qty'
@@ -1423,7 +1424,7 @@ class SalesMarketingReportController extends Controller
                         $sd = ($s == 'Full' || $s == 'Full Sleeve') ? 'F/S' : (($s == 'Half' || $s == 'Half Sleeve') ? 'H/S' : ($s ?? '-'));
 
                         $data[] = [
-                            'name' => (string)($item->item_name ?? '-'),
+                            'name' => (string)($item->art_no ?: ($item->item_name ?? '-')),
                             'size' => (string)($item->size_id ?? '-'),
                             'sleeve' => (string)$sd,
                             'qty' => number_format((float)($item->qty ?? 0), 0)

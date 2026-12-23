@@ -167,13 +167,17 @@ class PurchaseOrderController extends Controller
 
                 $action .= '</div></div>';
 
+                $supplierName = $po->supplier
+                    ? $po->supplier->name . ' <a href="' . url('suppliers/view_details/' . $po->supplier->id) . '" target="_blank"><span class="mini-title">(' . $po->supplier->code . ')</span></a>'
+                    : '-';
+
                 $data[] = [
                     'DT_RowIndex' => $count++,
                     'po_number' => $po->po_number,
-                    'po_date' => $po->po_date->format('d-m-Y'),
-                    'supplier_name' => $po->supplier->name . ' <a href="' . url('suppliers/view_details/' . $po->supplier->id) . '" target="_blank"><span class="mini-title">(' . $po->supplier->code . ')</span></a>',
+                    'po_date' => $po->po_date?->format('d-m-Y') ?? '-',
+                    'supplier_name' => $supplierName,
                     'reference_no' => $po->reference_no ?? '-',
-                    'due_date' => $po->due_date->format('d-m-Y'),
+                    'due_date' => $po->due_date?->format('d-m-Y') ?? '-',
                     'delivery_location' => $po->storeType->store_type_name ?? '-',
                     'total_qty' => number_format($po->total_qty, 2),
                     'status' => $statusDropdown,

@@ -721,37 +721,64 @@ class GoogleDriveBackupService
             '/usr/local/mysql/bin/mysqldump',
             '/usr/local/bin/mysqldump',
             'mysqldump',
-            'C:\xampp\mysql\bin\mysqldump.exe',
+            PHP_OS_FAMILY === 'Windows' ? 'C:\xampp\mysql\bin\mysqldump.exe' : null,
         ]);
 
         $passwordPart = $dbPass ? "--password=" . escapeshellarg($dbPass) : "";
         $portPart = $dbPort ? "--port=" . escapeshellarg($dbPort) : "";
 
-        foreach ($possiblePaths as $dumpPath) {
-            $command = "\"{$dumpPath}\" --user=" . escapeshellarg($dbUser) . " {$passwordPart} --host=" . escapeshellarg($dbHost) . " {$portPart} " . escapeshellarg($dbName) . " > \"{$targetSqlPath}\" 2>&1";
-            $output = [];
-            $returnVar = -1;
+        $dumpErrors = [];
+        if (!function_exists('exec')) {
+            $dumpErrors[] = 'PHP exec() is disabled';
+        } else {
+            foreach ($possiblePaths as $dumpPath) {
+                if (file_exists($targetSqlPath)) {
+                    @unlink($targetSqlPath);
+                }
 
-            if (function_exists('exec')) {
+                $command = "\"{$dumpPath}\" --single-transaction --quick --user=" . escapeshellarg($dbUser) . " {$passwordPart} --host=" . escapeshellarg($dbHost) . " {$portPart} " . escapeshellarg($dbName) . " > \"{$targetSqlPath}\" 2>&1";
+                $output = [];
+                $returnVar = -1;
+
                 try {
                     @exec($command, $output, $returnVar);
                 } catch (\Throwable $e) {
                     $returnVar = -1;
+                    $dumpErrors[] = "{$dumpPath}: " . $e->getMessage();
+                    continue;
                 }
-            }
 
-            if ($returnVar === 0 && file_exists($targetSqlPath) && filesize($targetSqlPath) > 0) {
-                return [
-                    'success' => true,
-                    'method' => 'mysqldump',
-                    'file_path' => $targetSqlPath,
-                    'file_size' => filesize($targetSqlPath),
-                ];
+                if ($returnVar === 0 && file_exists($targetSqlPath) && filesize($targetSqlPath) > 0) {
+                    return [
+                        'success' => true,
+                        'method' => 'mysqldump',
+                        'file_path' => $targetSqlPath,
+                        'file_size' => filesize($targetSqlPath),
+                    ];
+                }
+
+                $errSnippet = '';
+                if (file_exists($targetSqlPath)) {
+                    $fSize = filesize($targetSqlPath);
+                    if ($fSize > 0) {
+                        $fh = @fopen($targetSqlPath, 'r');
+                        if ($fh) {
+                            if ($fSize > 500) {
+                                fseek($fh, -500, SEEK_END);
+                            }
+                            $errSnippet = trim((string) fread($fh, 500));
+                            fclose($fh);
+                        }
+                    }
+                }
+                $dumpErrors[] = "{$dumpPath}: " . ($errSnippet !== '' ? $errSnippet : "exit {$returnVar}");
             }
         }
+        $lastDumpError = implode(' ; ', array_unique($dumpErrors));
 
         // 2. Fallback to Pure PHP PDO Dump (Streamed line by line without memory accumulation)
-        $pdoSuccess = $this->dumpDatabaseViaPdo($targetSqlPath);
+        $pdoError = null;
+        $pdoSuccess = $this->dumpDatabaseViaPdo($targetSqlPath, $pdoError);
         if ($pdoSuccess && file_exists($targetSqlPath) && filesize($targetSqlPath) > 0) {
             return [
                 'success' => true,
@@ -763,21 +790,40 @@ class GoogleDriveBackupService
 
         return [
             'success' => false,
-            'message' => 'Both mysqldump and PHP PDO database dump failed.',
+            'message' => 'Both mysqldump and PHP PDO database dump failed. mysqldump: ' . $lastDumpError . ' | PDO: ' . ($pdoError ?: 'unknown error'),
         ];
     }
 
     /**
      * Pure PHP PDO MySQL table and data exporter with streaming writes (Low RAM usage).
      */
-    public function dumpDatabaseViaPdo(string $filePath): bool
+    public function dumpDatabaseViaPdo(string $filePath, ?string &$errorOut = null): bool
     {
         @ini_set('memory_limit', '512M');
         @ini_set('max_execution_time', '600');
         try {
-            $pdo = \Illuminate\Support\Facades\DB::connection()->getPdo();
-            // Use buffered queries for schema/table introspection
-            $pdo->setAttribute(\PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, true);
+            $dbName = config('database.connections.mysql.database') ?: env('DB_DATABASE');
+            $dbUser = config('database.connections.mysql.username') ?: env('DB_USERNAME');
+            $dbPass = config('database.connections.mysql.password') ?: env('DB_PASSWORD');
+            $dbHost = config('database.connections.mysql.host') ?: env('DB_HOST', '127.0.0.1');
+            $dbPort = config('database.connections.mysql.port') ?: env('DB_PORT', '3306');
+            $charset = config('database.connections.mysql.charset', 'utf8mb4');
+            $dsn = "mysql:host={$dbHost};port={$dbPort};dbname={$dbName};charset={$charset}";
+
+            $connectPdo = function () use ($dsn, $dbUser, $dbPass): \PDO {
+                $conn = new \PDO($dsn, $dbUser, $dbPass, [
+                    \PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION,
+                    \PDO::MYSQL_ATTR_USE_BUFFERED_QUERY => true,
+                ]);
+                try {
+                    $conn->exec('SET SESSION net_read_timeout=600, net_write_timeout=600, wait_timeout=600');
+                } catch (\Throwable $e) {
+                    // Ignore if server disallows changing session timeouts
+                }
+                return $conn;
+            };
+
+            $pdo = $connectPdo();
 
             $stmt = $pdo->query('SHOW FULL TABLES WHERE Table_type = "BASE TABLE"');
             $tables = $stmt->fetchAll(\PDO::FETCH_COLUMN);
@@ -785,6 +831,7 @@ class GoogleDriveBackupService
 
             $handle = fopen($filePath, 'w');
             if (!$handle) {
+                $errorOut = "Cannot open file for writing: {$filePath}";
                 return false;
             }
 
@@ -794,43 +841,143 @@ class GoogleDriveBackupService
             fwrite($handle, "SET SQL_MODE=\"NO_AUTO_VALUE_ON_ZERO\";\n\n");
 
             foreach ($tables as $table) {
-                // Table structure (buffered)
-                $pdo->setAttribute(\PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, true);
-                $createStmt = $pdo->query("SHOW CREATE TABLE `{$table}`");
-                $createRow = $createStmt->fetch(\PDO::FETCH_NUM);
-                $createStmt->closeCursor();
+                // Fetch table schema with reconnect retry
+                $createRow = null;
+                for ($attempt = 0; $attempt < 2; $attempt++) {
+                    try {
+                        $createStmt = $pdo->query("SHOW CREATE TABLE `{$table}`");
+                        $createRow = $createStmt->fetch(\PDO::FETCH_NUM);
+                        $createStmt->closeCursor();
+                        break;
+                    } catch (\Throwable $e) {
+                        if ($attempt === 0 && $this->isConnectionLostError($e)) {
+                            $pdo = $connectPdo();
+                            continue;
+                        }
+                        throw $e;
+                    }
+                }
 
                 if (!empty($createRow[1])) {
                     fwrite($handle, "DROP TABLE IF EXISTS `{$table}`;\n");
                     fwrite($handle, $createRow[1] . ";\n\n");
                 }
 
-                // Table rows streaming (unbuffered for low memory footprint)
-                $pdo->setAttribute(\PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, false);
-                $rowsStmt = $pdo->query("SELECT * FROM `{$table}`");
-                while ($row = $rowsStmt->fetch(\PDO::FETCH_NUM)) {
-                    $escapedValues = array_map(function ($value) use ($pdo) {
-                        if ($value === null) {
-                            return 'NULL';
-                        }
-                        return $pdo->quote($value);
-                    }, $row);
-
-                    fwrite($handle, "INSERT INTO `{$table}` VALUES(" . implode(',', $escapedValues) . ");\n");
+                // Detect single-column primary key for fast cursor-based chunking
+                $pkCol = null;
+                $pkIndex = null;
+                $pkStmt = $pdo->query("SHOW KEYS FROM `{$table}` WHERE Key_name = 'PRIMARY'");
+                $pkRows = $pkStmt->fetchAll(\PDO::FETCH_ASSOC);
+                $pkStmt->closeCursor();
+                if (count($pkRows) === 1 && !empty($pkRows[0]['Column_name'])) {
+                    $pkCol = $pkRows[0]['Column_name'];
+                    $colsStmt = $pdo->query("SHOW COLUMNS FROM `{$table}`");
+                    $colNames = $colsStmt->fetchAll(\PDO::FETCH_COLUMN);
+                    $colsStmt->closeCursor();
+                    $idx = array_search($pkCol, $colNames, true);
+                    if ($idx !== false) {
+                        $pkIndex = $idx;
+                    } else {
+                        $pkCol = null;
+                    }
                 }
-                $rowsStmt->closeCursor();
+
+                $chunkSize = 2000;
+                $insertBatchSize = 250;
+                $offset = 0;
+                $lastPk = null;
+                $hasLastPk = false;
+
+                while (true) {
+                    $rows = null;
+                    for ($chunkAttempt = 0; $chunkAttempt < 3; $chunkAttempt++) {
+                        try {
+                            if ($pkCol !== null && $pkIndex !== null) {
+                                if (!$hasLastPk) {
+                                    $rowsStmt = $pdo->query("SELECT * FROM `{$table}` ORDER BY `{$pkCol}` ASC LIMIT {$chunkSize}");
+                                } else {
+                                    $rowsStmt = $pdo->prepare("SELECT * FROM `{$table}` WHERE `{$pkCol}` > ? ORDER BY `{$pkCol}` ASC LIMIT {$chunkSize}");
+                                    $rowsStmt->execute([$lastPk]);
+                                }
+                            } else {
+                                $rowsStmt = $pdo->query("SELECT * FROM `{$table}` LIMIT {$chunkSize} OFFSET {$offset}");
+                            }
+
+                            $rows = $rowsStmt->fetchAll(\PDO::FETCH_NUM);
+                            $rowsStmt->closeCursor();
+                            break;
+                        } catch (\Throwable $chunkEx) {
+                            if ($chunkAttempt < 2 && $this->isConnectionLostError($chunkEx)) {
+                                $pdo = $connectPdo();
+                                continue;
+                            }
+                            throw $chunkEx;
+                        }
+                    }
+
+                    if (empty($rows)) {
+                        break;
+                    }
+
+                    $batch = [];
+                    foreach ($rows as $row) {
+                        $escapedValues = array_map(function ($value) use ($pdo) {
+                            if ($value === null) {
+                                return 'NULL';
+                            }
+                            return $pdo->quote((string) $value);
+                        }, $row);
+
+                        $batch[] = '(' . implode(',', $escapedValues) . ')';
+
+                        if (count($batch) >= $insertBatchSize) {
+                            fwrite($handle, "INSERT INTO `{$table}` VALUES " . implode(',', $batch) . ";\n");
+                            $batch = [];
+                        }
+                    }
+
+                    if (!empty($batch)) {
+                        fwrite($handle, "INSERT INTO `{$table}` VALUES " . implode(',', $batch) . ";\n");
+                    }
+
+                    $rowCount = count($rows);
+                    if ($pkCol !== null && $pkIndex !== null) {
+                        $lastRow = $rows[$rowCount - 1];
+                        $lastPk = $lastRow[$pkIndex];
+                        $hasLastPk = true;
+                    } else {
+                        $offset += $rowCount;
+                    }
+
+                    unset($rows);
+                    fflush($handle);
+
+                    if ($rowCount < $chunkSize) {
+                        break;
+                    }
+                }
+
                 fwrite($handle, "\n");
                 fflush($handle);
             }
 
-            $pdo->setAttribute(\PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, true);
             fwrite($handle, "SET FOREIGN_KEY_CHECKS=1;\n");
             fclose($handle);
             return true;
         } catch (\Throwable $e) {
+            $errorOut = $e->getMessage();
             Log::error("PDO Database Dump Failed: " . $e->getMessage());
             return false;
         }
+    }
+
+    private function isConnectionLostError(\Throwable $e): bool
+    {
+        $msg = $e->getMessage();
+        return stripos($msg, 'gone away') !== false
+            || stripos($msg, 'Lost connection') !== false
+            || stripos($msg, '2006') !== false
+            || stripos($msg, '2013') !== false;
     }
 
     private function base64UrlEncode(string $data): string
