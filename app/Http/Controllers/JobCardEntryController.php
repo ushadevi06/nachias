@@ -371,7 +371,7 @@ class JobCardEntryController extends Controller
 
             $validator = Validator::make($request->all(), $rules, $messages);
 
-            $validator->after(function ($validator) use ($request, $id) {
+            $validator->after(function ($validator) use ($request, $id, $isCanvas) {
                 $totalFs = (float) ($request->total_qty_fs ?? 0);
                 $totalHs = (float) ($request->total_qty_hs ?? 0);
                 $submittedGrandTotal = $totalFs + $totalHs;
@@ -414,6 +414,44 @@ class JobCardEntryController extends Controller
 
                 $fabrics = $request->input('fabrics', []);
                 $articleMatrix = collect($request->input('article_matrix', []));
+
+                if (!$isCanvas && is_array($fabrics) && count($fabrics) > 0) {
+                    $hasAccessoryItem = false;
+                    foreach ($fabrics as $fCheck) {
+                        $fArtNo = isset($fCheck['art_no']) ? trim($fCheck['art_no']) : '';
+                        if ($fArtNo === '') {
+                            continue;
+                        }
+                        $fCatId = (int) ($fCheck['store_category_id'] ?? 0);
+                        $fIsDhoti = !empty($fCheck['is_dhoti']) || ($fCatId === 7);
+                        if (!$fIsDhoti && $fCatId === 2) {
+                            $seiCheck = StockEntryItem::with('brand')
+                                ->where('art_no', $fArtNo)
+                                ->when(!empty($fCheck['stock_entry_id']), fn ($q) => $q->where('stock_entry_id', $fCheck['stock_entry_id']))
+                                ->orderBy('id', 'desc')
+                                ->first();
+                            $seiBrand = strtoupper(trim((string) ($seiCheck?->brand?->brand_name ?? '')));
+                            if (in_array($seiBrand, ['DHOTIS', 'DHOTI'], true)) {
+                                $fIsDhoti = true;
+                            }
+                        }
+                        if (!$fIsDhoti && $fCatId !== 1 && $fCatId !== 0) {
+                            $hasAccessoryItem = true;
+                            break;
+                        }
+                        if ($fCatId === 0) {
+                            $fRm = RawMaterial::where('code', $fArtNo)->orWhere('name', $fArtNo)->first();
+                            $rmCatId = (int) ($fRm->store_category_id ?? 0);
+                            if ($rmCatId !== 1 && $rmCatId !== 7 && $rmCatId !== 0) {
+                                $hasAccessoryItem = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!$hasAccessoryItem) {
+                        $validator->errors()->add('fabrics', 'Please add at least one Accessories to proceed.');
+                    }
+                }
 
                 foreach ($fabrics as $index => $fabric) {
                     $artNo = isset($fabric['art_no']) ? trim($fabric['art_no']) : null;

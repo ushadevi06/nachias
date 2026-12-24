@@ -1862,6 +1862,23 @@
             $('.text-danger.small.fw-bold, .backend-error, .lay-mark-error').hide();
             $('.lay-mark-row .is-invalid').removeClass('is-invalid');
 
+            if (!isCanvasMode() && Array.isArray(currentArtData) && currentArtData.length > 0) {
+                const hasAccessoryItem = currentArtData.some(function(d) {
+                    const isDhotiItem = !!(d.is_dhoti || d.store_category_id == 7);
+                    const isFabricItem = !isDhotiItem && (d.store_category_id == 1);
+                    return !isFabricItem && !isDhotiItem;
+                });
+                if (!hasAccessoryItem) {
+                    Swal.fire({
+                        icon: 'error',
+                        title: 'Validation Error',
+                        text: 'Please add at least one Accessories to proceed.',
+                        confirmButtonColor: '#6200ee'
+                    });
+                    return false;
+                }
+            }
+
             let hasLayMarkError = false;
             $('.lay-mark-row').each(function() {
                 const $row = $(this);
