@@ -1842,6 +1842,8 @@ class PurchaseReportController extends Controller
                     $materialNames = [];
                     $brandNamesList = [];
                     $orderStyles = [];
+					$receivedStyles = [];
+                    $balanceStyles = [];
                     $receivedStyles = [];
                     $balanceStyles = [];
 

@@ -1127,7 +1127,12 @@ class SalesOrderController extends Controller
         $skus = [];
         foreach ($salesOrder->items as $item) {
             if (!empty($item->art_no) && $item->art_no !== '-') {
-                $artNos[] = trim((string) $item->art_no);
+                $baseArt = trim((string) $item->art_no);
+                $artNos[] = $baseArt;
+                $apiColor = trim((string) ($item->api_color ?? ''));
+                if ($apiColor !== '' && strpos($baseArt, '-') === false) {
+                    $artNos[] = $baseArt . '-' . $apiColor;
+                }
             }
             if (!empty($item->sku)) {
                 $skus[] = trim((string) $item->sku);
@@ -1583,6 +1588,10 @@ class SalesOrderController extends Controller
 
         $size = trim((string) ($item->size->name ?? $item->stockEntryItem->size ?? $item->size_id ?? '-'));
         $artNo = trim((string) ($item->art_no ?: '-'));
+        $apiColor = trim((string) ($item->api_color ?? ''));
+        if ($artNo !== '' && $artNo !== '-' && $apiColor !== '' && strpos($artNo, '-') === false) {
+            $artNo .= '-' . $apiColor;
+        }
 
         return [
             'brand_name' => $brandName,

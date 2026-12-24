@@ -375,34 +375,65 @@ class PurchaseOrderController extends Controller
             $validated = $validator->validated();
 
             $subTotal = 0;
+            $totalQty = 0;
+            $isAccessories = in_array((int) $request->store_type_id, [2, 15], true);
+            $isOtherState = $request->other_state === 'yes';
+            $itemsTaxAmount = 0;
+
             if (is_array($request->items)) {
                 foreach ($request->items as $item) {
                     $qty = floatval($item['quantity'] ?? 0);
                     $rate = floatval($item['rate'] ?? 0);
-                    $subTotal += ($qty * $rate);
+                    $rowAmount = ($qty > 0 && $rate > 0)
+                        ? round($qty * $rate, 2)
+                        : round(floatval($item['amount'] ?? 0), 2);
+
+                    $subTotal = round($subTotal + $rowAmount, 2);
+                    $totalQty += $qty;
+
+                    if ($isAccessories) {
+                        if ($isOtherState) {
+                            $itemsTaxAmount = round($itemsTaxAmount + round(($rowAmount * floatval($item['igst_percent'] ?? 0)) / 100, 2), 2);
+                        } else {
+                            $rowCgst = round(($rowAmount * floatval($item['cgst_percent'] ?? 0)) / 100, 2);
+                            $rowSgst = round(($rowAmount * floatval($item['sgst_percent'] ?? 0)) / 100, 2);
+                            $itemsTaxAmount = round($itemsTaxAmount + $rowCgst + $rowSgst, 2);
+                        }
+                    }
                 }
             }
 
             $discountPercent = floatval($request->discount_percent ?? 0);
             $commissionPercent = floatval($request->commission ?? 0);
 
-            $discountAmount = ($subTotal * $discountPercent) / 100;
-            $commissionAmount = ($subTotal * $commissionPercent) / 100;
+            $discountAmount = round(($subTotal * $discountPercent) / 100, 2);
+            $commissionAmount = round(($subTotal * $commissionPercent) / 100, 2);
+            $taxableAmount = round($subTotal - $discountAmount - $commissionAmount, 2);
 
-            $taxableAmountCalculated = $subTotal - $discountAmount - $commissionAmount;
+            if ($taxableAmount < 0) {
+                return back()->withInput()->withErrors([
+                    'discount_percent' => 'Net amount cannot be negative (Discount + Commission exceeds Sub Total).',
+                ]);
+            }
 
-            $taxableAmount = $request->taxable_amount ?? 0;
-            $taxAmount = $request->tax_amount ?? 0;
+            if ($isAccessories) {
+                $taxAmount = $itemsTaxAmount;
+            } elseif ($isOtherState) {
+                $taxAmount = round(($taxableAmount * floatval($request->igst_percent ?? 0)) / 100, 2);
+            } else {
+                $cgstAmt = round(($taxableAmount * floatval($request->cgst_percent ?? 0)) / 100, 2);
+                $sgstAmt = round(($taxableAmount * floatval($request->sgst_percent ?? 0)) / 100, 2);
+                $taxAmount = round($cgstAmt + $sgstAmt, 2);
+            }
+
             $totalBeforeRoundOff = round($taxableAmount + $taxAmount, 2);
-            $roundOffAmount = $request->round_off ?? 0;
+            $roundOffAmount = round(floatval($request->round_off ?? 0), 2);
             $roundOffType = $request->round_off_type ?? 'Add';
 
-            $finalTotal = $totalBeforeRoundOff;
-            if ($roundOffType === 'Add') {
-                $finalTotal += $roundOffAmount;
-            } elseif ($roundOffType === 'Less') {
-                $finalTotal -= $roundOffAmount;
-            }
+            $finalTotal = $roundOffType === 'Less'
+                ? round($totalBeforeRoundOff - $roundOffAmount, 2)
+                : round($totalBeforeRoundOff + $roundOffAmount, 2);
+            $finalTotal = max(0, $finalTotal);
 
             if ($request->status === 'Approved' && $finalTotal <= 0) {
                 return back()->withInput()->withErrors(['status' => 'Grand total must be greater than 0 to approve this purchase order.']);
@@ -410,25 +441,11 @@ class PurchaseOrderController extends Controller
 
             DB::beginTransaction();
             try {
-                $taxableAmount = $request->taxable_amount ?? 0;
-                $taxAmount = $request->tax_amount ?? 0;
-
-                $totalBeforeRoundOff = round($taxableAmount + $taxAmount, 2);
-                $roundOffAmount = $request->round_off ?? 0;
-                $roundOffType = $request->round_off_type ?? 'Add';
-
-                $finalTotal = $totalBeforeRoundOff;
-                if ($roundOffType === 'Add') {
-                    $finalTotal += $roundOffAmount;
-                } elseif ($roundOffType === 'Less') {
-                    $finalTotal -= $roundOffAmount;
-                }
-
                 $poData = [
                     'po_number' => $request->po_number,
                     'po_date' => Carbon::createFromFormat('d-m-Y', $request->po_date)->format('Y-m-d'),
                     'purchase_commission_agent_id' => $request->purchase_commission_agent_id,
-                    'commission' => $request->commission ?? 0,
+                    'commission' => $commissionPercent,
                     'supplier_id' => $request->supplier_id,
                     'reference_no' => $request->reference_no,
                     'reference_date' => Carbon::createFromFormat('d-m-Y', $request->reference_date)->format('Y-m-d'),
@@ -438,12 +455,12 @@ class PurchaseOrderController extends Controller
                     'remarks' => $request->remarks,
                     'order_type' => $request->order_type,
                     'status' => $request->status,
-                    'total_qty' => $request->total_qty ?? 0,
-                    'sub_total' => $request->sub_total ?? 0,
-                    'discount_percent' => $request->discount_percent ?? 0,
-                    'discount_amount' => $request->discount_amount ?? 0,
+                    'total_qty' => round($totalQty, 2),
+                    'sub_total' => $subTotal,
+                    'discount_percent' => $discountPercent,
+                    'discount_amount' => $discountAmount,
                     'taxable_amount' => $taxableAmount,
-                    'other_state' => $request->other_state === 'yes',
+                    'other_state' => $isOtherState,
                     'igst_percent' => $request->igst_percent ?? 0,
                     'cgst_percent' => $request->cgst_percent ?? 0,
                     'sgst_percent' => $request->sgst_percent ?? 0,
@@ -514,7 +531,7 @@ class PurchaseOrderController extends Controller
                         'supplier_design_name' => $item['supplier_design_name'] ?? null,
                         'rate' => $item['rate'],
                         'amount' => $item['quantity'] * $item['rate'],
-                        'remarks' => $item['remarks'],
+                        'remarks' => $item['remarks'] ?? null,
                         'color_id' => $item['color_id'] ?? null,
                         'style_id' => $item['style_id'] ?? null,
                         'brand_id' => $item['brand_id'] ?? null,
