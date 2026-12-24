@@ -3263,37 +3263,29 @@ class ProductionReportController extends Controller
         $brandId = $request->brand_id;
         $unitId = $request->unit_id;
 
-        $services = ProductionService::where('operation_stage_id', $stageId)->whereNull('deleted_at')->where('status', 'Active')->orderBy('sequence')->orderBy('id')->get(['id', 'service_name', 'service_code']);
+        $services = ProductionService::where('operation_stage_id', $stageId)
+            ->whereNull('deleted_at')
+            ->where('status', 'Active')
+            ->orderBy('sequence')
+            ->orderBy('id')
+            ->get(['id', 'service_name', 'service_code']);
 
-        $jcQuery = JobCardEntry::with([
-            'brand',
-            'fabricDetails.stockEntry.stockEntryItems.style',
-            'tasks' => function ($q) use ($stageId) {
-                $q->whereNull('deleted_at')
-                  ->where(function ($sq) use ($stageId) {
-                      $sq->where('stage_id', $stageId)
-                         ->orWhereHas('stage', function ($psq) use ($stageId) {
-                             $psq->where('operation_stage_id', $stageId);
-                         });
-                  });
-            },
-            'tasks.assignments' => function ($q) {
-                $q->whereNull('deleted_at');
-            }
-        ])
-        ->where('grand_total_qty', '>', 0)
-        ->whereNull('deleted_at');
-
-        $jcQuery->whereDoesntHave('tasks', function ($tq) use ($stageId) {
-            $tq->whereNull('deleted_at')
-               ->where(function ($sq) use ($stageId) {
-                   $sq->where('stage_id', $stageId)
-                      ->orWhereHas('stage', function ($psq) use ($stageId) {
-                          $psq->where('operation_stage_id', $stageId);
-                      });
-               })
-               ->where('status', 'Completed');
-        });
+        // Base filter query without eager-loading so aggregate/ID queries stay lightweight
+        $jcQuery = JobCardEntry::query()
+            ->where('grand_total_qty', '>', 0)
+            ->whereNull('deleted_at')
+            ->whereNotExists(function ($sub) use ($stageId) {
+                $sub->select(DB::raw(1))
+                    ->from('tasks')
+                    ->leftJoin('process_schedules', 'tasks.stage_id', '=', 'process_schedules.id')
+                    ->whereColumn('tasks.job_card_entry_id', 'job_card_entries.id')
+                    ->whereNull('tasks.deleted_at')
+                    ->where('tasks.status', 'Completed')
+                    ->where(function ($sq) use ($stageId) {
+                        $sq->where('tasks.stage_id', $stageId)
+                           ->orWhere('process_schedules.operation_stage_id', $stageId);
+                    });
+            });
 
         if ($fromDate) {
             $jcQuery->where('job_card_date', '>=', $fromDate);
@@ -3328,54 +3320,20 @@ class ProductionReportController extends Controller
             });
         }
 
-        $totalRecords = (clone $jcQuery)->count();
+        // Single query for count, all matching IDs, brand_ids, and header qty sums
+        $matchingJcs = (clone $jcQuery)
+            ->select('id', 'brand_id', 'grand_total_qty', 'total_qty_fs', 'total_qty_hs')
+            ->get();
+
+        $totalRecords = $matchingJcs->count();
         $recordsFiltered = $totalRecords;
+        $allJcIds = $matchingJcs->pluck('id')->all();
 
-        $pageQuery = (clone $jcQuery)->orderBy('job_card_date', 'desc')->orderBy('id', 'desc');
-        if (!$isExport) {
-            $pageQuery->skip($start)->take($length);
-        }
-        $pageJobCards = $pageQuery->with([
-            'brand',
-            'fabricDetails',
-            'tasks' => function ($q) { $q->whereNull('deleted_at'); },
-            'tasks.assignments' => function ($q) { $q->whereNull('deleted_at'); }
-        ])->get();
-
-        $pageJobCardIds = $pageJobCards->pluck('id')->toArray();
-        $allJcIds = (clone $jcQuery)->pluck('id')->toArray();
-
-        $pageSeIds = $pageJobCards->flatMap->fabricDetails->pluck('stock_entry_id')->filter()->unique()->toArray();
-        $seStyles = [];
-        if (!empty($pageSeIds)) {
-            $seStyles = DB::table('stock_entry_items')->join('styles', 'stock_entry_items.style_id', '=', 'styles.id')->whereIn('stock_entry_items.stock_entry_id', $pageSeIds)->whereNull('stock_entry_items.deleted_at')->select('stock_entry_items.stock_entry_id', 'styles.code', 'styles.style_name', 'stock_entry_items.art_no')->distinct()->get()->groupBy('stock_entry_id');
-        }
-
-        $nextSchedules = DB::table('process_schedules')->whereIn('job_card_entry_id', $pageJobCardIds)->where('operation_stage_id', '>', $stageId)->whereNotNull('start_date')->where('start_date', '!=', '0000-00-00')->orderBy('operation_stage_id', 'asc')->get()->groupBy('job_card_entry_id');
-
-        $receipts = DB::table('production_receipts')->join('production_receipt_items', 'production_receipts.id', '=', 'production_receipt_items.production_receipt_id')->whereIn('production_receipts.job_card_id', $pageJobCardIds)->select('production_receipts.job_card_id', DB::raw('SUM(production_receipt_items.completed_qty) as total_received'))->groupBy('production_receipts.job_card_id')->pluck('total_received', 'production_receipts.job_card_id')->toArray();
-
-        $movements = DB::table('production_movements')->whereIn('job_card_id', $pageJobCardIds)->where('operation_stage_id', $stageId)->whereNull('deleted_at')->select('job_card_id', DB::raw('SUM(outward_qty) as total_outward'))->groupBy('job_card_id')->pluck('total_outward', 'job_card_id')->toArray();
-
-        $totalCuttingSum = (float) (clone $jcQuery)->sum('grand_total_qty');
-        $totalFsSum = (float) (clone $jcQuery)->sum('total_qty_fs');
-        $totalHsSum = (float) (clone $jcQuery)->sum('total_qty_hs');
-        $totalMtrsSum = (float) DB::table('job_card_fabric_details')->whereIn('job_card_entry_id', $allJcIds)->whereNull('deleted_at')->sum('mtr');
-
-        $totalStoreStockSum = (float) DB::table('production_receipts')->join('production_receipt_items', 'production_receipts.id', '=', 'production_receipt_items.production_receipt_id')->whereIn('production_receipts.job_card_id', $allJcIds)->sum('production_receipt_items.completed_qty');
-
-        $serviceWipSums = DB::table('task_assign_employees')->join('tasks', 'task_assign_employees.task_id', '=', 'tasks.id')->whereIn('tasks.job_card_entry_id', $allJcIds)->whereNull('task_assign_employees.deleted_at')->whereNull('tasks.deleted_at')->select('task_assign_employees.service_id', DB::raw('SUM(GREATEST(0, task_assign_employees.issue_qty - task_assign_employees.completed_qty)) as total_wip'))->groupBy('task_assign_employees.service_id')->pluck('total_wip', 'task_assign_employees.service_id')->toArray();
-
-        $serviceTotals = [];
-        foreach ($services as $svc) {
-            $serviceTotals[$svc->id] = (float) ($serviceWipSums[$svc->id] ?? 0);
-        }
-
-        $usedBrandIds = DB::table('job_card_entries')->whereNotNull('brand_id')->distinct()->pluck('brand_id')->toArray();
-        $allBrands = Brand::whereNull('deleted_at')->whereIn('id', $usedBrandIds)->orderBy('brand_name')->get(['id', 'brand_name', 'code']);
+        $totalCuttingSum = (float) $matchingJcs->sum('grand_total_qty');
+        $totalFsSum = (float) $matchingJcs->sum('total_qty_fs');
+        $totalHsSum = (float) $matchingJcs->sum('total_qty_hs');
 
         $allStyles = Style::whereNull('deleted_at')->orderBy('id')->get(['id', 'style_name', 'code']);
-
         $styleKeys = [];
         foreach ($allStyles as $st) {
             $sKey = $st->code ?: $st->style_name;
@@ -3383,184 +3341,318 @@ class ProductionReportController extends Controller
         }
 
         $matrix = [];
-        foreach ($allBrands as $br) {
-            $bKey = $br->code ?: $br->brand_name;
-            $matrix[$bKey] = array_fill_keys(array_keys($styleKeys), 0);
-            $matrix[$bKey]['TOTAL'] = 0;
-        }
         $matrix['TOTAL'] = array_fill_keys(array_keys($styleKeys), 0);
         $matrix['TOTAL']['TOTAL'] = 0;
 
-        $matrixRaw = DB::table('job_card_entries as jc')->leftJoin('brands as b', 'jc.brand_id', '=', 'b.id')->whereIn('jc.id', $allJcIds)->select('jc.id', 'jc.grand_total_qty', 'b.code as brand_code', 'b.brand_name')->get();
+        $totalMtrsSum = 0.0;
+        $totalStoreStockSum = 0.0;
+        $serviceWipSums = [];
+        $rows = [];
+        $moreThan5DaysCount = 0;
 
-        $allFdSeList = DB::table('job_card_fabric_details')->whereIn('job_card_entry_id', $allJcIds)->whereNull('deleted_at')->whereNotNull('stock_entry_id')->select('job_card_entry_id', 'stock_entry_id')->distinct()->get();
-
-        $allSeIds = $allFdSeList->pluck('stock_entry_id')->unique()->toArray();
-        $seToStyleMap = [];
-        if (!empty($allSeIds)) {
-            $seToStyleMap = DB::table('stock_entry_items')->join('styles', 'stock_entry_items.style_id', '=', 'styles.id')->whereIn('stock_entry_items.stock_entry_id', $allSeIds)->whereNull('stock_entry_items.deleted_at')->select('stock_entry_items.stock_entry_id', DB::raw('COALESCE(styles.code, styles.style_name) as style_code'))->distinct()->pluck('style_code', 'stock_entry_items.stock_entry_id')->toArray();
-        }
-
-        $jcPrimaryStyle = [];
-        foreach ($allFdSeList as $fdSe) {
-            if (!isset($jcPrimaryStyle[$fdSe->job_card_entry_id]) && isset($seToStyleMap[$fdSe->stock_entry_id])) {
-                $jcPrimaryStyle[$fdSe->job_card_entry_id] = $seToStyleMap[$fdSe->stock_entry_id];
+        if (!empty($allJcIds)) {
+            $pageQuery = (clone $jcQuery)
+                ->orderBy('job_card_date', 'desc')
+                ->orderBy('id', 'desc')
+                ->with([
+                    'brand:id,brand_name,code',
+                    'fabricDetails:id,job_card_entry_id,stock_entry_id,art_no,mtr,fs_qty,hs_qty',
+                ]);
+            if (!$isExport) {
+                $pageQuery->skip($start)->take($length);
             }
-        }
+            $pageJobCards = $pageQuery->get();
+            $pageJobCardIds = $pageJobCards->pluck('id')->all();
 
-        foreach ($matrixRaw as $mRow) {
-            $bKey = $mRow->brand_code ?: ($mRow->brand_name ?: 'OTHER');
-            $stCode = $jcPrimaryStyle[$mRow->id] ?? 'PLN';
-            if (!isset($styleKeys[$stCode])) {
-                $stCode = 'PLN';
+            $seStyles = [];
+            $nextSchedules = collect();
+            $receipts = [];
+            $movements = [];
+            $pageServiceStats = [];
+
+            if (!empty($pageJobCardIds)) {
+                $pageSeIds = $pageJobCards->flatMap->fabricDetails->pluck('stock_entry_id')->filter()->unique()->values()->all();
+                if (!empty($pageSeIds)) {
+                    $seStyles = DB::table('stock_entry_items')
+                        ->join('styles', 'stock_entry_items.style_id', '=', 'styles.id')
+                        ->whereIn('stock_entry_items.stock_entry_id', $pageSeIds)
+                        ->whereNull('stock_entry_items.deleted_at')
+                        ->select('stock_entry_items.stock_entry_id', 'styles.code', 'styles.style_name', 'stock_entry_items.art_no')
+                        ->distinct()
+                        ->get()
+                        ->groupBy('stock_entry_id');
+                }
+
+                $nextSchedules = DB::table('process_schedules')
+                    ->whereIn('job_card_entry_id', $pageJobCardIds)
+                    ->where('operation_stage_id', '>', $stageId)
+                    ->whereNotNull('start_date')
+                    ->where('start_date', '!=', '0000-00-00')
+                    ->orderBy('operation_stage_id', 'asc')
+                    ->get()
+                    ->groupBy('job_card_entry_id');
+
+                $receipts = DB::table('production_receipts')
+                    ->join('production_receipt_items', 'production_receipts.id', '=', 'production_receipt_items.production_receipt_id')
+                    ->whereIn('production_receipts.job_card_id', $pageJobCardIds)
+                    ->select('production_receipts.job_card_id', DB::raw('SUM(production_receipt_items.completed_qty) as total_received'))
+                    ->groupBy('production_receipts.job_card_id')
+                    ->pluck('total_received', 'production_receipts.job_card_id')
+                    ->toArray();
+
+                $movements = DB::table('production_movements')
+                    ->whereIn('job_card_id', $pageJobCardIds)
+                    ->where('operation_stage_id', $stageId)
+                    ->whereNull('deleted_at')
+                    ->select('job_card_id', DB::raw('SUM(outward_qty) as total_outward'))
+                    ->groupBy('job_card_id')
+                    ->pluck('total_outward', 'job_card_id')
+                    ->toArray();
+
+                $serviceIds = $services->pluck('id')->all();
+                if (!empty($serviceIds)) {
+                    $statsRows = DB::table('task_assign_employees as tae')
+                        ->join('tasks as t', 'tae.task_id', '=', 't.id')
+                        ->whereIn('t.job_card_entry_id', $pageJobCardIds)
+                        ->whereIn('tae.service_id', $serviceIds)
+                        ->whereNull('tae.deleted_at')
+                        ->whereNull('t.deleted_at')
+                        ->select(
+                            't.job_card_entry_id',
+                            'tae.service_id',
+                            DB::raw('SUM(tae.issue_qty) as issued'),
+                            DB::raw('SUM(tae.completed_qty) as completed')
+                        )
+                        ->groupBy('t.job_card_entry_id', 'tae.service_id')
+                        ->get();
+
+                    foreach ($statsRows as $sr) {
+                        $pageServiceStats[$sr->job_card_entry_id][$sr->service_id] = $sr;
+                    }
+                }
             }
-            $qty = (float) $mRow->grand_total_qty;
-            if (!isset($matrix[$bKey])) {
+
+            // Global totals across all matching job cards
+            foreach (array_chunk($allJcIds, 1000) as $idChunk) {
+                $totalMtrsSum += (float) DB::table('job_card_fabric_details')
+                    ->whereIn('job_card_entry_id', $idChunk)
+                    ->whereNull('deleted_at')
+                    ->sum('mtr');
+
+                $totalStoreStockSum += (float) DB::table('production_receipts')
+                    ->join('production_receipt_items', 'production_receipts.id', '=', 'production_receipt_items.production_receipt_id')
+                    ->whereIn('production_receipts.job_card_id', $idChunk)
+                    ->sum('production_receipt_items.completed_qty');
+
+                $chunkSvcWip = DB::table('task_assign_employees')
+                    ->join('tasks', 'task_assign_employees.task_id', '=', 'tasks.id')
+                    ->whereIn('tasks.job_card_entry_id', $idChunk)
+                    ->whereNull('task_assign_employees.deleted_at')
+                    ->whereNull('tasks.deleted_at')
+                    ->select(
+                        'task_assign_employees.service_id',
+                        DB::raw('SUM(GREATEST(0, task_assign_employees.issue_qty - task_assign_employees.completed_qty)) as total_wip')
+                    )
+                    ->groupBy('task_assign_employees.service_id')
+                    ->pluck('total_wip', 'task_assign_employees.service_id');
+
+                foreach ($chunkSvcWip as $svcId => $wipVal) {
+                    $serviceWipSums[$svcId] = ($serviceWipSums[$svcId] ?? 0) + (float) $wipVal;
+                }
+            }
+
+            // Abstract matrix: Brand x Style
+            $matchingBrandIds = $matchingJcs->pluck('brand_id')->filter()->unique()->all();
+            $brandsById = !empty($matchingBrandIds)
+                ? Brand::whereNull('deleted_at')->whereIn('id', $matchingBrandIds)->orderBy('brand_name')->get(['id', 'brand_name', 'code'])->keyBy('id')
+                : collect();
+
+            foreach ($brandsById as $br) {
+                $bKey = $br->code ?: $br->brand_name;
                 $matrix[$bKey] = array_fill_keys(array_keys($styleKeys), 0);
                 $matrix[$bKey]['TOTAL'] = 0;
             }
-            $matrix[$bKey][$stCode] = ($matrix[$bKey][$stCode] ?? 0) + $qty;
-            $matrix[$bKey]['TOTAL'] += $qty;
-            $matrix['TOTAL'][$stCode] = ($matrix['TOTAL'][$stCode] ?? 0) + $qty;
-            $matrix['TOTAL']['TOTAL'] += $qty;
-        }
+            // Keep TOTAL at the end of $matrix
+            $totalRowInit = $matrix['TOTAL'];
+            unset($matrix['TOTAL']);
+            $matrix['TOTAL'] = $totalRowInit;
 
-        foreach ($matrix as $bKey => $bData) {
-            if ($bKey !== 'TOTAL' && empty($bData['TOTAL'])) {
-                unset($matrix[$bKey]);
+            $allFdSeList = collect();
+            foreach (array_chunk($allJcIds, 1000) as $idChunk) {
+                $allFdSeList = $allFdSeList->concat(
+                    DB::table('job_card_fabric_details')
+                        ->whereIn('job_card_entry_id', $idChunk)
+                        ->whereNull('deleted_at')
+                        ->whereNotNull('stock_entry_id')
+                        ->select('job_card_entry_id', 'stock_entry_id')
+                        ->distinct()
+                        ->get()
+                );
             }
-        }
 
-        $rows = [];
-        $index = $start + 1;
-        $moreThan5DaysCount = 0;
+            $allSeIds = $allFdSeList->pluck('stock_entry_id')->unique()->all();
+            $seToStyleMap = [];
+            if (!empty($allSeIds)) {
+                foreach (array_chunk($allSeIds, 1000) as $seChunk) {
+                    $chunkMap = DB::table('stock_entry_items')
+                        ->join('styles', 'stock_entry_items.style_id', '=', 'styles.id')
+                        ->whereIn('stock_entry_items.stock_entry_id', $seChunk)
+                        ->whereNull('stock_entry_items.deleted_at')
+                        ->select('stock_entry_items.stock_entry_id', DB::raw('COALESCE(styles.code, styles.style_name) as style_code'))
+                        ->distinct()
+                        ->pluck('style_code', 'stock_entry_items.stock_entry_id')
+                        ->toArray();
+                    $seToStyleMap += $chunkMap;
+                }
+            }
 
-        foreach ($pageJobCards as $jc) {
-            $dateStr = $jc->job_card_date ? date('d-m-Y', strtotime($jc->job_card_date)) : '-';
-            $cutNo = $jc->job_card_no ?? $jc->reference_no ?? '-';
-            $totalMtrs = (float) $jc->fabricDetails->sum('mtr');
+            $jcPrimaryStyle = [];
+            foreach ($allFdSeList as $fdSe) {
+                if (!isset($jcPrimaryStyle[$fdSe->job_card_entry_id]) && isset($seToStyleMap[$fdSe->stock_entry_id])) {
+                    $jcPrimaryStyle[$fdSe->job_card_entry_id] = $seToStyleMap[$fdSe->stock_entry_id];
+                }
+            }
 
-            $jcStyles = [];
-            $whiteArtNos = [];
-            foreach ($jc->fabricDetails as $fd) {
-                $fdArt = trim($fd->art_no ?? '');
-                if ($fd->stock_entry_id && isset($seStyles[$fd->stock_entry_id])) {
-                    foreach ($seStyles[$fd->stock_entry_id] as $st) {
-                        $stCode = $st->code ?: $st->style_name;
-                        $jcStyles[$stCode] = $stCode;
-                        $isWhite = (strtoupper($stCode) === 'WHT' || strtoupper($st->style_name ?? '') === 'WHITE');
-                        if ($isWhite) {
-                            $art = $fdArt ?: trim($st->art_no ?? '');
-                            if ($art !== '') {
-                                $whiteArtNos[$art] = $art;
+            foreach ($matchingJcs as $mRow) {
+                $brandObj = $mRow->brand_id ? ($brandsById[$mRow->brand_id] ?? null) : null;
+                $bKey = $brandObj ? ($brandObj->code ?: $brandObj->brand_name) : 'OTHER';
+                $stCode = $jcPrimaryStyle[$mRow->id] ?? 'PLN';
+                if (!isset($styleKeys[$stCode])) {
+                    $stCode = 'PLN';
+                }
+                $qty = (float) $mRow->grand_total_qty;
+                if (!isset($matrix[$bKey])) {
+                    $matrix[$bKey] = array_fill_keys(array_keys($styleKeys), 0);
+                    $matrix[$bKey]['TOTAL'] = 0;
+                }
+                $matrix[$bKey][$stCode] = ($matrix[$bKey][$stCode] ?? 0) + $qty;
+                $matrix[$bKey]['TOTAL'] += $qty;
+                $matrix['TOTAL'][$stCode] = ($matrix['TOTAL'][$stCode] ?? 0) + $qty;
+                $matrix['TOTAL']['TOTAL'] += $qty;
+            }
+
+            foreach ($matrix as $bKey => $bData) {
+                if ($bKey !== 'TOTAL' && empty($bData['TOTAL'])) {
+                    unset($matrix[$bKey]);
+                }
+            }
+
+            $index = $start + 1;
+            $now = Carbon::now();
+
+            foreach ($pageJobCards as $jc) {
+                $dateStr = $jc->job_card_date ? date('d-m-Y', strtotime($jc->job_card_date)) : '-';
+                $cutNo = $jc->job_card_no ?? $jc->reference_no ?? '-';
+                $totalMtrs = (float) $jc->fabricDetails->sum('mtr');
+
+                $jcStyles = [];
+                $whiteArtNos = [];
+                foreach ($jc->fabricDetails as $fd) {
+                    $fdArt = trim($fd->art_no ?? '');
+                    if ($fd->stock_entry_id && isset($seStyles[$fd->stock_entry_id])) {
+                        foreach ($seStyles[$fd->stock_entry_id] as $st) {
+                            $stCode = $st->code ?: $st->style_name;
+                            $jcStyles[$stCode] = $stCode;
+                            $isWhite = (strtoupper($stCode) === 'WHT' || strtoupper($st->style_name ?? '') === 'WHITE');
+                            if ($isWhite) {
+                                $art = $fdArt ?: trim($st->art_no ?? '');
+                                if ($art !== '') {
+                                    $whiteArtNos[$art] = $art;
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            $hasWhiteStyle = false;
-            foreach ($jcStyles as $stCode) {
-                if (strtoupper($stCode) === 'WHT' || strtoupper($stCode) === 'WHITE') {
-                    $hasWhiteStyle = true;
-                    break;
-                }
-            }
-            if ($hasWhiteStyle && empty($whiteArtNos)) {
-                foreach ($jc->fabricDetails as $fd) {
-                    $art = trim($fd->art_no ?? '');
-                    if ($art !== '') {
-                        $whiteArtNos[$art] = $art;
+                $hasWhiteStyle = false;
+                foreach ($jcStyles as $stCode) {
+                    if (strtoupper($stCode) === 'WHT' || strtoupper($stCode) === 'WHITE') {
+                        $hasWhiteStyle = true;
+                        break;
                     }
                 }
-            }
-
-            $styleParts = [];
-            foreach ($jcStyles as $stCode) {
-                $isWhite = (strtoupper($stCode) === 'WHT' || strtoupper($stCode) === 'WHITE');
-                if ($isWhite && !empty($whiteArtNos)) {
-                    $styleParts[] = $stCode . ' - ' . implode(', ', $whiteArtNos);
-                } else {
-                    $styleParts[] = $stCode;
+                if ($hasWhiteStyle && empty($whiteArtNos)) {
+                    foreach ($jc->fabricDetails as $fd) {
+                        $art = trim($fd->art_no ?? '');
+                        if ($art !== '') {
+                            $whiteArtNos[$art] = $art;
+                        }
+                    }
                 }
-            }
-            $styleDisplay = !empty($styleParts) ? implode(', ', $styleParts) : 'PLN';
 
-            $fsQty = (float) ($jc->total_qty_fs ?: $jc->fs_qty ?: $jc->fabricDetails->sum('fs_qty'));
-            $hsQty = (float) ($jc->total_qty_hs ?: $jc->hs_qty ?: $jc->fabricDetails->sum('hs_qty'));
-            $totalCuttingQty = (float) ($jc->grand_total_qty ?: ($fsQty + $hsQty));
-            $deliveryDate = $jc->delivery_date ? date('d-m-Y', strtotime($jc->delivery_date)) : '-';
-
-            $daysInWip = $jc->job_card_date ? Carbon::parse($jc->job_card_date)->diffInDays(now()) : 0;
-            if ($daysInWip > 5) {
-                $moreThan5DaysCount++;
-            }
-
-            $nextSched = isset($nextSchedules[$jc->id]) ? $nextSchedules[$jc->id]->first() : null;
-            $cuttingSentDate = ($nextSched && $nextSched->start_date) ? date('d-m-Y', strtotime($nextSched->start_date)) : '-';
-            $daysTaken = ($nextSched && $nextSched->start_date && $jc->job_card_date) ? Carbon::parse($jc->job_card_date)->diffInDays(Carbon::parse($nextSched->start_date)) : '-';
-
-            $stStock = isset($receipts[$jc->id]) ? (float) $receipts[$jc->id] : (isset($movements[$jc->id]) ? (float) $movements[$jc->id] : 0);
-
-            $allAssignments = $jc->tasks->flatMap->assignments;
-            $serviceCols = [];
-            foreach ($services as $svc) {
-                $svcAss = $allAssignments->where('service_id', $svc->id);
-                $issued = $svcAss->sum('issue_qty');
-                $completed = $svcAss->sum('completed_qty');
-                $wip = max(0, $issued - $completed);
-
-                if ($svcAss->isNotEmpty() && $wip == 0 && $completed > 0) {
-                    $serviceCols['svc_' . $svc->id] = '<span class="badge bg-label-success" style="font-size: 0.72rem; padding: 2px 6px;">FINISH</span>';
-                } elseif ($wip > 0) {
-                    $serviceCols['svc_' . $svc->id] = '<span class="fw-bold text-dark">' . number_format($wip, 0) . '</span>';
-                } elseif ($svcAss->isNotEmpty() && $issued == 0) {
-                    $serviceCols['svc_' . $svc->id] = '<span class="badge bg-label-warning" style="font-size: 0.72rem; padding: 2px 6px;">PENDING</span>';
-                } else {
-                    $serviceCols['svc_' . $svc->id] = '-';
+                $styleParts = [];
+                foreach ($jcStyles as $stCode) {
+                    $isWhite = (strtoupper($stCode) === 'WHT' || strtoupper($stCode) === 'WHITE');
+                    if ($isWhite && !empty($whiteArtNos)) {
+                        $styleParts[] = $stCode . ' - ' . implode(', ', $whiteArtNos);
+                    } else {
+                        $styleParts[] = $stCode;
+                    }
                 }
+                $styleDisplay = !empty($styleParts) ? implode(', ', $styleParts) : 'PLN';
+
+                $fsQty = (float) ($jc->total_qty_fs ?: $jc->fs_qty ?: $jc->fabricDetails->sum('fs_qty'));
+                $hsQty = (float) ($jc->total_qty_hs ?: $jc->hs_qty ?: $jc->fabricDetails->sum('hs_qty'));
+                $totalCuttingQty = (float) ($jc->grand_total_qty ?: ($fsQty + $hsQty));
+                $deliveryDate = $jc->delivery_date ? date('d-m-Y', strtotime($jc->delivery_date)) : '-';
+
+                $daysInWip = $jc->job_card_date ? Carbon::parse($jc->job_card_date)->diffInDays($now) : 0;
+                if ($daysInWip > 5) {
+                    $moreThan5DaysCount++;
+                }
+
+                $nextSched = isset($nextSchedules[$jc->id]) ? $nextSchedules[$jc->id]->first() : null;
+                $cuttingSentDate = ($nextSched && $nextSched->start_date) ? date('d-m-Y', strtotime($nextSched->start_date)) : '-';
+                $daysTaken = ($nextSched && $nextSched->start_date && $jc->job_card_date) ? Carbon::parse($jc->job_card_date)->diffInDays(Carbon::parse($nextSched->start_date)) : '-';
+
+                $stStock = isset($receipts[$jc->id]) ? (float) $receipts[$jc->id] : (isset($movements[$jc->id]) ? (float) $movements[$jc->id] : 0);
+
+                $jcStats = $pageServiceStats[$jc->id] ?? [];
+                $serviceCols = [];
+                foreach ($services as $svc) {
+                    $stat = $jcStats[$svc->id] ?? null;
+                    if ($stat) {
+                        $issued = (float) $stat->issued;
+                        $completed = (float) $stat->completed;
+                        $wip = max(0, $issued - $completed);
+
+                        if ($wip == 0 && $completed > 0) {
+                            $serviceCols['svc_' . $svc->id] = '<span class="badge bg-label-success" style="font-size: 0.72rem; padding: 2px 6px;">FINISH</span>';
+                        } elseif ($wip > 0) {
+                            $serviceCols['svc_' . $svc->id] = '<span class="fw-bold text-dark">' . number_format($wip, 0) . '</span>';
+                        } elseif ($issued == 0) {
+                            $serviceCols['svc_' . $svc->id] = '<span class="badge bg-label-warning" style="font-size: 0.72rem; padding: 2px 6px;">PENDING</span>';
+                        } else {
+                            $serviceCols['svc_' . $svc->id] = '-';
+                        }
+                    } else {
+                        $serviceCols['svc_' . $svc->id] = '-';
+                    }
+                }
+
+                $rows[] = array_merge([
+                    's_no' => $index++,
+                    'date' => $dateStr,
+                    'cut_no' => '<strong>' . htmlspecialchars($cutNo) . '</strong>',
+                    'mtrs' => number_format($totalMtrs, 1),
+                    'style' => htmlspecialchars($styleDisplay),
+                    'fs_qty' => number_format($fsQty, 0),
+                    'hs_qty' => number_format($hsQty, 0),
+                    'total_cutting_qty' => '<strong>' . number_format($totalCuttingQty, 0) . '</strong>',
+                    'delivery_date' => $deliveryDate,
+                ], $serviceCols, [
+                    'days_in_wip' => $daysInWip,
+                    'is_over_5_days' => $daysInWip > 5,
+                    'cutting_sent_date' => $cuttingSentDate,
+                    'days_taken' => $daysTaken,
+                    'store_stock' => $stStock > 0 ? number_format($stStock, 0) : '-',
+                ]);
             }
+        }
 
-            $brandCode = $jc->brand ? ($jc->brand->code ?: $jc->brand->brand_name) : 'OTHER';
-
-            $row = array_merge([
-                's_no' => $index++,
-                'date' => $dateStr,
-                'cut_no' => '<strong>' . htmlspecialchars($cutNo) . '</strong>',
-                'mtrs' => number_format($totalMtrs, 1),
-                'style' => htmlspecialchars($styleDisplay),
-                'fs_qty' => number_format($fsQty, 0),
-                'hs_qty' => number_format($hsQty, 0),
-                'total_cutting_qty' => '<strong>' . number_format($totalCuttingQty, 0) . '</strong>',
-                'delivery_date' => $deliveryDate,
-            ], $serviceCols, [
-                'days_in_wip' => $daysInWip,
-                'is_over_5_days' => $daysInWip > 5,
-                'cutting_sent_date' => $cuttingSentDate,
-                'days_taken' => $daysTaken,
-                'store_stock' => $stStock > 0 ? number_format($stStock, 0) : '-',
-                '_search_text' => strtolower(implode(' ', [
-                    $cutNo,
-                    $styleDisplay,
-                    $brandCode,
-                    $dateStr,
-                    $totalMtrs,
-                    number_format($totalMtrs, 1),
-                    $fsQty,
-                    number_format($fsQty),
-                    $hsQty,
-                    number_format($hsQty),
-                    $totalCuttingQty,
-                    number_format($totalCuttingQty),
-                    $deliveryDate,
-                    $daysInWip,
-                    $cuttingSentDate,
-                    $daysTaken,
-                    $stStock
-                ]))
-            ]);
-
-            $rows[] = $row;
+        $serviceTotals = [];
+        foreach ($services as $svc) {
+            $serviceTotals[$svc->id] = (float) ($serviceWipSums[$svc->id] ?? 0);
         }
 
         $pageData = $rows;

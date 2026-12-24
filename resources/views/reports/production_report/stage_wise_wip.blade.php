@@ -592,9 +592,10 @@ $(document).on('click', '#btnSelectAllServices', function() {
     $.each(window.currentWipServices || [], function(idx, s) {
         var col = window.stageWiseWipDt.column('svc_' + s.id + ':name');
         if (col && col.length) {
-            col.visible(true);
+            col.visible(true, false);
         }
     });
+    window.stageWiseWipDt.columns.adjust().draw(false);
 });
 
 // Deselect All Services
@@ -604,9 +605,10 @@ $(document).on('click', '#btnDeselectAllServices', function() {
     $.each(window.currentWipServices || [], function(idx, s) {
         var col = window.stageWiseWipDt.column('svc_' + s.id + ':name');
         if (col && col.length) {
-            col.visible(false);
+            col.visible(false, false);
         }
     });
+    window.stageWiseWipDt.columns.adjust().draw(false);
 });
 
 function buildStageWipMatrix(matrixData) {
