@@ -156,6 +156,26 @@
                             }
                         </style>
 
+                        <!-- Raw Materials Filter Options -->
+                        <div class="filter-box mb-4" id="rm-filter-box" style="display: none;">
+                            <div class="row g-3 align-items-center">
+                                <div class="col-lg-12">
+                                    <h5 class="mb-0">Filter</h5>
+                                </div>
+                                <div class="col-md-4 col-lg-3">
+                                    <select name="rm_store_category_id" id="rm_store_category_id" class="form-select select2" data-placeholder="Select Store Category">
+                                        <option value="">Select Store Category</option>
+                                        @foreach($storeCategories ?? [] as $cat)
+                                            <option value="{{ $cat->id }}">{{ $cat->category_name }}{{ $cat->code ? ' (' . $cat->code . ')' : '' }}</option>
+                                        @endforeach
+                                    </select>
+                                </div>
+                                <div class="col-md-4 col-lg-3 d-flex gap-2">
+                                    <button type="button" id="rm_reset_btn" class="btn btn-secondary text-uppercase">Reset</button>
+                                </div>
+                            </div>
+                        </div>
+
                         <!-- Finished Goods Filter Options -->
                         <div class="filter-box mb-4" id="fg-filter-box" style="display: none;">
                             <div class="row g-3 align-items-center">
@@ -194,9 +214,11 @@
                                         <th>Stock Entry No.</th>
                                         <th>Stock Date</th>
                                         <th>GRN No.</th>
+                                        <th>PO Invoice No.</th>
                                         <th>Ref. / Job Card No.</th>
                                         <th>Warehouse</th>
                                         <th>Store Category</th>
+                                        <th>Supplier Name</th>
                                         <th>Store Type</th>
                                         <th>Total Items</th>
                                         <th>Art No.</th>
@@ -391,6 +413,8 @@
                         if (d.entry_type === 'Finished Goods') {
                             d.warehouse_id = $('#fg_warehouse_id').val();
                             d.store_type_id = $('#fg_store_type_id').val();
+                        } else {
+                            d.material_category = $('#rm_store_category_id').val();
                         }
                     }
                 },
@@ -413,6 +437,11 @@
                     name: 'grn_no'
                 },
                 {
+                    data: 'po_invoice_no',
+                    name: 'po_invoice_no',
+                    visible: false
+                },
+                {
                     data: 'job_card_no',
                     name: 'job_card_no'
                 },
@@ -424,6 +453,11 @@
                 {
                     data: 'store_category',
                     name: 'store_category'
+                },
+                {
+                    data: 'supplier_name',
+                    name: 'supplier_name',
+                    visible: false
                 },
                 {
                     data: 'store_type',
@@ -518,8 +552,9 @@
                 }
                 $('#fg_warehouse_id').val('');
                 $('#fg_store_type_id').val('');
+                $('#rm_store_category_id').val('');
                 if ($.fn.select2) {
-                    $('#fg_warehouse_id, #fg_store_type_id').trigger('change.select2');
+                    $('#fg_warehouse_id, #fg_store_type_id, #rm_store_category_id').trigger('change.select2');
                 }
                 updateExportButtonsState();
                 applyTabLogic();
@@ -539,7 +574,7 @@
                 if (activeTab.length === 0) return;
 
                 if (activeTab.data('entry-type') === 'Finished Goods') {
-                    $('.filter-box').hide();
+                    $('#rm-filter-box').hide();
                     $('#fg-filter-box').show();
                     $('#add-stock-entry-btn, #adjust-fabric-closing-btn').hide();
                     updateImportModal('Finished Goods');
@@ -556,21 +591,23 @@
                     table.column(1).visible(true);  // Stock Entry No
                     table.column(2).visible(true);  // Stock Date
                     table.column(3).visible(false); // GRN No
-                    table.column(4).visible(true);  // Job Card No
-                    table.column(5).visible(true);  // Warehouse
-                    table.column(6).visible(false); // Store Category
-                    table.column(7).visible(true);  // Store Type
-                    table.column(8).visible(true);  // Item Name (Total Items)
-                    table.column(9).visible(false); // Art No
-                    table.column(10).visible(false);// Fabric Type
-                    table.column(11).visible(false);// Sleeve Type
-                    table.column(12).visible(false);// Size
-                    table.column(13).visible(false);// SKU
-                    table.column(14).visible(true); // Total Qty
-                    table.column(15).visible(true); // Action
+                    table.column(4).visible(false); // PO Invoice No
+                    table.column(5).visible(true);  // Job Card No
+                    table.column(6).visible(true);  // Warehouse
+                    table.column(7).visible(false); // Store Category
+                    table.column(8).visible(false); // Supplier Name
+                    table.column(9).visible(true);  // Store Type
+                    table.column(10).visible(true); // Item Name (Total Items)
+                    table.column(11).visible(false);// Art No
+                    table.column(12).visible(false);// Fabric Type
+                    table.column(13).visible(false);// Sleeve Type
+                    table.column(14).visible(false);// Size
+                    table.column(15).visible(false);// SKU
+                    table.column(16).visible(true); // Total Qty
+                    table.column(17).visible(true); // Action
                 } else {
-                    $('.filter-box').show();
                     $('#fg-filter-box').hide();
+                    $('#rm-filter-box').show();
                     $('#import-fg-direct-btn').hide();
 
                     @if(auth()->id() == 1 || auth()->user()->can('create stock-entry-raw-materials'))
@@ -589,18 +626,20 @@
                     table.column(1).visible(true);  // Stock Entry No
                     table.column(2).visible(true);  // Stock Date
                     table.column(3).visible(true);  // GRN No
-                    table.column(4).visible(true);  // Job Card No
-                    table.column(5).visible(false); // Warehouse
-                    table.column(6).visible(true);  // Store Category
-                    table.column(7).visible(false); // Store Type
-                    table.column(8).visible(false); // Item Name
-                    table.column(9).visible(false); // Art No
-                    table.column(10).visible(false);// Fabric Type
-                    table.column(11).visible(false);// Sleeve Type
-                    table.column(12).visible(false);// Size
-                    table.column(13).visible(false);// SKU
-                    table.column(14).visible(true); // Total Qty
-                    table.column(15).visible(true); // Action
+                    table.column(4).visible(true);  // PO Invoice No
+                    table.column(5).visible(false); // Job Card No
+                    table.column(6).visible(false); // Warehouse
+                    table.column(7).visible(true);  // Store Category
+                    table.column(8).visible(true);  // Supplier Name
+                    table.column(9).visible(false); // Store Type
+                    table.column(10).visible(false);// Item Name
+                    table.column(11).visible(false);// Art No
+                    table.column(12).visible(false);// Fabric Type
+                    table.column(13).visible(false);// Sleeve Type
+                    table.column(14).visible(false);// Size
+                    table.column(15).visible(false);// SKU
+                    table.column(16).visible(true); // Total Qty
+                    table.column(17).visible(true); // Action
                 }
 
                 updateExportButtonsState();
@@ -677,10 +716,22 @@
             });
 
             if ($.fn.select2) {
-                $('#fg_warehouse_id, #fg_store_type_id').select2({
+                $('#fg_warehouse_id, #fg_store_type_id, #rm_store_category_id').select2({
                     allowClear: true
                 });
             }
+
+            $('#rm_store_category_id').on('change', function () {
+                table.ajax.reload();
+            });
+
+            $('#rm_reset_btn').on('click', function () {
+                $('#rm_store_category_id').val('');
+                if ($.fn.select2) {
+                    $('#rm_store_category_id').trigger('change.select2');
+                }
+                table.ajax.reload();
+            });
 
             $('#fg_warehouse_id, #fg_store_type_id').on('change', function () {
                 table.ajax.reload();
@@ -693,8 +744,9 @@
             $('#fg_reset_btn').on('click', function () {
                 $('#fg_warehouse_id').val('');
                 $('#fg_store_type_id').val('');
+                $('#rm_store_category_id').val('');
                 if ($.fn.select2) {
-                    $('#fg_warehouse_id, #fg_store_type_id').trigger('change.select2');
+                    $('#fg_warehouse_id, #fg_store_type_id, #rm_store_category_id').trigger('change.select2');
                 }
                 table.ajax.reload();
             });

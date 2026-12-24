@@ -75,6 +75,17 @@
                         @endforeach
                     </select>
                 </div>
+                <div class="col-md-2" id="ageing_style_filter_wrapper" style="{{ request('report_type') === 'ageing-report' ? '' : 'display: none;' }}">
+                    <label class="form-label small fw-bold text-muted">Style</label>
+                    <select class="form-select select2" name="style_id" id="style_id" data-placeholder="Select Style">
+                        <option value=""></option>
+                        @if(isset($styles))
+                            @foreach($styles as $style)
+                                <option value="{{ $style->id }}" {{ request('style_id') == $style->id ? 'selected' : '' }}>{{ $style->style_name }}</option>
+                            @endforeach
+                        @endif
+                    </select>
+                </div>
                 <div class="col-12 col-md-1 col-xl-1 d-flex gap-1">
                     <button type="submit" class="btn btn-primary btn-sm rounded-pill w-50 px-2" style="min-height: 38px;">
                         <i class="ri ri-search-line me-1"></i>
@@ -492,6 +503,13 @@ $(document).ready(function() {
         let selectedText = $(this).find('option:selected').text();
         $('#active_report_title').html(selectedText);
 
+        if (targetTabId === 'ageing-report') {
+            $('#ageing_style_filter_wrapper').show();
+        } else {
+            $('#ageing_style_filter_wrapper').hide();
+            $('#style_id').val('').trigger('change.select2');
+        }
+
         $('.tab-pane').removeClass('show active');
         $('#' + targetTabId).addClass('show active');
 
@@ -582,7 +600,7 @@ $(document).ready(function() {
             $('#fabric_store_date_range')[0]._flatpickr.clear();
         }
         $('.start_date, .end_date').val('');
-        $('#supplier_id, #brand_id').val('').trigger('change.select2');
+        $('#supplier_id, #brand_id, #style_id').val('').trigger('change.select2');
         $('#brandwise_search_input').val('');
 
         let currentTabId = $('#report_type_select').val() || $('.tab-pane.active').attr('id');

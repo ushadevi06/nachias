@@ -5,6 +5,8 @@
             <tr>
                 <th>#</th>
                 <th>MATERIAL NAME</th>
+                <th>ART NO</th>
+                <th>SUPPLIER NAME</th>
                 <th>BRAND</th>
                 <th>STYLE</th>
                 <th>COLOR</th>
@@ -20,7 +22,7 @@
         <tbody></tbody>
         <tfoot>
             <tr class="bg-light fw-bold">
-                <td colspan="7" class="text-end">TOTAL</td>
+                <td colspan="9" class="text-end">TOTAL</td>
                 <td id="footer-ageing-0-30" class="text-center">0.00</td>
                 <td id="footer-ageing-31-60" class="text-center">0.00</td>
                 <td id="footer-ageing-61-90" class="text-center">0.00</td>
@@ -68,6 +70,8 @@
         const columns = isFabric ? [
             { data: 'DT_RowIndex', orderable: false, searchable: false },
             { data: 'item_name' },
+            { data: 'art_no' },
+            { data: 'supplier_name' },
             { data: 'brand' },
             { data: 'style' },
             { data: 'color' },
@@ -105,6 +109,7 @@
                     d.to_date = $('.end_date').val();
                     d.supplier_id = $('select[name="supplier_id"]').val();
                     d.brand_id = $('select[name="brand_id"]').val();
+                    d.style_id = $('select[name="style_id"]').val();
                 }
             },
             columns: columns,

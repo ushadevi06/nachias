@@ -190,8 +190,10 @@ class StockEntryController extends Controller
                         'art_no' => '-',
                         'material' => '<span class="badge bg-label-primary">' . $itemCount . ' Items</span>',
                         'grn_no' => '-',
+                        'po_invoice_no' => '-',
                         'job_card_no' => $jobCardNo,
                         'item_name' => '<span class="badge bg-label-info">' . $itemCount . ' Items</span>',
+                        'supplier_name' => '-',
                         'fabric_type' => '-',
                         'sleeve_type' => '-',
                         'size' => '-',
@@ -204,7 +206,18 @@ class StockEntryController extends Controller
                 if (auth()->id() != 1 && !auth()->user()->can('view stock-entry-raw-materials')) {
                     return response()->json(['error' => 'Unauthorized'], 403);
                 }
-                $query = StockEntry::with(['grnEntry', 'warehouse', 'storeType', 'stockEntryItems.rawMaterial', 'stockEntryItems.storeCategory', 'stockEntryItems.storeType', 'stockEntryItems.grnEntryItem', 'stockEntryItems.item', 'stockEntryItems.fabricType', 'stockEntryItems.warehouse']);
+                $query = StockEntry::with([
+                    'grnEntry.purchaseInvoice.purchaseOrder.supplier',
+                    'warehouse',
+                    'storeType',
+                    'stockEntryItems.rawMaterial',
+                    'stockEntryItems.storeCategory',
+                    'stockEntryItems.storeType',
+                    'stockEntryItems.grnEntryItem.purchaseInvoiceItem.purchaseOrderItem',
+                    'stockEntryItems.item',
+                    'stockEntryItems.fabricType',
+                    'stockEntryItems.warehouse',
+                ]);
 
                 $this->applyStockDateFilters($query, $request);
 
@@ -249,7 +262,16 @@ class StockEntryController extends Controller
                         $q->where('stock_entry_no', 'like', "%{$search}%")
                             ->orWhere('reference_document', 'like', "%{$search}%")
                             ->orWhereHas('grnEntry', function ($q2) use ($search) {
-                                $q2->where('grn_number', 'like', "%{$search}%");
+                                $q2->where('grn_number', 'like', "%{$search}%")
+                                    ->orWhereHas('purchaseInvoice', function ($qpi) use ($search) {
+                                        $qpi->where('invoice_no', 'like', "%{$search}%")
+                                            ->orWhereHas('purchaseOrder', function ($qpo) use ($search) {
+                                                $qpo->where('po_number', 'like', "%{$search}%")
+                                                    ->orWhereHas('supplier', function ($qs) use ($search) {
+                                                        $qs->where('name', 'like', "%{$search}%");
+                                                    });
+                                            });
+                                    });
                             })
                             ->orWhereHas('productionReceipt.jobCard', function ($qpr) use ($search) {
                                 $qpr->where('job_card_no', 'like', "%{$search}%");
@@ -259,6 +281,9 @@ class StockEntryController extends Controller
                                     ->orWhere('finished_item_code', 'like', "%{$search}%")
                                     ->orWhereHas('rawMaterial', function ($q4) use ($search) {
                                         $q4->where('name', 'like', "%{$search}%");
+                                    })
+                                    ->orWhereHas('grnEntryItem.purchaseInvoiceItem.purchaseOrderItem', function ($qpoItem) use ($search) {
+                                        $qpoItem->where('supplier_design_name', 'like', "%{$search}%");
                                     });
                             });
                     });
@@ -307,6 +332,16 @@ class StockEntryController extends Controller
                         : ($firstItem && $firstItem->finished_item_code ? $firstItem->finished_item_code : '-');
 
                     $grnNo = $entry->grnEntry ? $entry->grnEntry->grn_number : '-';
+                    $poInvoiceNo = '-';
+                    if ($entry->grnEntry && $entry->grnEntry->purchaseInvoice) {
+                        $poInvoiceNo = ($entry->grnEntry->purchaseInvoice->invoice_no ?? '-')
+                            . (isset($entry->grnEntry->purchaseInvoice->purchaseOrder)
+                                ? ' <br><small class="text-primary fw-bold">PO: ' . $entry->grnEntry->purchaseInvoice->purchaseOrder->po_number . '</small>'
+                                : '');
+                    }
+
+                    $supplierName = $entry->grnEntry?->purchaseInvoice?->purchaseOrder?->supplier?->name ?? '-';
+
                     $jobCardNo = ($entry->productionReceipt && $entry->productionReceipt->jobCard) ? $entry->productionReceipt->jobCard->job_card_no : ($entry->reference_document ?: '-');
 
                     $action = '<div class="button-box">';
@@ -334,7 +369,9 @@ class StockEntryController extends Controller
                         'art_no' => $artNo,
                         'material' => $materialDisplay,
                         'grn_no' => $grnNo,
+                        'po_invoice_no' => $poInvoiceNo,
                         'job_card_no' => $jobCardNo,
+                        'supplier_name' => $supplierName,
                         'item_name' => $firstItem && $firstItem->rawMaterial ? $firstItem->rawMaterial->name : ($firstItem ? $firstItem->finished_item_code : '-'),
                         'fabric_type' => '-',
                         'sleeve_type' => '-',
@@ -355,8 +392,9 @@ class StockEntryController extends Controller
 
         $warehouses = Warehouse::where('status', 'Active')->orderBy('id','desc')->get();
         $storeTypes = StoreType::where('status', 'Active')->orderBy('id','desc')->get();
+        $storeCategories = StoreCategory::where('status', 'Active')->orderBy('category_name')->get();
 
-        return view('stock_entry.view', compact('warehouses', 'storeTypes'));
+        return view('stock_entry.view', compact('warehouses', 'storeTypes', 'storeCategories'));
     }
 
     public function add(Request $request, $id = null)

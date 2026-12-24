@@ -75,8 +75,9 @@ class PurchaseReportController extends Controller
 
         $suppliers = Supplier::where('status', 'Active')->get();
         $brands = \App\Models\Brand::active()->orderBy('brand_name', 'asc')->get();
+        $styles = \App\Models\Style::where('status', 'Active')->orderBy('style_name', 'asc')->get();
         $artNos = \App\Models\GrnEntryItem::whereNotNull('art_no')->where('art_no', '!=', '')->distinct()->orderBy('art_no', 'asc')->pluck('art_no');
-        return view('reports.purchase_reports.fabric_store', compact('suppliers', 'artNos', 'brands'));
+        return view('reports.purchase_reports.fabric_store', compact('suppliers', 'artNos', 'brands', 'styles'));
     }
 
     public function accessoriesStore(Request $request)
@@ -198,36 +199,171 @@ class PurchaseReportController extends Controller
 
     private function buildSupplierPerformanceData($suppliers, Request $request)
     {
+        $supplierIds = $suppliers->pluck('id')->all();
+        if (empty($supplierIds)) {
+            return [];
+        }
+
+        $fromDate = $request->from_date ? date('Y-m-d', strtotime($request->from_date)) : null;
+        $toDate = $request->to_date ? date('Y-m-d', strtotime($request->to_date)) : null;
+
+        $poQuery = PurchaseOrder::with('items')
+            ->whereIn('supplier_id', $supplierIds);
+        if ($fromDate) {
+            $poQuery->where('po_date', '>=', $fromDate);
+        }
+        if ($toDate) {
+            $poQuery->where('po_date', '<=', $toDate);
+        }
+        $posBySupplier = $poQuery->get()->groupBy('supplier_id');
+
+        $dnQuery = \App\Models\DebitNote::whereIn('supplier_id', $supplierIds);
+        if ($fromDate) {
+            $dnQuery->where('debit_note_date', '>=', $fromDate);
+        }
+        if ($toDate) {
+            $dnQuery->where('debit_note_date', '<=', $toDate);
+        }
+        $dnsBySupplier = $dnQuery->orderByDesc('debit_note_date')->get()->groupBy('supplier_id');
+
+        $grnQuery = \App\Models\GrnEntry::with([
+            'purchaseInvoice.purchaseOrder',
+            'grnEntryItems.purchaseInvoiceItem.purchaseOrderItem.purchaseOrder',
+        ])->whereIn('supplier_id', $supplierIds);
+        if ($fromDate) {
+            $grnQuery->where('grn_date', '>=', $fromDate);
+        }
+        if ($toDate) {
+            $grnQuery->where('grn_date', '<=', $toDate);
+        }
+        $grnsBySupplier = $grnQuery->get()->groupBy('supplier_id');
+
         $performanceData = [];
         foreach ($suppliers as $supplier) {
-            $poQuery = $supplier->purchaseOrders();
-            if ($request->from_date) {
-                $poQuery->where('po_date', '>=', date('Y-m-d', strtotime($request->from_date)));
-            }
-            if ($request->to_date) {
-                $poQuery->where('po_date', '<=', date('Y-m-d', strtotime($request->to_date)));
+            $pos = $posBySupplier->get($supplier->id, collect());
+            $dns = $dnsBySupplier->get($supplier->id, collect());
+            $grns = $grnsBySupplier->get($supplier->id, collect());
+
+            $poCount = $pos->count();
+            $totalPoValue = (float) $pos->sum('total_amount');
+            $orderedQty = (float) $pos->sum(function ($po) {
+                $qty = (float) ($po->total_qty ?? 0);
+                if ($qty <= 0 && $po->relationLoaded('items')) {
+                    $qty = (float) $po->items->sum('quantity');
+                }
+                return $qty;
+            });
+
+            $receivedQty = 0.0;
+            $receivedValue = 0.0;
+            $rejectedQty = 0.0;
+            $rejectedItemCount = 0;
+            $deliveredWithDueDate = 0;
+            $onTimeCount = 0;
+            $delayedCount = 0;
+            $totalDelayDays = 0;
+            $maxDelayDays = 0;
+
+            foreach ($grns as $grn) {
+                $dueDate = $grn->purchaseInvoice?->purchaseOrder?->due_date;
+                if (!$dueDate) {
+                    foreach ($grn->grnEntryItems as $gItem) {
+                        $itemDueDate = $gItem->purchaseInvoiceItem?->purchaseOrderItem?->purchaseOrder?->due_date;
+                        if ($itemDueDate) {
+                            $dueDate = $itemDueDate;
+                            break;
+                        }
+                    }
+                }
+
+                if ($grn->grn_date && $dueDate) {
+                    $deliveredWithDueDate++;
+                    $grnDate = \Carbon\Carbon::parse($grn->grn_date)->startOfDay();
+                    $dueDateCarbon = \Carbon\Carbon::parse($dueDate)->startOfDay();
+                    $delayDays = $grnDate->gt($dueDateCarbon) ? $dueDateCarbon->diffInDays($grnDate) : 0;
+                    if ($delayDays === 0) {
+                        $onTimeCount++;
+                    } else {
+                        $delayedCount++;
+                        $totalDelayDays += $delayDays;
+                        $maxDelayDays = max($maxDelayDays, $delayDays);
+                    }
+                }
+
+                foreach ($grn->grnEntryItems as $gItem) {
+                    $receivedQty += (float) ($gItem->qty_received ?? 0);
+                    $receivedValue += (float) ($gItem->amount ?? 0);
+                    $rejQty = (float) ($gItem->qty_rejected ?? 0);
+                    $rejectedQty += $rejQty;
+                    $qcStatus = strtolower(trim((string) ($gItem->quality_check_status ?? '')));
+                    if ($rejQty > 0 || in_array($qcStatus, ['rejected', 'failed', 'fail'], true)) {
+                        $rejectedItemCount++;
+                    }
+                }
             }
 
-            $dnQuery = $supplier->debitNotes();
-            if ($request->from_date) {
-                $dnQuery->where('debit_note_date', '>=', date('Y-m-d', strtotime($request->from_date)));
-            }
-            if ($request->to_date) {
-                $dnQuery->where('debit_note_date', '<=', date('Y-m-d', strtotime($request->to_date)));
+            $dnCount = $dns->count();
+            $dnValue = (float) $dns->sum('grand_total');
+            $returnRate = $poCount > 0 ? ($dnCount / $poCount) * 100 : 0.0;
+            $fulfillmentRate = $orderedQty > 0 ? min(100.0, ($receivedQty / $orderedQty) * 100) : ($receivedQty > 0 ? 100.0 : 0.0);
+            $onTimeRate = $deliveredWithDueDate > 0 ? ($onTimeCount / $deliveredWithDueDate) * 100 : null;
+            $avgDelayDays = $delayedCount > 0 ? ($totalDelayDays / $delayedCount) : 0.0;
+
+            $rejectionRate = $receivedQty > 0 ? ($rejectedQty / $receivedQty) * 100 : 0.0;
+            $qualityPenalty = min(100.0, max($returnRate, $rejectionRate));
+            $qualityScore = max(0.0, 100.0 - $qualityPenalty);
+
+            $kpiScore = $onTimeRate !== null
+                ? round(($onTimeRate * 0.5) + ($qualityScore * 0.5), 1)
+                : round($qualityScore, 1);
+
+            if ($kpiScore >= 90) {
+                $kpiGrade = 'A';
+                $kpiLabel = 'Excellent';
+            } elseif ($kpiScore >= 75) {
+                $kpiGrade = 'B';
+                $kpiLabel = 'Good';
+            } elseif ($kpiScore >= 60) {
+                $kpiGrade = 'C';
+                $kpiLabel = 'Average';
+            } else {
+                $kpiGrade = 'D';
+                $kpiLabel = 'Poor';
             }
 
-            $poCount = $poQuery->count();
-            $totalPoValue = $poQuery->sum('total_amount');
-            $dnCount = $dnQuery->count();
-            $returnRate = $poCount > 0 ? ($dnCount / $poCount) * 100 : 0;
+            $correctiveNotes = $dns->map(function ($dn) {
+                $parts = array_filter([
+                    trim((string) ($dn->reason ?? '')),
+                    trim((string) ($dn->remarks ?? '')),
+                ]);
+                return implode(' - ', $parts);
+            })->filter()->unique()->take(2)->implode(' | ');
 
-            if ($poCount > 0 || $dnCount > 0) {
+            if ($poCount > 0 || $dnCount > 0 || $grns->count() > 0) {
                 $performanceData[] = [
                     'supplier_name' => $supplier->name,
                     'po_count' => $poCount,
-                    'total_po_value' => $totalPoValue,
+                    'ordered_qty' => round($orderedQty, 2),
+                    'total_po_value' => round($totalPoValue, 2),
+                    'received_qty' => round($receivedQty, 2),
+                    'received_value' => round($receivedValue, 2),
+                    'fulfillment_rate' => round($fulfillmentRate, 1),
+                    'delivered_count' => $deliveredWithDueDate,
+                    'on_time_count' => $onTimeCount,
+                    'on_time_rate' => $onTimeRate !== null ? round($onTimeRate, 1) : null,
+                    'delayed_count' => $delayedCount,
+                    'total_delay_days' => $totalDelayDays,
+                    'avg_delay_days' => round($avgDelayDays, 1),
+                    'max_delay_days' => $maxDelayDays,
                     'dn_count' => $dnCount,
-                    'return_rate' => number_format($returnRate, 2)
+                    'dn_value' => round($dnValue, 2),
+                    'rejected_qty' => round($rejectedQty, 2),
+                    'rejected_item_count' => $rejectedItemCount,
+                    'return_rate' => number_format($returnRate, 2),
+                    'corrective_action' => $correctiveNotes !== '' ? $correctiveNotes : ($rejectedItemCount > 0 ? 'QC Rejection Review Needed' : 'No Issues'),
+                    'kpi_score' => $kpiScore,
+                    'kpi_grade' => $kpiGrade,
+                    'kpi_label' => $kpiLabel,
                 ];
             }
         }
@@ -282,6 +418,10 @@ class PurchaseReportController extends Controller
             } else {
                 $query->where('brand_id', $request->brand_id);
             }
+        }
+
+        if ($request->style_id) {
+            $query->where('style_id', $request->style_id);
         }
 
         $items = $query->get();
@@ -414,8 +554,12 @@ class PurchaseReportController extends Controller
         }
 
         if ($request->supplier_id) {
-            $query->whereHas('grnEntryItem.grnEntry', function($q) use ($request) {
-                $q->where('supplier_id', $request->supplier_id);
+            $query->where(function($outer) use ($request) {
+                $outer->whereHas('grnEntryItem.grnEntry', function($q) use ($request) {
+                    $q->where('supplier_id', $request->supplier_id);
+                })->orWhereHas('stockEntry.grnEntry', function($q) use ($request) {
+                    $q->where('supplier_id', $request->supplier_id);
+                });
             });
         }
 
@@ -425,6 +569,10 @@ class PurchaseReportController extends Controller
             } else {
                 $query->where('brand_id', $request->brand_id);
             }
+        }
+
+        if ($request->style_id) {
+            $query->where('style_id', $request->style_id);
         }
 
         if ($isMinStock && $request->art_no) {
@@ -503,7 +651,7 @@ class PurchaseReportController extends Controller
                     ];
                 }
 
-                $effectiveOut = (float) ($item->qty_out ?? 0);
+            $effectiveOut = (float) ($item->qty_out ?? 0);
                 $qty = (float) $item->qty_in - $effectiveOut;
                 $outwardInPeriod = (float) ($outwardInPeriodByItem[$item->id] ?? 0.0);
                 $outwardAfterToDate = (float) ($outwardAfterToDateByItem[$item->id] ?? 0.0);
@@ -706,21 +854,38 @@ class PurchaseReportController extends Controller
 
     private function getStockAgeingData($storeCategoryId, Request $request)
     {
-        $query = \App\Models\StockEntryItem::with(['rawMaterial.artNos', 'item.brand', 'brand', 'style', 'color', 'fabricType', 'fabricWidth'])
-            ->where('store_category_id', $storeCategoryId);
+        $query = \App\Models\StockEntryItem::with([
+            'rawMaterial.artNos',
+            'item.brand',
+            'brand',
+            'style',
+            'color',
+            'fabricType',
+            'fabricWidth',
+            'grnEntryItem.grnEntry.supplier',
+            'stockEntry.grnEntry.supplier',
+        ])->where('store_category_id', $storeCategoryId);
 
         if ($request->supplier_id) {
-            $query->whereHas('grnEntryItem.grnEntry', function($q) use ($request) {
-                $q->where('supplier_id', $request->supplier_id);
+            $query->where(function($outer) use ($request) {
+                $outer->whereHas('grnEntryItem.grnEntry', function($q) use ($request) {
+                    $q->where('supplier_id', $request->supplier_id);
+                })->orWhereHas('stockEntry.grnEntry', function($q) use ($request) {
+                    $q->where('supplier_id', $request->supplier_id);
+                });
             });
         }
 
         if ($request->brand_id) {
-            if ($storeCategoryId == 1 && $isStockReport) {
+            if ($storeCategoryId == 1) {
                 $query->whereIn('brand_id', $this->getMergedStockBrandIds((int) $request->brand_id));
             } else {
                 $query->where('brand_id', $request->brand_id);
             }
+        }
+
+        if ($request->style_id) {
+            $query->where('style_id', $request->style_id);
         }
 
         $toDate = $request->to_date ? date('Y-m-d 23:59:59', strtotime($request->to_date)) : now();
@@ -732,7 +897,12 @@ class PurchaseReportController extends Controller
         $grouped = [];
 
         foreach ($stockItems as $item) {
-            $key = ($item->raw_material_id ?: 0) . '-' . ($item->item_id ?: 0) . '-' . ($item->style_id ?: 0) . '-' . ($item->color_id ?: 0) . '-' . ($item->fabric_type_id ?: 0) . '-' . ($item->size ?: '') . '-' . ($item->brand_id ?: 0) . '-' . ($item->fabric_width_id ?: 0);
+            $itemArtNo = trim((string)($item->art_no ?? ''));
+            if ($itemArtNo === '' && $item->grnEntryItem) {
+                $itemArtNo = trim((string)($item->grnEntryItem->art_no ?? ''));
+            }
+
+            $key = ($item->raw_material_id ?: 0) . '-' . ($item->item_id ?: 0) . '-' . ($item->style_id ?: 0) . '-' . ($item->color_id ?: 0) . '-' . ($item->fabric_type_id ?: 0) . '-' . ($item->size ?: '') . '-' . ($item->brand_id ?: 0) . '-' . ($item->fabric_width_id ?: 0) . '-' . strtolower($itemArtNo);
             
             if (!isset($grouped[$key])) {
                 $brandName = 'N/A';
@@ -750,7 +920,9 @@ class PurchaseReportController extends Controller
                 }
 
                 $grouped[$key] = [
-                    'art_no' => ($item->rawMaterial && $item->rawMaterial->artNos->count() > 0) ? $item->rawMaterial->artNos->pluck('art_no')->implode(', ') : '-',
+                    'art_no' => ($itemArtNo !== '' && $itemArtNo !== '-') ? $itemArtNo : '-',
+                    '_art_nos' => [],
+                    '_supplier_names' => [],
                     'brand' => $brandName,
                     'item_name' => $itemName,
                     'style' => $item->style ? $item->style->style_name : '-',
@@ -763,6 +935,15 @@ class PurchaseReportController extends Controller
                     '91_plus' => 0,
                     'total' => 0,
                 ];
+            }
+
+            if ($itemArtNo !== '' && $itemArtNo !== '-' && !in_array($itemArtNo, $grouped[$key]['_art_nos'])) {
+                $grouped[$key]['_art_nos'][] = $itemArtNo;
+            }
+
+            $itemSupplierName = trim((string)($item->grnEntryItem?->grnEntry?->supplier?->name ?? ($item->stockEntry?->grnEntry?->supplier?->name ?? '')));
+            if ($itemSupplierName !== '' && $itemSupplierName !== '-' && !in_array($itemSupplierName, $grouped[$key]['_supplier_names'])) {
+                $grouped[$key]['_supplier_names'][] = $itemSupplierName;
             }
 
             $effectiveOut = (float) ($item->qty_out ?? 0);
@@ -786,9 +967,14 @@ class PurchaseReportController extends Controller
             }
         }
 
-        return array_values(array_filter($grouped, function($g) {
+        return array_values(array_map(function($g) {
+            $g['art_no'] = !empty($g['_art_nos']) ? implode(', ', $g['_art_nos']) : ($g['art_no'] ?? '-');
+            $g['supplier_name'] = !empty($g['_supplier_names']) ? implode(', ', $g['_supplier_names']) : '-';
+            unset($g['_art_nos'], $g['_supplier_names']);
+            return $g;
+        }, array_filter($grouped, function($g) {
             return $g['total'] > 0;
-        }));
+        })));
     }
 
     private function getConsumptionData(Request $request)
@@ -1477,6 +1663,10 @@ class PurchaseReportController extends Controller
                 $query->where('brand_id', $request->brand_id);
             }
         }
+
+        if ($request->style_id) {
+            $query->where('style_id', $request->style_id);
+        }
             
         $items = $query->get();
         $grouped = [];
@@ -2100,6 +2290,8 @@ class PurchaseReportController extends Controller
                     $ageingData = array_filter($ageingData, function($item) use ($searchLower) {
                         return (strpos(strtolower($item['brand'] ?? ''), $searchLower) !== false)
                             || (strpos(strtolower($item['item_name'] ?? ''), $searchLower) !== false)
+                            || (strpos(strtolower($item['art_no'] ?? ''), $searchLower) !== false)
+                            || (strpos(strtolower($item['supplier_name'] ?? ''), $searchLower) !== false)
                             || (strpos(strtolower($item['style'] ?? ''), $searchLower) !== false)
                             || (strpos(strtolower($item['color'] ?? ''), $searchLower) !== false)
                             || (strpos(strtolower($item['fabric_type'] ?? ''), $searchLower) !== false)
@@ -2137,6 +2329,8 @@ class PurchaseReportController extends Controller
                         $data[] = [
                             'DT_RowIndex' => $count++,
                             'item_name' => $row['item_name'],
+                            'art_no' => $row['art_no'] ?? '-',
+                            'supplier_name' => $row['supplier_name'] ?? '-',
                             'brand' => $row['brand'],
                             'style' => $row['style'],
                             'color' => $row['color'],
@@ -2526,22 +2720,40 @@ class PurchaseReportController extends Controller
                             || (strpos(number_format((float)($item['total_po_value'] ?? 0), 2), $searchLower) !== false)
                             || (strpos((string)($item['dn_count'] ?? ''), $searchLower) !== false)
                             || (strpos((string)($item['return_rate'] ?? ''), $searchLower) !== false)
-                            || (strpos(($item['return_rate'] ?? '') . '%', $searchLower) !== false);
+                            || (strpos(strtolower($item['corrective_action'] ?? ''), $searchLower) !== false)
+                            || (strpos(strtolower($item['kpi_grade'] ?? ''), $searchLower) !== false)
+                            || (strpos(strtolower($item['kpi_label'] ?? ''), $searchLower) !== false);
                     });
                 }
 
                 $filteredRecords = count($performanceData);
 
-                $totPoCount = collect($performanceData)->sum('po_count');
-                $totPoValue = collect($performanceData)->sum('total_po_value');
-                $totDnCount = collect($performanceData)->sum('dn_count');
+                $perfCollection = collect($performanceData);
+                $totPoCount = $perfCollection->sum('po_count');
+                $totOrderedQty = $perfCollection->sum('ordered_qty');
+                $totPoValue = $perfCollection->sum('total_po_value');
+                $totReceivedQty = $perfCollection->sum('received_qty');
+                $totReceivedValue = $perfCollection->sum('received_value');
+                $totDelivered = $perfCollection->sum('delivered_count');
+                $totOnTime = $perfCollection->sum('on_time_count');
+                $totDelayed = $perfCollection->sum('delayed_count');
+                $totDelayDays = $perfCollection->sum('total_delay_days');
+                $totDnCount = $perfCollection->sum('dn_count');
+                $totRejectedQty = $perfCollection->sum('rejected_qty');
+
+                $overallOnTimeRate = $totDelivered > 0 ? round(($totOnTime / $totDelivered) * 100, 1) . '%' : 'N/A';
+                $overallAvgDelay = $totDelayed > 0 ? round($totDelayDays / $totDelayed, 1) . ' days' : '0 days';
                 $overallReturnRate = ($totPoCount > 0) ? round(($totDnCount / $totPoCount) * 100, 2) : 0;
+                $overallKpi = $perfCollection->count() > 0 ? round($perfCollection->avg('kpi_score'), 1) . '%' : '0%';
 
                 $totals = [
                     'po_count' => number_format($totPoCount),
-                    'total_po_value' => '₹ ' . number_format($totPoValue, 2),
-                    'dn_count' => number_format($totDnCount),
-                    'return_rate' => number_format($overallReturnRate, 2) . '%',
+                    'order_summary' => number_format($totOrderedQty, 2) . ' / ₹ ' . number_format($totPoValue, 2),
+                    'received_summary' => number_format($totReceivedQty, 2) . ' / ₹ ' . number_format($totReceivedValue, 2),
+                    'delivery_perf' => $overallOnTimeRate,
+                    'delay_days' => $overallAvgDelay,
+                    'quality_issues' => number_format($totDnCount) . ' DN | ' . number_format($totRejectedQty, 2) . ' Rej (' . number_format($overallReturnRate, 2) . '%)',
+                    'kpi_rating' => $overallKpi,
                 ];
 
                 if ($length != -1) {
@@ -2550,22 +2762,62 @@ class PurchaseReportController extends Controller
 
                 $count = $start + 1;
                 foreach ($performanceData as $row) {
-                    $returnRateVal = (float) $row['return_rate'];
-                    $badgeClass = 'bg-label-success';
-                    if ($returnRateVal > 20) {
-                        $badgeClass = 'bg-label-danger';
-                    } elseif ($returnRateVal > 5) {
-                        $badgeClass = 'bg-label-warning';
+                    $orderSummaryHtml = '<div><span class="fw-semibold">' . number_format($row['po_count']) . ' POs</span> · ' . number_format($row['ordered_qty'], 2) . ' Qty</div>'
+                        . '<small class="text-primary fw-semibold">₹' . number_format($row['total_po_value'], 2) . '</small>';
+
+                    $fulfillBadge = $row['fulfillment_rate'] >= 90 ? 'text-success' : ($row['fulfillment_rate'] >= 60 ? 'text-warning' : 'text-danger');
+                    $receivedSummaryHtml = '<div><span class="fw-semibold">' . number_format($row['received_qty'], 2) . ' Qty</span> <small class="' . $fulfillBadge . '">(' . $row['fulfillment_rate'] . '%)</small></div>'
+                        . '<small class="text-muted">₹' . number_format($row['received_value'], 2) . '</small>';
+
+                    if ($row['on_time_rate'] !== null) {
+                        $delivBadge = $row['on_time_rate'] >= 90 ? 'bg-label-success' : ($row['on_time_rate'] >= 70 ? 'bg-label-warning' : 'bg-label-danger');
+                        $deliveryHtml = '<span class="badge ' . $delivBadge . '">' . $row['on_time_rate'] . '%</span>'
+                            . '<div class="small text-muted mt-1">' . $row['on_time_count'] . '/' . $row['delivered_count'] . ' On-Time</div>';
+                    } else {
+                        $deliveryHtml = '<span class="badge bg-label-secondary">N/A</span>';
                     }
-                    $returnRateBadge = '<span class="badge ' . $badgeClass . '">' . $row['return_rate'] . '%</span>';
+
+                    if ($row['delayed_count'] > 0) {
+                        $delayHtml = '<span class="badge bg-label-danger">' . $row['avg_delay_days'] . ' avg days</span>'
+                            . '<div class="small text-muted mt-1">Max: ' . $row['max_delay_days'] . 'd (' . $row['delayed_count'] . ' late)</div>';
+                    } else {
+                        $delayHtml = '<span class="badge bg-label-success">0 days</span>';
+                    }
+
+                    $returnRateVal = (float) $row['return_rate'];
+                    $qBadgeClass = 'bg-label-success';
+                    if ($returnRateVal > 20 || $row['rejected_qty'] > 0) {
+                        $qBadgeClass = $returnRateVal > 20 ? 'bg-label-danger' : 'bg-label-warning';
+                    } elseif ($returnRateVal > 5) {
+                        $qBadgeClass = 'bg-label-warning';
+                    }
+                    $qualityHtml = '<span class="badge ' . $qBadgeClass . '">' . $row['dn_count'] . ' DN (' . $row['return_rate'] . '%)</span>'
+                        . '<div class="small text-muted mt-1">Rej Qty: ' . number_format($row['rejected_qty'], 2) . '</div>';
+
+                    $correctiveText = e($row['corrective_action']);
+                    $correctiveHtml = $row['corrective_action'] === 'No Issues'
+                        ? '<span class="text-muted small">No Issues</span>'
+                        : '<span class="small text-dark" title="' . $correctiveText . '">' . \Illuminate\Support\Str::limit($correctiveText, 45) . '</span>';
+
+                    $kpiBadgeClass = match ($row['kpi_grade']) {
+                        'A' => 'bg-label-success',
+                        'B' => 'bg-label-info',
+                        'C' => 'bg-label-warning',
+                        default => 'bg-label-danger',
+                    };
+                    $kpiHtml = '<span class="badge ' . $kpiBadgeClass . '">Grade ' . $row['kpi_grade'] . ' (' . $row['kpi_score'] . '%)</span>'
+                        . '<div class="small text-muted mt-1">' . $row['kpi_label'] . '</div>';
 
                     $data[] = [
                         'DT_RowIndex' => $count++,
-                        'supplier_name' => $row['supplier_name'],
-                        'po_count' => number_format($row['po_count']),
-                        'total_po_value' => '₹' . number_format($row['total_po_value'], 2),
-                        'dn_count' => number_format($row['dn_count']),
-                        'return_rate' => $returnRateBadge,
+                        'supplier_name' => '<span class="fw-semibold">' . e($row['supplier_name']) . '</span>',
+                        'order_summary' => $orderSummaryHtml,
+                        'received_summary' => $receivedSummaryHtml,
+                        'delivery_perf' => $deliveryHtml,
+                        'delay_days' => $delayHtml,
+                        'quality_issues' => $qualityHtml,
+                        'corrective_action' => $correctiveHtml,
+                        'kpi_rating' => $kpiHtml,
                     ];
                 }
                 break;

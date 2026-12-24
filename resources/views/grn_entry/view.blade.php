@@ -30,12 +30,17 @@
                                 </select>
                             </div>
                             <div class="col-md-4 col-lg-3 status">
-                                <select name="qc_status" id="qc_status" class="form-select select2" data-placeholder="Select QC Status">
-                                    <option value="">Select QC Status</option>
-                                    <option value="Pass">Pass</option>
-                                    <option value="Fail">Fail</option>
-                                    <option value="Hold">Hold</option>
+                                <select name="status" id="status" class="form-select select2" data-placeholder="Select Status">
+                                    <option value="">Select Status</option>
+                                    <option value="Draft">Draft</option>
+                                    <option value="Received">Received</option>
+                                    <option value="Partially Received">Partially Received</option>
+                                    <option value="Invoiced">Invoiced</option>
+                                    <option value="Cancelled">Cancelled</option>
                                 </select>
+                            </div>
+                            <div class="col-md-4 col-lg-3">
+                                <input type="text" id="date_range" class="form-control" placeholder="Select GRN Date Range">
                             </div>
                             <div class="col-md-3">
                                 <button type="button" class="btn btn-primary" id="btn-filter">Filter</button>
@@ -52,11 +57,9 @@
                                     <th>GRN Date</th>
                                     <th>PO Invoice No.</th>
                                     <th>Supplier Name</th>
-                                    <th>Supplier Invoice No.</th>
-                                    <th>Total Items</th>
-                                    <th>Total Meters/Qty</th>
+                                    <th>Total Items / Qty</th>
                                     <th>Amount (₹)</th>
-                                    <th>QC Status</th>
+                                    <th>Created By</th>
                                     <th>Status</th>
                                     <th>Actions</th>
                                 </tr>
@@ -87,7 +90,8 @@
                 url: "{{ url('grn_entries') }}",
                 data: function(d) {
                     d.supplier_id = $('#supplier_id').val();
-                    d.status = $('#qc_status').val();
+                    d.status = $('#status').val();
+                    d.date_range = $('#date_range').val();
                 }
             },
             columns: [
@@ -96,14 +100,17 @@
                 {data: 'grn_date', name: 'grn_date'},
                 {data: 'po_invoice_no', name: 'po_invoice_no'},
                 {data: 'supplier_name', name: 'supplier_name'},
-                {data: 'supplier_invoice_no', name: 'supplier_invoice_no'},
-                {data: 'total_items', name: 'total_items'},
                 {data: 'total_qty', name: 'total_qty'},
                 {data: 'amount', name: 'amount'},
-                {data: 'qc_status', name: 'qc_status', orderable: false, searchable: false},
+                {data: 'created_by', name: 'created_by', orderable: false},
                 {data: 'status', name: 'status', orderable: false, searchable: false},
                 {data: 'action', name: 'action', orderable: false, searchable: false}
             ]
+        });
+
+        $('#date_range').flatpickr({
+            mode: "range",
+            dateFormat: "d-m-Y"
         });
 
         $('#btn-filter').click(function() {
@@ -112,7 +119,12 @@
 
         $('#btn-reset').click(function() {
             $('#supplier_id').val('').trigger('change');
-            $('#qc_status').val('').trigger('change');
+            $('#status').val('').trigger('change');
+            if ($('#date_range')[0]._flatpickr) {
+                $('#date_range')[0]._flatpickr.clear();
+            } else {
+                $('#date_range').val('');
+            }
             table.ajax.reload();
         });
     });

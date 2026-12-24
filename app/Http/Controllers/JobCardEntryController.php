@@ -59,7 +59,9 @@ class JobCardEntryController extends Controller
             return unauthorizedRedirect();
         }
         if ($request->ajax()) {
-            $query = JobCardEntry::with(['brand', 'season', 'processGroup', 'serviceProvider', 'fabricDetails.layMarks'])->orderBy('id', 'desc');
+            $query = JobCardEntry::with(['brand', 'season', 'processGroup', 'serviceProvider', 'fabricDetails.layMarks'])
+                ->orderBy('job_card_date', 'desc')
+                ->orderBy('id', 'desc');
 
             $totalRecords = $query->count();
 
@@ -97,6 +99,18 @@ class JobCardEntryController extends Controller
                     $query->whereIn('status', ['Completed', 'Production Completed']);
                 } else {
                     $query->where('status', $request->status);
+                }
+            }
+
+            if (!empty($request->date_range)) {
+                $dates = explode(' to ', $request->date_range);
+                if (count($dates) == 2) {
+                    $startDate = Carbon::createFromFormat('d-m-Y', trim($dates[0]))->startOfDay();
+                    $endDate = Carbon::createFromFormat('d-m-Y', trim($dates[1]))->endOfDay();
+                    $query->whereBetween('job_card_date', [$startDate, $endDate]);
+                } elseif (count($dates) == 1) {
+                    $startDate = Carbon::createFromFormat('d-m-Y', trim($dates[0]))->startOfDay();
+                    $query->whereDate('job_card_date', $startDate);
                 }
             }
 

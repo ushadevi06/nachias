@@ -56,6 +56,9 @@
                                     </select>
                                 </div>
                                 <div class="col-md-3">
+                                    <input type="text" id="filter_date_range" class="form-control" placeholder="Select Date Range">
+                                </div>
+                                <div class="col-md-3">
                                     <button type="button" class="btn btn-primary" id="filter_btn">Filter</button>
                                     <button type="button" class="btn btn-secondary" id="reset_btn">Reset</button>
                                 </div>
@@ -105,6 +108,7 @@
                         d.season_id = $('#filter_season').val();
                         d.job_card_type = $('#filter_job_card_type').val();
                         d.status = $('#filter_status').val();
+                        d.date_range = $('#filter_date_range').val();
                     }
                 },
                 columns: [
@@ -130,6 +134,11 @@
                 ]
             });
 
+            $('#filter_date_range').flatpickr({
+                mode: "range",
+                dateFormat: "d-m-Y"
+            });
+
             $('#filter_btn').on('click', function() {
                 table.ajax.reload();
             });
@@ -139,6 +148,11 @@
                 $('#filter_season').val('').trigger('change');
                 $('#filter_job_card_type').val('').trigger('change');
                 $('#filter_status').val('').trigger('change');
+                if ($('#filter_date_range')[0]._flatpickr) {
+                    $('#filter_date_range')[0]._flatpickr.clear();
+                } else {
+                    $('#filter_date_range').val('');
+                }
                 table.ajax.reload();
             });
         });

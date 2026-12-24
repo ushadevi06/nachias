@@ -22,16 +22,26 @@ class GrnEntryController extends Controller
     public function index(Request $request)
     {
         if ($request->ajax()) {
-            $query = GrnEntry::with(['purchaseInvoice', 'supplier', 'grnEntryItems']);
+            $query = GrnEntry::with(['purchaseInvoice', 'supplier', 'grnEntryItems', 'createdBy']);
 
             if ($request->supplier_id) {
                 $query->where('supplier_id', $request->supplier_id);
             }
 
             if ($request->status) {
-                $query->whereHas('grnEntryItems', function ($q) use ($request) {
-                    $q->where('quality_check_status', $request->status);
-                });
+                $query->where('status', $request->status);
+            }
+
+            if (!empty($request->date_range)) {
+                $dates = explode(' to ', $request->date_range);
+                if (count($dates) == 2) {
+                    $startDate = Carbon::createFromFormat('d-m-Y', trim($dates[0]))->startOfDay();
+                    $endDate = Carbon::createFromFormat('d-m-Y', trim($dates[1]))->endOfDay();
+                    $query->whereBetween('grn_date', [$startDate, $endDate]);
+                } elseif (count($dates) == 1) {
+                    $startDate = Carbon::createFromFormat('d-m-Y', trim($dates[0]))->startOfDay();
+                    $query->whereDate('grn_date', $startDate);
+                }
             }
 
             $totalRecords = $query->count();
@@ -57,6 +67,9 @@ class GrnEntryController extends Controller
                         })
                         ->orWhereHas('grnEntryItems', function ($q5) use ($search) {
                             $q5->where('quality_check_status', 'like', "%{$search}%");
+                        })
+                        ->orWhereHas('createdBy', function ($q6) use ($search) {
+                            $q6->where('name', 'like', "%{$search}%");
                         });
 
                     if ($numericSearch !== '') {
@@ -78,7 +91,7 @@ class GrnEntryController extends Controller
                 $query->skip($start)->take($length);
             }
 
-            $grnEntries = $query->with(['purchaseInvoice.purchaseOrder', 'supplier', 'grnEntryItems'])->get();
+            $grnEntries = $query->with(['purchaseInvoice.purchaseOrder', 'supplier', 'grnEntryItems', 'createdBy'])->get();
             $data = [];
             $count = $start + 1;
 
@@ -92,17 +105,6 @@ class GrnEntryController extends Controller
                 if ($statusLabel == 'Closed')
                     $statusBadgeClass = 'bg-dark';
 
-                $statusDisplay = '<span class="badge ' . $statusBadgeClass . '">' . $statusLabel . '</span>';
-
-                $action = '<div class="button-box">';
-                if (auth()->id() == 1 || auth()->user()->can('view grn-entry')) {
-                    $action .= '<a href="' . url('grn_entries/view/' . $grn->id) . '" class="btn btn-view"><i class="icon-base ri ri-eye-line"></i></a>';
-                }
-                if (auth()->id() == 1 || auth()->user()->can('edit grn-entry')) {
-                    $action .= '<a href="' . url('grn_entries/add/' . $grn->id) . '" class="btn btn-edit"><i class="icon-base ri ri-edit-box-line"></i></a>';
-                }
-                $action .= '</div>';
-
                 $qcStatuses = $grn->grnEntryItems->pluck('quality_check_status')->unique();
                 $finalQcStatus = 'Pass';
                 $badgeClass = 'bg-success';
@@ -115,6 +117,18 @@ class GrnEntryController extends Controller
                     $badgeClass = 'bg-warning';
                 }
 
+                $statusDisplay = '<div><span class="badge ' . $statusBadgeClass . '">' . $statusLabel . '</span></div>'
+                    . '<div class="mt-1"><small class="text-muted">QC:</small> <span class="badge ' . $badgeClass . '">' . $finalQcStatus . '</span></div>';
+
+                $action = '<div class="button-box">';
+                if (auth()->id() == 1 || auth()->user()->can('view grn-entry')) {
+                    $action .= '<a href="' . url('grn_entries/view/' . $grn->id) . '" class="btn btn-view"><i class="icon-base ri ri-eye-line"></i></a>';
+                }
+                if (auth()->id() == 1 || auth()->user()->can('edit grn-entry')) {
+                    $action .= '<a href="' . url('grn_entries/add/' . $grn->id) . '" class="btn btn-edit"><i class="icon-base ri ri-edit-box-line"></i></a>';
+                }
+                $action .= '</div>';
+
                 $totalQty = $grn->grnEntryItems ? $grn->grnEntryItems->sum('qty_received') : 0;
 
                 $data[] = [
@@ -123,11 +137,9 @@ class GrnEntryController extends Controller
                     'grn_date' => $grn->grn_date->format('d-m-Y'),
                     'po_invoice_no' => ($grn->purchaseInvoice->invoice_no ?? '-') . (isset($grn->purchaseInvoice->purchaseOrder) ? ' <br><small class="text-primary fw-bold">PO: ' . $grn->purchaseInvoice->purchaseOrder->po_number . '</small>' : ''),
                     'supplier_name' => ($grn->supplier->name ?? '-') . ' <span class="mini-title">(' . ($grn->supplier->code ?? '') . ')</span>',
-                    'supplier_invoice_no' => $grn->purchaseInvoice->po_reference ?? '-',
-                    'total_items' => $grn->grnEntryItems->count(),
-                    'total_qty' => number_format($totalQty, 2),
+                    'total_qty' => number_format($totalQty, 2) . ' <br><small class="text-muted">Items: ' . $grn->grnEntryItems->count() . '</small>',
                     'amount' => '₹' . number_format($grn->grnEntryItems->sum('amount'), 2),
-                    'qc_status' => '<span class="badge ' . $badgeClass . '">' . $finalQcStatus . '</span>',
+                    'created_by' => $grn->createdBy?->name ?? ($grn->created_by ? 'Unknown' : 'System'),
                     'status' => $statusDisplay,
                     'action' => $action,
                 ];
