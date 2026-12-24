@@ -2723,19 +2723,8 @@ class WarehouseReportController extends Controller
                     });
                 }
 
-                $recordsTotal = $query->count();
-                $recordsFiltered = $recordsTotal;
-
-                if ($start >= $recordsTotal && $recordsTotal > 0) {
-                    $start = 0;
-                }
-
-                if ($length != -1) {
-                    $query->skip($start)->take($length);
-                }
-
                 $dispatchReport = $query->orderBy('id', 'desc')->get();
-                $data = [];
+                $grouped = [];
                 foreach ($dispatchReport as $so) {
                     $relevantInvoices = $so->salesInvoices;
                     if ($fromDate || $toDate) {
@@ -2764,6 +2753,65 @@ class WarehouseReportController extends Controller
                         return !empty($item['no']);
                     })->values();
 
+                    $latestInv = $targetInvoices->sortByDesc('inv_date')->first();
+                    $rawDate = $latestInv && $latestInv->inv_date
+                        ? date('Y-m-d', strtotime($latestInv->inv_date))
+                        : date('Y-m-d', strtotime($so->so_date));
+                    $displayDate = date('d M Y', strtotime($rawDate));
+
+                    $invoicedQty = $targetInvoices->sum(function($inv) {
+                        return $inv->items->sum('quantity');
+                    });
+                    $dispatchedQty = $invoicedQty > 0 ? $invoicedQty : (float)$so->total_qty;
+
+                    $groupKey = ($so->customer_id ?? 0) . '_' . $rawDate;
+                    if (!isset($grouped[$groupKey])) {
+                        $grouped[$groupKey] = [
+                            'raw_date' => $rawDate,
+                            'date' => $displayDate,
+                            'so_nos' => [],
+                            'customer' => $so->customer->name ?? '-',
+                            'destination' => $so->customer->city->city_name ?? '-',
+                            'qty' => 0,
+                            'invoices' => collect(),
+                            'max_so_id' => $so->id,
+                        ];
+                    }
+
+                    if (!empty($so->so_no) && !in_array($so->so_no, $grouped[$groupKey]['so_nos'], true)) {
+                        $grouped[$groupKey]['so_nos'][] = $so->so_no;
+                    }
+                    $grouped[$groupKey]['qty'] += $dispatchedQty;
+                    $grouped[$groupKey]['invoices'] = $grouped[$groupKey]['invoices']
+                        ->merge($invoicesData)
+                        ->unique('id')
+                        ->values();
+                    if ($so->id > $grouped[$groupKey]['max_so_id']) {
+                        $grouped[$groupKey]['max_so_id'] = $so->id;
+                    }
+                }
+
+                $groupedRows = array_values($grouped);
+                usort($groupedRows, function ($a, $b) {
+                    $dateCmp = strcmp($b['raw_date'], $a['raw_date']);
+                    if ($dateCmp !== 0) {
+                        return $dateCmp;
+                    }
+                    return $b['max_so_id'] <=> $a['max_so_id'];
+                });
+
+                $recordsTotal = count($groupedRows);
+                $recordsFiltered = $recordsTotal;
+
+                if ($start >= $recordsTotal && $recordsTotal > 0) {
+                    $start = 0;
+                }
+
+                $pagedRows = ($length != -1) ? array_slice($groupedRows, $start, $length) : $groupedRows;
+
+                $data = [];
+                foreach ($pagedRows as $row) {
+                    $invoicesData = $row['invoices'];
                     if ($invoicesData->isNotEmpty()) {
                         $allInvoicesStr = $invoicesData->pluck('no')->implode(', ');
                         $chunks = $invoicesData->chunk(3);
@@ -2781,20 +2829,12 @@ class WarehouseReportController extends Controller
                         $invoicesHtml = '-';
                     }
 
-                    $latestInv = $targetInvoices->sortByDesc('inv_date')->first();
-                    $displayDate = $latestInv && $latestInv->inv_date ? date('d M Y', strtotime($latestInv->inv_date)) : date('d M Y', strtotime($so->so_date));
-
-                    $invoicedQty = $targetInvoices->sum(function($inv) {
-                        return $inv->items->sum('quantity');
-                    });
-                    $dispatchedQty = $invoicedQty > 0 ? $invoicedQty : (float)$so->total_qty;
-
                     $data[] = [
-                        'date' => $displayDate,
-                        'so_no' => '<strong>' . $so->so_no . '</strong>',
-                        'customer' => $so->customer->name ?? '-',
-                        'destination' => $so->customer->city->city_name ?? '-',
-                        'qty' => number_format($dispatchedQty, 0),
+                        'date' => $row['date'],
+                        'so_no' => '<strong>' . htmlspecialchars(implode(', ', $row['so_nos'])) . '</strong>',
+                        'customer' => $row['customer'],
+                        'destination' => $row['destination'],
+                        'qty' => number_format($row['qty'], 0),
                         'invoices' => $invoicesHtml,
                         'status' => '<span class="badge bg-label-success"><i class="ri ri-check-double-line align-middle me-1"></i> Dispatched</span>'
                     ];
