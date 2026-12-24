@@ -51,6 +51,14 @@
                             <div class="col-md-4 col-lg-3">
                                 <input type="text" id="date_range" class="form-control" placeholder="Select Receipt Date Range">
                             </div>
+                            <div class="col-md-4 col-lg-3">
+                                <select name="plant_id" id="plant_id" class="form-select select2" data-placeholder="Select Plant">
+                                    <option value="">Select Plant</option>
+                                    @foreach($plants ?? [] as $plant)
+                                        <option value="{{ $plant->id }}">{{ $plant->name }}</option>
+                                    @endforeach
+                                </select>
+                            </div>
                             <div class="col-md-3">
                                 <button type="button" id="filterBtn" class="btn btn-primary text-uppercase">FILTER</button>
                                 <button type="button" id="resetBtn" class="btn btn-secondary text-uppercase ms-1">RESET</button>
@@ -64,6 +72,7 @@
                                 <tr>
                                     <th>#</th>
                                     <th>Job Card No</th>
+                                    <th>Plant</th>
                                     <th>Receipt Date</th>
                                     <th>Warehouse</th>
                                     <th>Store</th>
@@ -191,6 +200,7 @@
             ajax: {
                 url: '{{ url('production_receipts') }}',
                 data: function(d) {
+                    d.plant_id = $('#plant_id').val();
                     d.warehouse_id = $('#warehouse_id').val();
                     d.store_type_id = $('#store_type_id').val();
                     d.date_range = $('#date_range').val();
@@ -199,6 +209,7 @@
             columns: [
                 { data: 'DT_RowIndex', name: 'DT_RowIndex' },
                 { data: 'job_card_no', name: 'job_card_no' },
+                { data: 'plant', name: 'plant' },
                 { data: 'receipt_date', name: 'receipt_date' },
                 { data: 'warehouse', name: 'warehouse' },
                 { data: 'store', name: 'store' },
@@ -215,6 +226,7 @@
         });
 
         $('#resetBtn').on('click', function() {
+            $('#plant_id').val('').trigger('change');
             $('#warehouse_id').val('').trigger('change');
             $('#store_type_id').val('').trigger('change');
             $('#date_range').val('');

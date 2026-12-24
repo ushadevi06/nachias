@@ -32,6 +32,21 @@ class DebitNoteController extends Controller
                 $query->where('supplier_id', $request->supplier_id);
             }
 
+            if ($request->filled('date_range')) {
+                $dates = explode(' to ', $request->date_range);
+                try {
+                    if (count($dates) == 2) {
+                        $fromDate = Carbon::createFromFormat('d-m-Y', trim($dates[0]))->format('Y-m-d');
+                        $toDate = Carbon::createFromFormat('d-m-Y', trim($dates[1]))->format('Y-m-d');
+                        $query->whereDate('debit_note_date', '>=', $fromDate)
+                              ->whereDate('debit_note_date', '<=', $toDate);
+                    } elseif (count($dates) == 1) {
+                        $fromDate = Carbon::createFromFormat('d-m-Y', trim($dates[0]))->format('Y-m-d');
+                        $query->whereDate('debit_note_date', '=', $fromDate);
+                    }
+                } catch (\Exception $e) {}
+            }
+
             $totalRecords = $query->count();
 
             if ($request->has('search') && !empty($request->input('search')['value'])) {

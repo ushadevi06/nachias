@@ -30,6 +30,14 @@
                                 <input type="text" id="task_date_range" class="form-control" placeholder="Select Task Date Range">
                             </div>
                             <div class="col-md-3">
+                                <select id="filter_plant_id" class="form-select select2" data-placeholder="Select Plant">
+                                    <option value=""></option>
+                                    @foreach($plants ?? [] as $plant)
+                                        <option value="{{ $plant->id }}">{{ $plant->name }}</option>
+                                    @endforeach
+                                </select>
+                            </div>
+                            <div class="col-md-3">
                                 <button type="button" class="btn btn-primary" id="filter_btn">Filter</button>
                                 <button type="button" class="btn btn-secondary" id="reset_btn">Reset</button>
                             </div>
@@ -82,6 +90,7 @@
                 ajax: {
                     url: "{{ url('task_management') }}",
                     data: function(d) {
+                        d.plant_id = $('#filter_plant_id').val();
                         d.status = $('#filter_status').val();
                         d.task_date_range = $('#task_date_range').val();
                     }
@@ -108,6 +117,7 @@
         });
 
         $('#reset_btn').on('click', function() {
+            $('#filter_plant_id').val('').trigger('change');
             $('#filter_status').val('').trigger('change');
             $('#task_date_range').val('');
             if ($('#task_date_range')[0] && $('#task_date_range')[0]._flatpickr) {

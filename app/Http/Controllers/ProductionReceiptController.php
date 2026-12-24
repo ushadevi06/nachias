@@ -35,12 +35,20 @@ class ProductionReceiptController extends Controller
         }
 
         if ($request->ajax()) {
-            $query = ProductionReceipt::with(['jobCard', 'storeType', 'warehouse', 'additionalBatch', 'employee'])
+            $query = ProductionReceipt::with(['jobCard.serviceProvider', 'storeType', 'warehouse', 'additionalBatch', 'employee'])
                 ->withSum('items as total_qty_sum', 'qty_to_receive')
                 ->orderBy('id', 'desc');
 
             $totalRecords = ProductionReceipt::count();
             $hasFilters = false;
+
+            if ($request->filled('plant_id')) {
+                $hasFilters = true;
+                $plantId = $request->plant_id;
+                $query->whereHas('jobCard', function ($q) use ($plantId) {
+                    $q->where('service_provider_id', $plantId);
+                });
+            }
 
             if ($request->filled('warehouse_id')) {
                 $hasFilters = true;
@@ -89,7 +97,14 @@ class ProductionReceiptController extends Controller
                 $numericSearch = preg_replace('/[₹,\s]/', '', $search);
                 $cleanEmpSearch = str_replace('.', '', $search);
 
-                $matchedJcIds = JobCardEntry::where('job_card_no', 'like', "%{$search}%")->pluck('id')->all();
+                $matchedPlantIds = \App\Models\ServiceProvider::where('name', 'like', "%{$search}%")->pluck('id')->all();
+                $matchedPlantJcIds = !empty($matchedPlantIds)
+                    ? JobCardEntry::whereIn('service_provider_id', $matchedPlantIds)->pluck('id')->all()
+                    : [];
+                $matchedJcIds = array_values(array_unique(array_merge(
+                    JobCardEntry::where('job_card_no', 'like', "%{$search}%")->pluck('id')->all(),
+                    $matchedPlantJcIds
+                )));
                 $matchedStoreTypeIds = StoreType::where('store_type_name', 'like', "%{$search}%")->pluck('id')->all();
                 $matchedWarehouseIds = Warehouse::where('warehouse_name', 'like', "%{$search}%")->pluck('id')->all();
                 $matchedEmployeeIds = User::where(function ($q6) use ($search, $cleanEmpSearch) {
@@ -226,6 +241,7 @@ class ProductionReceiptController extends Controller
                     'DT_RowIndex' => $i++,
                     'receipt_no' => $row->receipt_no ?? ('RCPT-' . str_pad($row->id, 4, '0', STR_PAD_LEFT)),
                     'job_card_no' => $jobCardLabel,
+                    'plant' => $row->jobCard?->serviceProvider?->name ?? '-',
                     'receipt_date' => $row->receipt_date ? date('d-m-Y', strtotime($row->receipt_date)) : '-',
                     'warehouse' => $row->warehouse ? $row->warehouse->warehouse_name : '-',
                     'store' => $row->storeType ? $row->storeType->store_type_name : '-',
@@ -246,8 +262,9 @@ class ProductionReceiptController extends Controller
 
         $warehouses = Warehouse::where('status', 'Active')->orderBy('id','desc')->get();
         $storeTypes = \App\Models\StoreType::where('status', 'Active')->orderBy('id','desc')->get();
+        $plants = \App\Models\ServiceProvider::whereNull('deleted_at')->orderBy('name')->get(['id', 'name']);
 
-        return view('production_receipts.view', compact('warehouses', 'storeTypes'));
+        return view('production_receipts.view', compact('warehouses', 'storeTypes', 'plants'));
     }
 
     public function add(Request $request, $id = null)

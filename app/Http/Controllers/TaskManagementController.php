@@ -98,6 +98,24 @@ class TaskManagementController extends Controller
                 $query->where('status', $request->status);
             }
 
+            if ($request->filled('plant_id')) {
+                $plantId = $request->plant_id;
+                $query->where(function ($q) use ($plantId) {
+                    $q->whereHas('stage', function ($q2) use ($plantId) {
+                        $q2->where('scheduled_to', $plantId);
+                    })->orWhere(function ($q3) use ($plantId) {
+                        $q3->where(function ($q4) {
+                            $q4->whereDoesntHave('stage')
+                               ->orWhereHas('stage', function ($q5) {
+                                   $q5->whereNull('scheduled_to');
+                               });
+                        })->whereHas('jobCard', function ($q6) use ($plantId) {
+                            $q6->where('service_provider_id', $plantId);
+                        });
+                    });
+                });
+            }
+
             if (!empty($request->task_date_range)) {
                 $dates = explode(' to ', $request->task_date_range);
                 if (count($dates) == 2) {
@@ -230,7 +248,12 @@ class TaskManagementController extends Controller
         }
 
         $allStatuses = TaskStatus::all();
-        return view('task_management.view', compact('allStatuses'));
+        $plantsQuery = \App\Models\ServiceProvider::whereNull('deleted_at')->orderBy('name');
+        if (auth()->user() && auth()->user()->service_provider_id) {
+            $plantsQuery->where('id', auth()->user()->service_provider_id);
+        }
+        $plants = $plantsQuery->get(['id', 'name']);
+        return view('task_management.view', compact('allStatuses', 'plants'));
     }
 
     public function fetch(Request $request)

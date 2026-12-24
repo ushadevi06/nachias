@@ -31,6 +31,9 @@
                                     @endforeach
                                 </select>
                             </div>
+                            <div class="col-md-4 col-lg-3">
+                                <input type="text" id="debit_note_date_range" class="form-control" placeholder="Select Date Range">
+                            </div>
                             <div class="col-md-3">
                                 <button type="button" class="btn btn-primary" id="filter_btn">Filter</button>
                                 <button type="button" class="btn btn-secondary" id="reset_btn">Reset</button>
@@ -66,6 +69,14 @@
 
 <script>
     $(document).ready(function() {
+        if ($('#debit_note_date_range').length) {
+            $('#debit_note_date_range').flatpickr({
+                mode: 'range',
+                dateFormat: 'd-m-Y',
+                allowInput: true
+            });
+        }
+
         let table = $('#debit_notes_table').DataTable({
             responsive: true,
             paging: true,
@@ -80,6 +91,7 @@
                 url: "{{ url('debit_notes') }}",
                 data: function(d) {
                     d.supplier_id = $('#supplier_id').val();
+                    d.date_range = $('#debit_note_date_range').val();
                 }
             },
             columns: [
@@ -104,6 +116,10 @@
 
         $('#reset_btn').click(function() {
             $('#supplier_id').val('').trigger('change');
+            $('#debit_note_date_range').val('');
+            if ($('#debit_note_date_range')[0] && $('#debit_note_date_range')[0]._flatpickr) {
+                $('#debit_note_date_range')[0]._flatpickr.clear();
+            }
             table.ajax.reload();
         });
 
