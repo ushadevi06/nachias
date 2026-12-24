@@ -1842,6 +1842,8 @@ class PurchaseReportController extends Controller
                     $materialNames = [];
                     $brandNamesList = [];
                     $orderStyles = [];
+                    $receivedStyles = [];
+                    $balanceStyles = [];
 
                     if ($po->purchaseInvoices && $po->purchaseInvoices->isNotEmpty()) {
                         foreach ($po->purchaseInvoices as $inv) {
@@ -1874,6 +1876,8 @@ class PurchaseReportController extends Controller
                                 ? strtoupper(trim((string) $item->style->style_name))
                                 : 'OTHER';
                             $orderStyles[$styleName] = ($orderStyles[$styleName] ?? 0.0) + $itemOrd;
+                            $receivedStyles[$styleName] = ($receivedStyles[$styleName] ?? 0.0) + $itemRec;
+                            $balanceStyles[$styleName] = ($balanceStyles[$styleName] ?? 0.0) + $itemBal;
                         }
 
                         foreach ($item->purchaseInvoiceItems as $pItem) {
@@ -1940,19 +1944,27 @@ class PurchaseReportController extends Controller
                     $remarksText = $po->remarks ?: '-';
                     $grandTotalPo = (float) ($po->total_amount ?: 0);
 
-                    $orderStylesFormatted = [];
-                    if ($isFabric && !empty($orderStyles)) {
-                        $orderStyles = array_filter($orderStyles, function ($val) {
+                    $formatPoStyleMap = function (array $map) use ($isFabric): array {
+                        if (!$isFabric || empty($map)) {
+                            return [];
+                        }
+                        $map = array_filter($map, function ($val) {
                             return round((float) $val, 2) != 0.0;
                         });
-                        arsort($orderStyles);
-                        foreach ($orderStyles as $sName => $sQty) {
-                            $orderStylesFormatted[] = [
+                        arsort($map);
+                        $out = [];
+                        foreach ($map as $sName => $sQty) {
+                            $out[] = [
                                 'style' => $sName,
                                 'qty' => number_format((float) $sQty, 2),
                             ];
                         }
-                    }
+                        return $out;
+                    };
+
+                    $orderStylesFormatted = $formatPoStyleMap($orderStyles);
+                    $receivedStylesFormatted = $formatPoStyleMap($receivedStyles);
+                    $balanceStylesFormatted = $formatPoStyleMap($balanceStyles);
 
                     $rows[] = [
                         'po_number' => $po->po_number,
@@ -1964,7 +1976,9 @@ class PurchaseReportController extends Controller
                         'total_ordered' => number_format($totalOrderedPo, 2),
                         'order_styles' => $orderStylesFormatted,
                         'total_received' => number_format($totalReceivedPo, 2),
+                        'received_styles' => $receivedStylesFormatted,
                         'total_pending' => number_format($totalPendingPo, 2),
+                        'balance_styles' => $balanceStylesFormatted,
                         'total_value' => number_format($grandTotalPo, 2),
                         'order_date' => $orderDateFormatted,
                         'expected_delivery' => $expectedDeliveryFormatted,

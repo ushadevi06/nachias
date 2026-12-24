@@ -203,8 +203,36 @@
                         return '<div class="fw-semibold text-dark">' + data + '</div>' + lines;
                     }
                 },
-                { data: 'total_received', className: 'text-end' },
-                { data: 'total_pending', className: 'text-end' },
+                {
+                    data: 'total_received',
+                    className: 'text-end',
+                    render: function(data, type, row) {
+                        if (type !== 'display') return data;
+                        if (!row.received_styles || !row.received_styles.length) return data;
+                        const lines = row.received_styles.map(function(s) {
+                            const safeStyle = $('<div>').text(s.style).html();
+                            return '<div class="text-muted style-split-item" style="font-size: 0.72rem; line-height: 1.35; white-space: nowrap;">'
+                                + safeStyle + ': ' + s.qty
+                                + '</div>';
+                        }).join('');
+                        return '<div class="fw-semibold text-dark">' + data + '</div>' + lines;
+                    }
+                },
+                {
+                    data: 'total_pending',
+                    className: 'text-end',
+                    render: function(data, type, row) {
+                        if (type !== 'display') return data;
+                        if (!row.balance_styles || !row.balance_styles.length) return data;
+                        const lines = row.balance_styles.map(function(s) {
+                            const safeStyle = $('<div>').text(s.style).html();
+                            return '<div class="text-muted style-split-item" style="font-size: 0.72rem; line-height: 1.35; white-space: nowrap;">'
+                                + safeStyle + ': ' + s.qty
+                                + '</div>';
+                        }).join('');
+                        return '<div class="fw-semibold text-dark">' + data + '</div>' + lines;
+                    }
+                },
                 { data: 'total_value', className: 'text-end fw-semibold text-dark' },
                 { data: 'order_date', className: 'text-center' },
                 { data: 'expected_delivery', className: 'text-center' },
