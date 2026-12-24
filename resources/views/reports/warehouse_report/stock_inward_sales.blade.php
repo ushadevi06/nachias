@@ -16,6 +16,7 @@
                 <th class="text-center">Closing</th>
                 <th class="text-center">Sales Return</th>
                 <th class="text-center">Net Closing</th>
+                <th class="text-end">Net Total</th>
             </tr>
         </thead>
         <tbody id="stockInwardSalesTbody">
@@ -29,6 +30,7 @@
                 <th class="text-center" id="total_closing">0</th>
                 <th class="text-center" id="total_sales_return">0</th>
                 <th class="text-center" id="total_net_closing">0</th>
+                <th class="text-end" id="total_net_total">0</th>
             </tr>
         </tfoot>
     </table>
@@ -64,7 +66,7 @@ function renderStockInwardSalesBrandLevel() {
     }
 
     destroyStockInwardSalesDataTable();
-    $('#stockInwardSalesTbody').html('<tr><td colspan="7" class="text-center py-4 text-muted">Loading...</td></tr>');
+    $('#stockInwardSalesTbody').html('<tr><td colspan="8" class="text-center py-4 text-muted">Loading...</td></tr>');
 
     stockInwardSalesXhr = $.ajax({
         url: "{{ url('warehouse_reports/ajax/stock-inward-sales') }}",
@@ -91,6 +93,7 @@ function renderStockInwardSalesBrandLevel() {
                 <th rowspan="2" class="text-center align-middle">Closing</th>
                 <th rowspan="2" class="text-center align-middle">Sales Return</th>
                 <th rowspan="2" class="text-center align-middle">Net Closing</th>
+                <th rowspan="2" class="text-end align-middle">Net Total</th>
             </tr>`;
 
             var headerRow2 = '<tr>';
@@ -126,6 +129,7 @@ function renderStockInwardSalesBrandLevel() {
                 <th class="text-center fw-bold text-primary">${totals.closing || 0}</th>
                 <th class="text-center fw-bold text-primary">${totals.sales_return || 0}</th>
                 <th class="text-center fw-bold text-primary">${totals.net_closing || 0}</th>
+                <th class="text-end fw-bold text-primary text-nowrap">${totals.net_total || '&#8377; 0.00'}</th>
             </tr>`;
             $('#stockInwardSalesTfoot').html(footHtml).show();
 
@@ -147,7 +151,8 @@ function renderStockInwardSalesBrandLevel() {
             cols.push(
                 { data: 'closing', name: 'closing', className: 'text-center' },
                 { data: 'sales_return', name: 'sales_return', className: 'text-center' },
-                { data: 'net_closing', name: 'net_closing', className: 'text-center' }
+                { data: 'net_closing', name: 'net_closing', className: 'text-center' },
+                { data: 'net_total', name: 'net_total', className: 'text-end' }
             );
 
             $('#stockInwardSalesTbody').empty();
@@ -365,6 +370,81 @@ function drillDownToStockInwardSalesInvoices(event, brandId, brandName, artNo) {
         }
     });
 }
+
+window.printStockInwardSalesReport = function() {
+    var $table = $('#stockInwardSalesTable');
+    if (!$table.length) {
+        window.print();
+        return;
+    }
+
+    var title = ($('#active_report_title').clone().children('i, svg, .ri, .bx').remove().end().text() || 'Stock Inward Sales Report')
+        .replace(/[^\w\s\-_]/gi, '')
+        .replace(/\s+/g, ' ')
+        .trim() || 'Stock Inward Sales Report';
+    var dateRange = $('#warehouse_date_range').val() || (($('.start_date').val() || '') + ' to ' + ($('.end_date').val() || ''));
+
+    var $theadClone = $table.find('thead').clone();
+    $theadClone.find('.no-export, .d-none, button, i, script').remove();
+
+    var $tfootClone = $table.find('tfoot').clone();
+    $tfootClone.find('.no-export, .d-none, button, i, script').remove();
+
+    var tbodyHtml = '';
+    if ($.fn.DataTable.isDataTable($table[0])) {
+        var dt = $table.DataTable();
+        dt.rows({ search: 'applied' }).nodes().each(function(tr) {
+            var $trClone = $(tr).clone();
+            $trClone.find('.no-export, .d-none, button, i, script').remove();
+            $trClone.removeAttr('onclick style');
+            tbodyHtml += $trClone[0].outerHTML;
+        });
+    } else {
+        var $tbodyClone = $table.find('tbody').clone();
+        $tbodyClone.find('.no-export, .d-none, button, i, script').remove();
+        tbodyHtml = $tbodyClone.html();
+    }
+
+    var html = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>' + title + '</title>'
+        + '<style>'
+        + '@page { size: A4 landscape; margin: 10mm; }'
+        + '* { box-sizing: border-box; }'
+        + 'html, body { margin: 0; padding: 14px 18px; background: #fff; color: #384551; font-family: "Public Sans", "Segoe UI", -apple-system, BlinkMacSystemFont, Arial, sans-serif; }'
+        + '.print-title { font-size: 28px; font-weight: 500; color: #384551; margin: 0 0 18px 0; line-height: 1.2; }'
+        + 'table { width: 100%; border-collapse: collapse; font-size: 11px; }'
+        + 'th, td { border: none !important; padding: 10px 8px; vertical-align: middle; text-align: center; color: #384551; }'
+        + 'thead th { background: transparent; font-weight: 700; text-transform: uppercase; font-size: 10.5px; color: #22303e; letter-spacing: 0.4px; border: none !important; padding: 10px 8px; }'
+        + 'thead tr:first-child th[colspan] { border: none !important; padding-bottom: 6px; }'
+        + 'tbody tr:nth-child(odd) td { background: #ffffff; }'
+        + 'tbody tr:nth-child(even) td { background: #f8f9fa; -webkit-print-color-adjust: exact; print-color-adjust: exact; }'
+        + 'tbody td { border: none !important; }'
+        + 'tbody td:first-child { text-align: left; font-weight: 500; color: #22303e; text-transform: uppercase; }'
+        + 'tbody td:last-child, tfoot th:last-child, tfoot td:last-child { text-align: right; white-space: nowrap; }'
+        + 'tfoot th, tfoot td { background: #f5f5f9; font-weight: 600; font-size: 11px; color: #22303e; border: none !important; padding: 10px 8px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }'
+        + '.fw-bold { font-weight: 500; color: #22303e; }'
+        + '.text-dark { color: #22303e; }'
+        + '.text-muted { color: #566a7f; }'
+        + '.text-primary { color: #22303e; }'
+        + '.text-nowrap { white-space: nowrap; }'
+        + '.style-split-item { display: block; font-size: 9px; line-height: 1.3; color: #566a7f; font-weight: 400; white-space: nowrap; }'
+        + '.mt-1 { margin-top: 2px; }'
+        + 'a { color: #22303e; text-decoration: none; font-weight: 500; }'
+        + 'tr { page-break-inside: avoid; }'
+        + '</style></head><body>'
+        + '<h1 class="print-title">' + $('<div>').text(title).html() + '</h1>'
+        + '<table><thead>' + $theadClone.html() + '</thead><tbody>' + tbodyHtml + '</tbody><tfoot>' + $tfootClone.html() + '</tfoot></table>'
+        + '<script>window.onload = function() { setTimeout(function() { window.focus(); window.print(); }, 150); };<\/script>'
+        + '</body></html>';
+
+    var printWin = window.open('', '_blank');
+    if (!printWin) {
+        window.print();
+        return;
+    }
+    printWin.document.open();
+    printWin.document.write(html);
+    printWin.document.close();
+};
 
 window.initStockInwardSalesTable = function() {
     renderStockInwardSalesBrandLevel();

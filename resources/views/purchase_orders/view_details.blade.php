@@ -135,7 +135,9 @@
                                         <th class="text-uppercase small fw-bold">Style</th>
                                         <th class="text-uppercase small fw-bold">Fabric Width</th>
                                     @endif
+                                    @if(!$isAccessoriesStore)
                                     <th class="text-uppercase small fw-bold">Fabric Type</th>
+                                    @endif
                                     <th class="text-uppercase small fw-bold">Supplier Design Name</th>
                                     @if(!$hideFabricSpecCols)
                                         <th class="text-uppercase small fw-bold">Color</th>
@@ -189,7 +191,9 @@
                                     <td class="small text-dark">{{ $item->style->style_name ?? '-' }}</td>
                                     <td class="small text-dark">{{ $item->fabricWidth->width ?? '-' }}</td>
                                     @endif
+                                    @if(!$isAccessoriesStore)
                                     <td class="small text-dark">{{ $item->fabricType->fabric_type ?? '-' }}</td>
+                                    @endif
                                     <td class="small text-dark text-break">{{ $item->supplier_design_name ?? '-' }}</td>
                                     @if(!$hideFabricSpecCols)
                                     <td class="small text-dark">{{ $item->color->color_name ?? '-' }}</td>
@@ -329,7 +333,7 @@
                         if ($isMaintenanceStore) {
                             unset($poFieldOptions['brand'], $poFieldOptions['style'], $poFieldOptions['fabric_width'], $poFieldOptions['color']);
                         } elseif ($isAccessoriesStore) {
-                            unset($poFieldOptions['style'], $poFieldOptions['fabric_width'], $poFieldOptions['color']);
+                            unset($poFieldOptions['style'], $poFieldOptions['fabric_width'], $poFieldOptions['fabric_type'], $poFieldOptions['color']);
                         }
                     @endphp
                     <div class="card border-0 shadow-sm mt-4" style="border-radius: 12px;">

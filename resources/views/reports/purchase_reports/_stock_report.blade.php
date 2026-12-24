@@ -269,6 +269,7 @@
                             <th style="width: 70px;">WIDTH</th>
                             <th style="width: 100px;">LOCATION</th>
                             <th>ART</th>
+                            <th>MATERIAL NAME</th>
                             <th style="width: 70px;">UOM</th>
                             <th style="width: 110px;">INWARD DATE</th>
                             <th>DOC TYPE</th>
@@ -686,6 +687,7 @@
                 { data: 'width', className: 'text-center fw-semibold', responsivePriority: 7 },
                 { data: 'location', className: 'text-center fw-bold text-primary', responsivePriority: 8 },
                 { data: 'art_no', className: 'fw-bold text-dark', responsivePriority: 1 },
+                { data: 'material_name', className: 'fw-semibold text-dark', defaultContent: '-' },
                 { data: 'uom', className: 'text-center' },
                 { data: 'inward_date', className: 'text-center' },
                 { data: 'doc_type' },

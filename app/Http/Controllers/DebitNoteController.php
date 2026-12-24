@@ -116,9 +116,14 @@ class DebitNoteController extends Controller
 
                 $totalQty = $note->items ? $note->items->sum('quantity') : 0;
 
+                $debitNoteDisplay = '<div class="fw-semibold">' . e($note->debit_note_no) . '</div>';
+                if (!empty(trim((string) $note->reference_no))) {
+                    $debitNoteDisplay .= '<div class="small text-muted">Ref: ' . e(trim((string) $note->reference_no)) . '</div>';
+                }
+
                 $data[] = [
                     'DT_RowIndex' => $count++,
-                    'debit_note_no' => $note->debit_note_no,
+                    'debit_note_no' => $debitNoteDisplay,
                     'debit_note_date' => $note->debit_note_date->format('d-m-Y'),
                     'purchase_invoice_no' => $docNo,
                     'supplier_name' => $note->supplier ? $note->supplier->name : '-',

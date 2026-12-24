@@ -796,6 +796,7 @@ class PurchaseReportController extends Controller
         $query = DB::table('job_card_entries as jce')
             ->leftJoin('brands as b', 'jce.brand_id', '=', 'b.id')
             ->leftJoin('service_providers as sp', 'jce.service_provider_id', '=', 'sp.id')
+            ->leftJoin('fabric_sizes as fs', 'jce.width', '=', 'fs.id')
             ->where('jce.status', '!=', 'cancelled')
             ->whereNotNull('jce.job_card_date')
             ->whereNull('jce.deleted_at');
@@ -814,6 +815,8 @@ class PurchaseReportController extends Controller
             'jce.id',
             'jce.job_card_date',
             'jce.job_card_no',
+            'jce.width',
+            'fs.width as fabric_width_label',
             'jce.grand_total_qty',
             'jce.average',
             'jce.status',
@@ -1101,10 +1104,18 @@ class PurchaseReportController extends Controller
                 $costPerPc = round($totalCost / $garments, 2);
                 $rmCostPerPc = round($rmTotalCost / $garments, 2);
 
+                $rawWidth = trim((string) ($jc->width ?? ''));
+                $widthLabel = '-';
+                if ($rawWidth !== '') {
+                    $resolvedWidth = (!empty($jc->fabric_width_label)) ? trim((string) $jc->fabric_width_label) : $rawWidth;
+                    $widthLabel = $resolvedWidth . '"';
+                }
+
                 $consumptionData[] = [
                     'date' => $jc->job_card_date,
                     'job_card_no' => $jc->job_card_no,
                     'brand' => $jc->brand_name ?: 'N/A',
+                    'width' => $widthLabel,
                     'style' => $styleName,
                     'total_fabric' => $fabricUsed,
                     'wastage' => $wastage,
@@ -1207,6 +1218,8 @@ class PurchaseReportController extends Controller
             'jce.id',
             'jce.job_card_date',
             'jce.job_card_no',
+            'jce.width',
+            'fs.width as fabric_width_label',
             'jce.grand_total_qty',
             'jce.status',
             'jce.purchase_order_id',
@@ -1407,6 +1420,7 @@ class PurchaseReportController extends Controller
             'dn.id as debit_note_id',
             'dn.debit_note_date as return_date',
             'dn.debit_note_no as return_no',
+            'dn.reference_no as reference_no',
             DB::raw("COALESCE(sup.name, '-') as supplier_name"),
             'rm.name as item_name',
             'items.quantity',
@@ -1622,6 +1636,7 @@ class PurchaseReportController extends Controller
                     },
                     'items.rawMaterial',
                     'items.brand',
+                    'items.style',
                     'items.purchaseInvoiceItems.purchaseInvoice',
                     'purchaseInvoices'
                 ])->orderBy('id', 'desc')->get();
@@ -1636,6 +1651,7 @@ class PurchaseReportController extends Controller
                     $latestReceiptDate = null;
                     $materialNames = [];
                     $brandNamesList = [];
+                    $orderStyles = [];
 
                     if ($po->purchaseInvoices && $po->purchaseInvoices->isNotEmpty()) {
                         foreach ($po->purchaseInvoices as $inv) {
@@ -1663,6 +1679,13 @@ class PurchaseReportController extends Controller
                             $brandNamesList[] = $bName;
                         }
 
+                        if ($isFabric) {
+                            $styleName = $item->style && trim((string) $item->style->style_name) !== ''
+                                ? strtoupper(trim((string) $item->style->style_name))
+                                : 'OTHER';
+                            $orderStyles[$styleName] = ($orderStyles[$styleName] ?? 0.0) + $itemOrd;
+                        }
+
                         foreach ($item->purchaseInvoiceItems as $pItem) {
                             $iDate = ($pItem->purchaseInvoice ? $pItem->purchaseInvoice->invoice_date : null) ?: $pItem->created_at;
                             if ($iDate) {
@@ -1673,10 +1696,12 @@ class PurchaseReportController extends Controller
                             }
                         }
 
+                        $supplierDesignName = trim((string) ($item->supplier_design_name ?? ''));
                         $itemsData[] = [
                             'sno' => $itemSno++,
                             'material_name' => $matName,
                             'brand_name' => $bName ?: '-',
+                            'supplier_design_name' => $supplierDesignName !== '' ? $supplierDesignName : '-',
                             'ordered' => number_format($itemOrd, 2),
                             'received' => number_format($itemRec, 2),
                             'balance' => number_format($itemBal, 2),
@@ -1725,6 +1750,20 @@ class PurchaseReportController extends Controller
                     $remarksText = $po->remarks ?: '-';
                     $grandTotalPo = (float) ($po->total_amount ?: 0);
 
+                    $orderStylesFormatted = [];
+                    if ($isFabric && !empty($orderStyles)) {
+                        $orderStyles = array_filter($orderStyles, function ($val) {
+                            return round((float) $val, 2) != 0.0;
+                        });
+                        arsort($orderStyles);
+                        foreach ($orderStyles as $sName => $sQty) {
+                            $orderStylesFormatted[] = [
+                                'style' => $sName,
+                                'qty' => number_format((float) $sQty, 2),
+                            ];
+                        }
+                    }
+
                     $rows[] = [
                         'po_number' => $po->po_number,
                         'po_date' => $poDateFormatted,
@@ -1733,6 +1772,7 @@ class PurchaseReportController extends Controller
                         'supplier_name' => $supplierName,
                         'total_count' => $poItemCount,
                         'total_ordered' => number_format($totalOrderedPo, 2),
+                        'order_styles' => $orderStylesFormatted,
                         'total_received' => number_format($totalReceivedPo, 2),
                         'total_pending' => number_format($totalPendingPo, 2),
                         'total_value' => number_format($grandTotalPo, 2),
@@ -2200,6 +2240,7 @@ class PurchaseReportController extends Controller
                         'date' => $row['date'] ? date('d-M-Y', strtotime($row['date'])) : '-',
                         'job_card_no' => $row['job_card_no'],
                         'brand' => $row['brand'],
+                        'width' => $row['width'] ?? '-',
                         'style' => $row['style'],
                         'total_fabric' => number_format($row['total_fabric'], 2),
                         'wastage' => number_format($row['wastage'], 2),
@@ -2307,6 +2348,7 @@ class PurchaseReportController extends Controller
                         $itemArr = (array) $item;
                         $retDt = $itemArr['return_date'] ? date('d-M-Y', strtotime($itemArr['return_date'])) : '';
                         return (strpos(strtolower($itemArr['return_no'] ?? ''), $searchLower) !== false)
+                            || (strpos(strtolower($itemArr['reference_no'] ?? ''), $searchLower) !== false)
                             || (strpos(strtolower($itemArr['supplier_name'] ?? ''), $searchLower) !== false)
                             || (strpos(strtolower($itemArr['item_name'] ?? ''), $searchLower) !== false)
                             || (strpos(strtolower($itemArr['reason'] ?? ''), $searchLower) !== false)
@@ -2436,10 +2478,16 @@ class PurchaseReportController extends Controller
                         ? (($calc['round_off'] > 0 ? '+' : '') . number_format($calc['round_off'], 2))
                         : '0.00';
 
+                    $refNo = trim((string) ($rowArr['reference_no'] ?? ''));
+                    $returnNoDisplay = '<div class="fw-semibold">' . e($rowArr['return_no'] ?? '-') . '</div>';
+                    if ($refNo !== '') {
+                        $returnNoDisplay .= '<div class="small text-muted">Ref: ' . e($refNo) . '</div>';
+                    }
+
                     $data[] = [
                         'DT_RowIndex' => $count++,
                         'return_date' => $rowArr['return_date'] ? date('d-M-Y', strtotime($rowArr['return_date'])) : '-',
-                        'return_no' => $rowArr['return_no'],
+                        'return_no' => $returnNoDisplay,
                         'supplier_name' => $rowArr['supplier_name'],
                         'item_name' => $rowArr['item_name'],
                         'quantity' => number_format($rowArr['quantity'], 2),
@@ -3549,6 +3597,7 @@ class PurchaseReportController extends Controller
                 'width' => $width,
                 'location' => $location,
                 'art_no' => $artNo,
+                'material_name' => ($item->rawMaterial && trim((string) $item->rawMaterial->name) !== '') ? $item->rawMaterial->name : '-',
                 'uom' => $uom,
                 'inward_date' => $inwardDate,
                 'doc_type' => $docType,

@@ -92,14 +92,26 @@
                                     </div>
                                     @error('job_card_no') <span class="text-danger">{{ $message }}</span> @enderror
                                 </div>
-                                <div class="col-md-6 col-xl-4">
+                                <div class="col-md-6 col-xl-4" style="position: relative;">
                                     <div class="input-group">
                                         <div class="form-floating form-floating-outline" style="position: relative;">
-                                            <input type="text" id="stock_entry_search" class="form-control" placeholder="Type Stock Entry No or Material Name" autocomplete="off" {{ (isset($isFgConverted) && $isFgConverted) ? 'readonly' : '' }}>
+                                            <input type="text" id="stock_entry_search" class="form-control" style="padding-right: 68px;" placeholder="Type Stock Entry No or Material Name" autocomplete="off" {{ (isset($isFgConverted) && $isFgConverted) ? 'readonly' : '' }}>
                                             <label for="stock_entry_search">Type Stock Entry No or Material Name *</label>
+                                            <button type="button" id="stock-count-toggle" class="btn btn-sm btn-primary d-inline-flex align-items-center gap-1 position-absolute top-50 end-0 translate-middle-y me-2 py-1 px-2" style="z-index: 5; font-size: 11px; border-radius: 20px;" title="View / Remove Selected Stock Entries">
+                                                <i class="ri ri-stack-line" style="font-size: 13px;"></i>
+                                                <span id="stock-selected-count" class="fw-bold">0</span>
+                                            </button>
                                         </div>
                                     </div>
-                                    <div id="stock-entry-tags" class="mt-2 d-flex flex-wrap gap-1"></div>
+                                    <div id="stock-entry-popover" class="card shadow-lg border" style="display: none; position: absolute; left: 12px; right: 12px; top: calc(100% + 4px); z-index: 1055; border-radius: 10px;">
+                                        <div class="card-header py-2 px-3 d-flex align-items-center justify-content-between bg-light" style="border-radius: 10px 10px 0 0;">
+                                            <span class="small fw-bold text-primary">Selected Stock Entries (<span id="stock-popover-count">0</span>)</span>
+                                            <button type="button" class="btn-close" id="stock-popover-close" style="font-size: 10px;" aria-label="Close"></button>
+                                        </div>
+                                        <div class="card-body p-2" style="max-height: 260px; overflow-y: auto;">
+                                            <div id="stock-entry-tags" class="d-flex flex-column gap-1"></div>
+                                        </div>
+                                    </div>
                                     <div id="fabric-validation-error" class="text-danger small fw-bold mt-2" style="display: none;"></div>
                                     <div id="stock-entry-hidden-inputs">
                                         @php
@@ -457,6 +469,21 @@
                                         </tr>
                                     </thead>
                                     <tbody id="item-details-accessories-tbody">
+                                    </tbody>
+                                </table>
+
+                                <h6 class="text-primary mt-2">Dhoti</h6>
+                                <table class="table table-bordered table-sm align-middle" id="item-details-dhoti-table">
+                                    <thead class="bg-primary">
+                                        <tr>
+                                            <th class="text-center" style="width: 50px;">S.No</th>
+                                            <th>Raw Material Name</th>
+                                            <th class="text-center" style="width: 150px;">Total Quantity</th>
+                                            <th class="text-center" style="width: 180px;">Quantity Issued</th>
+                                            <th class="text-center" style="width: 150px;">Quantity Remaining</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="item-details-dhoti-tbody">
                                     </tbody>
                                 </table>
                             </div>
@@ -845,7 +872,7 @@
                         <div class="card-body">
                             <div class="card-header-box d-flex justify-content-between align-items-center flex-wrap gap-2 pb-2">
                                 <div>
-                                    <h4 class="mb-0">Fabric Details</h4>
+                                    <h4 class="mb-0" id="fabric-details-heading">Fabric Details</h4>
                                     <div id="fabric-details-error" class="text-danger small fw-bold mb-2" style="display: none;"></div>
                                     @error('fabric_details') <div class="text-danger small fw-bold mb-2 backend-error">{{ $message }}</div> @enderror
                                 </div>
@@ -1981,30 +2008,47 @@
             }
 
             function renderStockTags() {
-                $tags.empty();
-                const maxVisible = 10;
                 const total = selectedEntries.length;
+                $('#stock-selected-count').text(total);
+                $('#stock-popover-count').text(total);
 
-                const slice = selectedEntries.slice(0, maxVisible);
-                slice.forEach(entry => {
-                    const removeButton = isFgConverted ? '' : `<button type="button" class="btn-close btn-close-white ms-1" style="font-size:8px;" data-remove="${entry.id}" title="Remove"></button>`;
-                    const $tag = $(`
-                        <span class="badge bg-primary d-inline-flex align-items-center gap-1 px-2 py-1 fs-6" data-id="${entry.id}" style="cursor:default; max-width:300px; white-space:normal; text-align:left;">
-                            <span style="font-size:11px; line-height:1.3;">${entry.text}</span>
-                            ${removeButton}
-                        </span>`);
-                    $tags.append($tag);
-                });
-
-                if (total > maxVisible) {
-                    const $moreBtn = $(`
-                        <button type="button" class="btn btn-sm btn-primary d-inline-flex align-items-center gap-1 px-2 py-1 shadow-sm" id="btn-open-stock-modal" style="font-size: 11px; font-weight: 600; cursor: pointer; border-radius: 4px;">
-                            <i class="ri-list-check"></i> + View All (${total} Items)
-                        </button>
-                    `);
-                    $tags.append($moreBtn);
+                $tags.empty();
+                if (total === 0) {
+                    $tags.append('<div class="text-center text-muted small py-2">No stock entries selected.</div>');
+                    return;
                 }
+
+                selectedEntries.forEach(entry => {
+                    const removeButton = isFgConverted
+                        ? ''
+                        : `<button type="button" class="btn btn-sm btn-icon btn-outline-danger flex-shrink-0" style="width: 24px; height: 24px; padding: 0;" data-remove="${entry.id}" title="Remove"><i class="ri ri-close-line" style="font-size: 14px;"></i></button>`;
+                    const $item = $(`
+                        <div class="d-flex align-items-center justify-content-between gap-2 px-2 py-1 border rounded bg-white" data-id="${entry.id}">
+                            <span class="small fw-medium text-dark" style="font-size: 11.5px; line-height: 1.3; word-break: break-word;">${entry.text}</span>
+                            ${removeButton}
+                        </div>`);
+                    $tags.append($item);
+                });
             }
+
+            $(document).on('click', '#stock-count-toggle', function (e) {
+                e.preventDefault();
+                e.stopPropagation();
+                renderStockTags();
+                $('#stock-entry-popover').toggle();
+            });
+
+            $(document).on('click', '#stock-popover-close', function (e) {
+                e.preventDefault();
+                e.stopPropagation();
+                $('#stock-entry-popover').hide();
+            });
+
+            $(document).on('click', function (e) {
+                if (!$(e.target).closest('#stock-entry-popover, #stock-count-toggle').length) {
+                    $('#stock-entry-popover').hide();
+                }
+            });
 
             function addTag(id, text) {
                 id = String(id);
@@ -2060,11 +2104,14 @@
                     currentArtData    = data.art_data;
 
                     let hasFabric = false;
+                    let hasDhoti = false;
                     let hasCanvasMaterial = false;
                     if (data.art_data) {
                         data.art_data.forEach(d => { 
                             articleUoms[d.art_no] = d.uom_code; 
-                            if (d.store_category_id == 1) {
+                            if (d.is_dhoti || d.store_category_id == 7) {
+                                hasDhoti = true;
+                            } else if (d.store_category_id == 1) {
                                 hasFabric = true;
                                 if (d.fabric_type_id && !$('#fabric_type_id').val()) {
                                     $('#fabric_type_id').val(d.fabric_type_id);
@@ -2087,12 +2134,12 @@
 
                     let isCanvas = isCanvasMode();
 
-                    if (!hasFabric && !isCanvas) {
+                    if (!hasFabric && !hasDhoti && !isCanvas) {
                         $('#fabric-validation-error').hide();
                         Swal.fire({
                             icon: 'error',
                             title: 'Validation Error',
-                            text: 'Please select at least one Fabric (Store Category: Fabric) to proceed.',
+                            text: 'Please select at least one Fabric or Dhoti to proceed.',
                             confirmButtonColor: '#6200ee'
                         });
                         $('#fabric-details-card').addClass('d-none');
@@ -2181,7 +2228,8 @@
                 };
             }
 
-            $tags.on('click', '[data-remove]', function () {
+            $tags.on('click', '[data-remove]', function (e) {
+                e.stopPropagation();
                 removeTag($(this).data('remove'));
             });
 
@@ -2804,22 +2852,23 @@
                 }
                 const widthDisplay = artWidth ? artWidth : '-';
 
+                const matchedArt = (currentArtData && currentArtData.length > 0)
+                    ? currentArtData.find(d => String(d.art_no).trim() == String(art).trim())
+                    : null;
                 const isFabric = (catId == 1);
-                if (!isFabric && !isCanvas) return;
+                const isDhoti = !!(matchedArt && (matchedArt.is_dhoti || matchedArt.store_category_id == 7));
+                if (!isFabric && !isDhoti && !isCanvas) return;
 
                 let hasAutoCons = false;
-                if (currentArtData && currentArtData.length > 0) {
-                    const d = currentArtData.find(d => String(d.art_no).trim() == String(art).trim());
-                    if (d && !isFabric && (d.fs_cons != null || d.hs_cons != null)) {
-                        hasAutoCons = true;
-                    }
+                if (matchedArt && !isFabric && !isDhoti && (matchedArt.fs_cons != null || matchedArt.hs_cons != null)) {
+                    hasAutoCons = true;
                 }
 
                 const isLocked = isFgConverted;
                 const isTaskReadOnly = isLocked ? 'readonly tabindex="-1"' : '';
-                const readonlyAttr = (!isFabric && !hasAutoCons && !isCanvas) ? '' : ((isFabric || isCanvas) ? isTaskReadOnly : 'readonly tabindex="-1"');
-                const rowClass = (isFabric || isCanvas) ? 'cat1-row' : (hasAutoCons ? 'cat2-row-auto' : 'cat2-row-manual');
-                const styleAttr = (isFabric || hasAutoCons || isCanvas) ? '' : 'style="display: none;"';
+                const readonlyAttr = (!isFabric && !isDhoti && !hasAutoCons && !isCanvas) ? '' : ((isFabric || isDhoti || isCanvas) ? isTaskReadOnly : 'readonly tabindex="-1"');
+                const rowClass = (isFabric || isDhoti || isCanvas) ? 'cat1-row' : (hasAutoCons ? 'cat2-row-auto' : 'cat2-row-manual');
+                const styleAttr = (isFabric || isDhoti || hasAutoCons || isCanvas) ? '' : 'style="display: none;"';
 
                 let fgArtNo = '';
                 if (capturedMatrix[art] && capturedMatrix[art].fg_art_no !== undefined && capturedMatrix[art].fg_art_no !== null && capturedMatrix[art].fg_art_no !== 'null' && String(capturedMatrix[art].fg_art_no).trim() !== '') {
@@ -2836,7 +2885,7 @@
 
                 let materialNameHtml = `<div class="small text-muted text-center mb-1" style="font-size: 10px; line-height: 1.1;">${artName}</div>`;
 
-                let rowHtml = `<tr class="${rowClass}" data-uom="${uom}" data-art="${art}" data-category="${catId}" data-index="${index}" ${styleAttr}>
+                let rowHtml = `<tr class="${rowClass}" data-uom="${uom}" data-art="${art}" data-category="${catId}" data-is-dhoti="${isDhoti ? '1' : '0'}" data-index="${index}" ${styleAttr}>
                                 <td style="min-width: 170px;">
                                     <div class="border rounded p-1 mb-1 text-center fw-bold small bg-light">${actualArt}</div>
                                     <input type="hidden" name="article_matrix[${index}][art_no]" value="${art}">
@@ -2997,8 +3046,9 @@
                         const col = $(this).data('col');
                         const val = parseFloat($(this).val()) || 0;
                         const rowCatId = $row.data('category');
+                        const rowIsDhoti = ($row.data('is-dhoti') == 1);
 
-                        if (rowCatId == 1 || isCanvas) {
+                        if (rowCatId == 1 || rowCatId == 7 || rowIsDhoti || isCanvas) {
                             cat1ColSums[col] = (cat1ColSums[col] || 0) + val;
                         }
 
@@ -3491,6 +3541,8 @@
             $tbody.empty();
 
             if (!currentArtNumbers.length) return;
+            let renderedHasFabric = false;
+            let renderedHasDhoti = false;
             let headHtml = '<tr>';
             let artRow = '<tr>';
             let widthRow = '<tr>';
@@ -3530,7 +3582,18 @@
                     }
                 }
 
-                const isAllowed = isCanvas ? true : (catId == 1);
+                const matchedFabricArt = (currentArtData && currentArtData.length > 0)
+                    ? currentArtData.find(d => d.art_no == art)
+                    : null;
+                const isDhoti = !!(matchedFabricArt && (matchedFabricArt.is_dhoti || matchedFabricArt.store_category_id == 7));
+                const isAllowed = isCanvas ? true : (catId == 1 || catId == 7 || isDhoti);
+                if (isAllowed) {
+                    if (isDhoti || catId == 7) {
+                        renderedHasDhoti = true;
+                    } else if (catId == 1) {
+                        renderedHasFabric = true;
+                    }
+                }
                 const currentArtInfo = currentArtData.find(d => String(d.art_no || '').replace(/\s+/g, '') === String(art || '').replace(/\s+/g, ''));
                 const grnImageKey = Object.keys(grnImageMap).find(k => String(k).replace(/\s+/g, '') === String(art || '').replace(/\s+/g, ''));
                 const grnImageName = currentArtInfo?.grn_image || (grnImageKey ? grnImageMap[grnImageKey].image : '');
@@ -3662,7 +3725,7 @@
 
                 let sizeTableHtml = '';
                 if (sizes.length > 0) {
-                    if (catId == 1 || isCanvas) {
+                    if (catId == 1 || catId == 7 || isDhoti || isCanvas) {
                         sizeTableHtml = `<table class="table table-bordered table-sm mb-0 mt-1 lay-mark-table" id="lay-mark-table-art-${index}" data-art="${art}" style="font-size: 11px;">
                             <thead class="bg-light">
                                 <tr class="text-center">
@@ -3824,6 +3887,11 @@
 
 
             });
+
+            const detailsHeading = (renderedHasFabric && renderedHasDhoti)
+                ? 'Fabric & Dhoti Details'
+                : (renderedHasDhoti ? 'Dhoti Details' : 'Fabric Details');
+            $('#fabric-details-heading').text(detailsHeading);
 
             $thead.append(headHtml + '</tr>');
             $tbody.append(artRow + '</tr>');
@@ -4795,6 +4863,7 @@
             const $wrapper = $('#item-details-table-wrapper');
             const $fabricTbody = $('#item-details-fabric-tbody');
             const $accTbody = $('#item-details-accessories-tbody');
+            const $dhotiTbody = $('#item-details-dhoti-tbody');
             const $msg = $('#no-materials-msg');
             const currentManualUsed = {};
             $wrapper.find('.item-used-input').each(function() {
@@ -4809,6 +4878,7 @@
 
             $fabricTbody.empty();
             $accTbody.empty();
+            $dhotiTbody.empty();
 
             if (!artData || artData.length === 0) {
                 $wrapper.addClass('d-none');
@@ -4822,6 +4892,7 @@
 
             let fabricIndex = 0;
             let accIndex = 0;
+            let dhotiIndex = 0;
 
             artData.forEach((item, index) => {
                 let totalQty;
@@ -4870,7 +4941,8 @@
                 $(`.used-qty-hidden[data-art="${artNo}"]`).val(used.toFixed(2));
                 $(`.remaining-qty-hidden[data-art="${artNo}"]`).val(remaining.toFixed(2));
 
-                const isFabric = (categoryId == 1);
+                const isDhoti = !!item.is_dhoti || categoryId == 7;
+                const isFabric = !isDhoti && (categoryId == 1);
 
                 if (item.fs_cons != null || item.hs_cons != null) {
                     const fsCons = parseFloat(item.fs_cons) || 0;
@@ -4889,7 +4961,7 @@
                         }
                     }
                 }
-                const sNo = (isFabric) ? ++fabricIndex : ++accIndex;
+                const sNo = isDhoti ? ++dhotiIndex : (isFabric ? ++fabricIndex : ++accIndex);
 
                 const row = `
                     <tr data-art="${artNo}">
@@ -4915,7 +4987,9 @@
                     </tr>
                 `;
 
-                if (isFabric) {
+                if (isDhoti) {
+                    $dhotiTbody.append(row);
+                } else if (isFabric) {
                     $fabricTbody.append(row);
                 } else {
                     $accTbody.append(row);
@@ -4927,6 +5001,9 @@
             }
             if (accIndex === 0) {
                 $accTbody.append(`<tr><td colspan="5" class="text-center text-muted">No Accessories Items</td></tr>`);
+            }
+            if (dhotiIndex === 0) {
+                $dhotiTbody.append(`<tr><td colspan="5" class="text-center text-muted">No Dhoti Items</td></tr>`);
             }
         }
 

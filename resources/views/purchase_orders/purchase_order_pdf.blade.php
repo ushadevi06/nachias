@@ -259,6 +259,7 @@
         } elseif ($pdfStoreTypeId === 2) {
             $showStyle = false;
             $showFabricWidth = false;
+            $showFabricType = false;
             $showColor = false;
         }
         $showUom = in_array('uom', $showFields);

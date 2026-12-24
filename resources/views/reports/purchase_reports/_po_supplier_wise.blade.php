@@ -52,6 +52,7 @@
                         <th class="text-center" style="width: 60px;">#</th>
                         <th>MATERIAL NAME</th>
                         <th>BRAND</th>
+                        <th>SUPPLIER DESIGN NAME</th>
                         <th class="text-end" style="width: 180px;">ORDERED {{ strtoupper($qtyLabel ?? 'QTY') }}</th>
                         <th class="text-end" style="width: 180px;">RECEIVED {{ strtoupper($qtyLabel ?? 'QTY') }}</th>
                         <th class="text-end" style="width: 180px;">BALANCE {{ strtoupper($qtyLabel ?? 'QTY') }}</th>
@@ -60,7 +61,7 @@
                 <tbody></tbody>
                 <tfoot>
                     <tr class="fw-bold" style="background: #f1f5f9;">
-                        <td colspan="3" class="text-end">TOTAL</td>
+                        <td colspan="4" class="text-end">TOTAL</td>
                         <td id="footer-po-item-ordered" class="text-end">0.00</td>
                         <td id="footer-po-item-received" class="text-end">0.00</td>
                         <td id="footer-po-item-balance" class="text-end">0.00</td>
@@ -137,6 +138,7 @@
                 { data: 'sno', className: 'text-center' },
                 { data: 'material_name', className: 'fw-semibold text-dark' },
                 { data: 'brand_name' },
+                { data: 'supplier_design_name', defaultContent: '-' },
                 { data: 'ordered', className: 'text-end fw-bold text-dark' },
                 { data: 'received', className: 'text-end text-primary fw-bold' },
                 { data: 'balance', className: 'text-end text-danger fw-bold' }
@@ -186,7 +188,21 @@
                 { data: 'brand_name' },
                 { data: 'supplier_name' },
                 { data: 'total_count', className: 'text-center fw-bold' },
-                { data: 'total_ordered', className: 'text-end' },
+                {
+                    data: 'total_ordered',
+                    className: 'text-end',
+                    render: function(data, type, row) {
+                        if (type !== 'display') return data;
+                        if (!row.order_styles || !row.order_styles.length) return data;
+                        const lines = row.order_styles.map(function(s) {
+                            const safeStyle = $('<div>').text(s.style).html();
+                            return '<div class="text-muted style-split-item" style="font-size: 0.72rem; line-height: 1.35; white-space: nowrap;">'
+                                + safeStyle + ': ' + s.qty
+                                + '</div>';
+                        }).join('');
+                        return '<div class="fw-semibold text-dark">' + data + '</div>' + lines;
+                    }
+                },
                 { data: 'total_received', className: 'text-end' },
                 { data: 'total_pending', className: 'text-end' },
                 { data: 'total_value', className: 'text-end fw-semibold text-dark' },

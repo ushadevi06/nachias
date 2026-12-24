@@ -413,8 +413,9 @@ class JobCardEntryController extends Controller
                                 $catId = $rm->store_category_id ?? ($rm->category_id ?? null);
                             }
                             $isFabric = ($catId == 1);
+                            $isDhoti = ($catId == 7) || (stripos($rm->brand->brand_name ?? '', 'DHOTI') !== false) || (!empty($fabric['is_dhoti']));
                             $artName = $rm->name ?? '';
-                            $isVisible = $isFabric || (stripos($artName, 'BUTTONS') !== false) || (stripos($artName, 'LABEL') !== false);
+                            $isVisible = $isFabric || $isDhoti || (stripos($artName, 'BUTTONS') !== false) || (stripos($artName, 'LABEL') !== false);
 
                             if ($isVisible && (empty($fabric['mtr']) || (float) $fabric['mtr'] <= 0)) {
                                 $validator->errors()->add("fabrics.$index.mtr", "The Issued Meters field is required for material: $artNo ($artName).");
@@ -427,7 +428,7 @@ class JobCardEntryController extends Controller
                                 return !empty($lm['meter']) && !empty($lm['no_of_lay']);
                             });
 
-                            if ($isFabric || $hasLayMarks) {
+                            if ($isFabric || $isDhoti || $hasLayMarks) {
                                 if ($hasLayMarks) {
                                     foreach ($layMarks as $lm) {
                                         $mkMeter = (float) ($lm['meter'] ?? 0);
@@ -1092,16 +1093,18 @@ class JobCardEntryController extends Controller
         $maps = $this->getJobCardMaps($jobCard);
         $artMaterialMap = $maps['artMaterialMap'];
         $artCategoryMap = $maps['artCategoryMap'];
+        $artDhotiMap = $maps['artDhotiMap'] ?? [];
 
         $this->hydrateJobCardGrnImages($jobCard);
 
-        return view('job_card_entry/view_details', compact('jobCard', 'artMaterialMap', 'artCategoryMap'));
+        return view('job_card_entry/view_details', compact('jobCard', 'artMaterialMap', 'artCategoryMap', 'artDhotiMap'));
     }
 
     private function getJobCardMaps($jobCard)
     {
         $artMaterialMap = [];
         $artCategoryMap = [];
+        $artDhotiMap = [];
 
         $fabricArtNos = $jobCard->fabricDetails->pluck('art_no')->map(fn($a) => trim($a))->filter()->unique()->toArray();
 
@@ -1115,7 +1118,7 @@ class JobCardEntryController extends Controller
             }
         }
         if (!empty($seIds)) {
-            $stockItems = StockEntryItem::whereIn('stock_entry_id', $seIds)->with(['rawMaterial', 'item', 'storeLocation', 'uom'])->get();
+            $stockItems = StockEntryItem::whereIn('stock_entry_id', $seIds)->with(['rawMaterial', 'item', 'storeLocation', 'uom', 'brand'])->get();
             foreach ($stockItems as $si) {
                 $trimmedArtNo = trim($si->art_no ?? '');
                 if (!$trimmedArtNo) continue;
@@ -1128,6 +1131,12 @@ class JobCardEntryController extends Controller
                     } elseif ($si->store_category_id) {
                         $artCategoryMap[$trimmedArtNo] = $si->store_category_id;
                     }
+                }
+                $siBrandName = strtoupper(trim((string) ($si->brand->brand_name ?? '')));
+                $siCatId = (int) ($si->store_category_id ?? 0);
+                $rmCatId = (int) ($si->rawMaterial->store_category_id ?? 0);
+                if ($siCatId === 7 || $rmCatId === 7 || in_array($siBrandName, ['DHOTIS', 'DHOTI'], true)) {
+                    $artDhotiMap[$trimmedArtNo] = true;
                 }
             }
         }
@@ -1183,15 +1192,24 @@ class JobCardEntryController extends Controller
 
             foreach ($missingArtNos as $mArtNo) {
                 if (!isset($artCategoryMap[$mArtNo])) {
-                    $sei = \App\Models\StockEntryItem::where('art_no', $mArtNo)->orderBy('id', 'desc')->first();
+                    $sei = \App\Models\StockEntryItem::where('art_no', $mArtNo)->with('brand')->orderBy('id', 'desc')->first();
                     if ($sei && $sei->store_category_id) {
                         $artCategoryMap[$mArtNo] = $sei->store_category_id;
+                    }
+                    if ($sei) {
+                        $seiBrandName = strtoupper(trim((string) ($sei->brand->brand_name ?? '')));
+                        if ((int) ($sei->store_category_id ?? 0) === 7 || in_array($seiBrandName, ['DHOTIS', 'DHOTI'], true)) {
+                            $artDhotiMap[$mArtNo] = true;
+                        }
                     }
 
                     $rm = RawMaterial::where('code', $mArtNo)->orWhere('name', $mArtNo)->first();
                     if ($rm) {
                         if (!isset($artCategoryMap[$mArtNo])) {
                             $artCategoryMap[$mArtNo] = $rm->store_category_id ?? 1;
+                        }
+                        if ((int) ($rm->store_category_id ?? 0) === 7) {
+                            $artDhotiMap[$mArtNo] = true;
                         }
                         if (!isset($artMaterialMap[$mArtNo]))
                             $artMaterialMap[$mArtNo] = $rm->name;
@@ -1217,7 +1235,7 @@ class JobCardEntryController extends Controller
             }
         }
 
-        return ['artMaterialMap' => $artMaterialMap, 'artCategoryMap' => $artCategoryMap];
+        return ['artMaterialMap' => $artMaterialMap, 'artCategoryMap' => $artCategoryMap, 'artDhotiMap' => $artDhotiMap];
     }
 
     private function getJobCardMrpMap($jobCard)
@@ -1594,7 +1612,9 @@ class JobCardEntryController extends Controller
 
                         $maps = $this->getJobCardMaps($jobCard);
                         $artCategoryMap = $maps['artCategoryMap'];
-                        $isFabric = (($artCategoryMap[$artNo] ?? 1) == 1);
+                        $artDhotiMap = $maps['artDhotiMap'] ?? [];
+                        $trimmedArtNo = trim((string) $artNo);
+                        $isFabric = (($artCategoryMap[$trimmedArtNo] ?? 1) == 1) || (($artCategoryMap[$trimmedArtNo] ?? 1) == 7) || !empty($artDhotiMap[$trimmedArtNo]);
 
                         if ($isFabric) {
                         $matrixQuantities = JobCardMatrixQuantity::where('job_card_fabric_detail_id', $matrixId)->get();
@@ -3573,7 +3593,7 @@ class JobCardEntryController extends Controller
 
         $stockEntryIds = array_unique($stockEntryIds);
 
-        $stockItems = StockEntryItem::whereIn('stock_entry_id', $stockEntryIds)->with(['stockEntry', 'rawMaterial.uom', 'storeCategory', 'uom', 'grnEntryItem.purchaseInvoiceItem.fabricWidth'])->get();
+        $stockItems = StockEntryItem::whereIn('stock_entry_id', $stockEntryIds)->with(['stockEntry', 'rawMaterial.uom', 'storeCategory', 'uom', 'brand', 'grnEntryItem.purchaseInvoiceItem.fabricWidth'])->get();
 
         $filteredItems = $stockItems->filter(function ($item) use ($filters) {
             $seId = $item->stock_entry_id;
@@ -3665,6 +3685,11 @@ class JobCardEntryController extends Controller
                 return $item->stockEntry ? $item->stockEntry->stock_entry_no : null;
             })->filter()->unique()->implode(', ');
 
+            $itemBrandName = strtoupper(trim((string) ($firstItem && $firstItem->brand ? $firstItem->brand->brand_name : '')));
+            $itemStoreCatId = $firstItem ? (int) ($firstItem->store_category_id ?? 0) : 0;
+            $rmStoreCatId = $rawMaterial ? (int) ($rawMaterial->store_category_id ?? 0) : 0;
+            $isDhoti = ($itemStoreCatId === 7 || $rmStoreCatId === 7 || in_array($itemBrandName, ['DHOTIS', 'DHOTI'], true));
+
             return [
                 'art_no' => $artNo,
                 'actual_art_no' => $artNo,
@@ -3678,6 +3703,7 @@ class JobCardEntryController extends Controller
                 'saved_mtr' => $savedMtr,
                 'uom_code' => $uomCode,
                 'store_category_id' => $rawMaterial ? $rawMaterial->store_category_id : 1,
+                'is_dhoti' => $isDhoti,
                 'raw_material_id' => $rawMaterial ? $rawMaterial->id : null,
                 'fabric_type_id' => $firstItem ? ($firstItem->fabric_type_id ?? ($firstItem->grnEntryItem->fabric_type_id ?? null)) : null,
                 'width' => $firstItem && $firstItem->grnEntryItem && $firstItem->grnEntryItem->purchaseInvoiceItem && $firstItem->grnEntryItem->purchaseInvoiceItem->fabricWidth ? $firstItem->grnEntryItem->purchaseInvoiceItem->fabricWidth->id : null,
@@ -4283,13 +4309,14 @@ class JobCardEntryController extends Controller
         $maps = $this->getJobCardMaps($jobCard);
         $artMaterialMap = $maps['artMaterialMap'];
         $artCategoryMap = $maps['artCategoryMap'];
+        $artDhotiMap = $maps['artDhotiMap'] ?? [];
         $this->hydrateJobCardGrnImages($jobCard);
 
         if ($is_print) {
-            return view('job_card_entry.view_details_pdf', compact('jobCard', 'is_print', 'artCategoryMap', 'artMaterialMap'));
+            return view('job_card_entry.view_details_pdf', compact('jobCard', 'is_print', 'artCategoryMap', 'artMaterialMap', 'artDhotiMap'));
         }
 
-        $pdf = Pdf::loadView('job_card_entry.view_details_pdf', compact('jobCard', 'artCategoryMap', 'artMaterialMap'));
+        $pdf = Pdf::loadView('job_card_entry.view_details_pdf', compact('jobCard', 'artCategoryMap', 'artMaterialMap', 'artDhotiMap'));
         $pdf->setPaper('A4', 'landscape');
 
         $filename = 'Job_Card_Details_' . str_replace(['/', '\\'], '_', $jobCard->job_card_no) . '.pdf';

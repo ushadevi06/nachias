@@ -133,7 +133,6 @@
                                 </tbody>
                             </table>
                         </div>
-
                         <div class="d-flex justify-content-end align-items-center p-3 rounded mb-4 flex-wrap gap-4">
                             <div>Total Qty: <strong class="text-primary fs-5" id="ose_total_qty_display">0</strong> pcs</div>
                             <div>Total Amount: <strong class="text-success fs-5">₹<span id="ose_total_amount_display">0.00</span></strong></div>

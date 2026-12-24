@@ -168,8 +168,11 @@
             }
         }
 
-        $hasFabric = $jobCard->fabricDetails->contains(function ($detail) use ($artCategoryMap) {
-            return ($artCategoryMap[trim($detail->art_no)] ?? 1) == 1;
+        $artDhotiMap = $artDhotiMap ?? [];
+        $hasFabric = $jobCard->fabricDetails->contains(function ($detail) use ($artCategoryMap, $artDhotiMap) {
+            $trimmedArt = trim($detail->art_no);
+            $catId = $artCategoryMap[$trimmedArt] ?? 1;
+            return $catId == 1 || $catId == 7 || !empty($artDhotiMap[$trimmedArt]);
         });
         $isCanvas = false;
         if (!$hasFabric && $jobCard->brand && in_array(strtoupper(trim($jobCard->brand->brand_name)), ['CANVAS ACCESSORIES', 'CANVAS ACCESSORIES (CAS)'])) {
@@ -352,12 +355,13 @@
             }
         }
 
-        $fabricDetails = $jobCard->fabricDetails->filter(function ($detail) use ($artCategoryMap, $isCanvas) {
+        $fabricDetails = $jobCard->fabricDetails->filter(function ($detail) use ($artCategoryMap, $artDhotiMap, $isCanvas) {
             $trimmedArt = trim($detail->art_no);
             if ($isCanvas) {
                 return true;
             }
-            return ($artCategoryMap[$trimmedArt] ?? 1) == 1;
+            $catId = $artCategoryMap[$trimmedArt] ?? 1;
+            return $catId == 1 || $catId == 7 || !empty($artDhotiMap[$trimmedArt]);
         });
 
         $fabricImageSrcMap = [];
@@ -1000,7 +1004,9 @@
                                 @php
                                     $sumFs = 0;
                                     foreach ($chunk as $detail) {
-                                        if ($isCanvas || ($artCategoryMap[$detail->art_no] ?? 1) == 1) {
+                                        $trimmedArt = trim($detail->art_no);
+                                        $catId = $artCategoryMap[$trimmedArt] ?? 1;
+                                        if ($isCanvas || $catId == 1 || $catId == 7 || !empty($artDhotiMap[$trimmedArt])) {
                                             $sumFs += $detail->quantities->where('size', $s)->sum('qty_fs');
                                         }
                                     }
@@ -1014,7 +1020,9 @@
                                 @php
                                     $sumHs = 0;
                                     foreach ($chunk as $detail) {
-                                        if (($artCategoryMap[$detail->art_no] ?? 1) == 1) {
+                                        $trimmedArt = trim($detail->art_no);
+                                        $catId = $artCategoryMap[$trimmedArt] ?? 1;
+                                        if ($catId == 1 || $catId == 7 || !empty($artDhotiMap[$trimmedArt])) {
                                             $sumHs += $detail->quantities->where('size', $s)->sum('qty_hs');
                                         }
                                     }

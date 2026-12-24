@@ -476,6 +476,31 @@ $.extend(true, $.fn.dataTable.defaults, {
             exportOptions: {
                 columns: ':not(.no-export)',
                 format: commonExportFormat
+            },
+            customize: function (win) {
+                var style = win.document.createElement('style');
+                style.innerHTML = ''
+                    + '@page { size: landscape; margin: 8mm; }'
+                    + 'html, body { height: auto !important; min-height: 0 !important; overflow: visible !important; background: #fff !important; color: #000 !important; margin: 0 !important; padding: 6px !important; }'
+                    + 'h1 { font-size: 16px !important; margin: 0 0 8px 0 !important; }'
+                    + 'table { width: 100% !important; border-collapse: collapse !important; font-size: 9px !important; table-layout: auto !important; }'
+                    + 'th, td { border: 1px solid #cbd5e1 !important; padding: 4px 5px !important; vertical-align: top !important; color: #000 !important; background: transparent !important; }'
+                    + 'thead th { background: #e2e8f0 !important; font-weight: 700 !important; text-align: center !important; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }'
+                    + 'tfoot th, tfoot td { background: #f1f5f9 !important; font-weight: 700 !important; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }'
+                    + '.style-split-item { display: block !important; font-size: 7.5px !important; line-height: 1.25 !important; color: #475569 !important; white-space: nowrap !important; }'
+                    + 'a { color: #000 !important; text-decoration: none !important; }';
+                win.document.head.appendChild(style);
+
+                var activeTabId = $('.tab-pane.active').attr('id') || $('#report_type_select').val();
+                if (activeTabId === 'stock-inward-sales' && $('#stockInwardSalesTable').length) {
+                    var $clone = $('#stockInwardSalesTable').clone();
+                    $clone.find('.no-export, .d-none, button, i, script').remove();
+                    $clone.removeAttr('style').addClass('table table-bordered');
+                    var $winTable = $(win.document.body).find('table');
+                    if ($winTable.length) {
+                        $winTable.replaceWith($clone);
+                    }
+                }
             }
         }
     ]
@@ -816,6 +841,10 @@ $(document).ready(function() {
     });
     $('#btn-print').on('click', function() {
         var activeTabId = $('.tab-pane.active').attr('id') || $('#report_type_select').val();
+        if (activeTabId === 'stock-inward-sales' && typeof window.printStockInwardSalesReport === 'function') {
+            window.printStockInwardSalesReport();
+            return;
+        }
         if (activeTabId === 'brandwise-finalized-stock' && typeof window.printBrandwiseFinalizedReport === 'function') {
             window.printBrandwiseFinalizedReport();
             return;
