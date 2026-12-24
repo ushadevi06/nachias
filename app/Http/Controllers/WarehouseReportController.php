@@ -1593,13 +1593,15 @@ class WarehouseReportController extends Controller
                     ];
                 }
 
-                $returnPerBrand = $this->getStockInwardReturnsPerBrand(
+                $returnData = $this->getStockInwardReturnsWithStylesPerBrand(
                     $brandIdFilter,
                     $storeIdFilter,
                     $warehouseIdFilter,
                     $storeTypeIdFilter,
                     fn ($q) => $q->whereBetween('credit_notes.note_date', [$fromDate, $toDate])
                 );
+                $returnPerBrand = $returnData['totals'];
+                $returnStylesPerBrand = $returnData['styles'];
 
                 $currentStockQuery = DB::table('stock_entry_items')
                     ->leftJoin('styles', 'stock_entry_items.style_id', '=', 'styles.id')
@@ -1749,13 +1751,15 @@ class WarehouseReportController extends Controller
                     $salesTillNowStylesPerBrand[$bId][$sKey] = ($salesTillNowStylesPerBrand[$bId][$sKey] ?? 0) + $qty;
                 }
 
-                $returnsTillNowPerBrand = $this->getStockInwardReturnsPerBrand(
+                $returnsTillNowData = $this->getStockInwardReturnsWithStylesPerBrand(
                     $brandIdFilter,
                     $storeIdFilter,
                     $warehouseIdFilter,
                     $storeTypeIdFilter,
                     fn ($q) => $q->where('credit_notes.note_date', '>=', $fromDate)
                 );
+                $returnsTillNowPerBrand = $returnsTillNowData['totals'];
+                $returnsTillNowStylesPerBrand = $returnsTillNowData['styles'];
 
                 $data = [];
                 $totOpStock = 0;
@@ -1823,21 +1827,28 @@ class WarehouseReportController extends Controller
                         array_keys($currentStockStylesPerBrand[$bId] ?? []),
                         array_keys($inwardTillNowStylesPerBrand[$bId] ?? []),
                         array_keys($salesTillNowStylesPerBrand[$bId] ?? []),
+                        array_keys($returnsTillNowStylesPerBrand[$bId] ?? []),
                         array_keys($inwardStylesPerBrand[$bId] ?? []),
-                        array_keys($salesStylesPerBrand[$bId] ?? [])
+                        array_keys($salesStylesPerBrand[$bId] ?? []),
+                        array_keys($returnStylesPerBrand[$bId] ?? [])
                     ));
                     $opStyleMap = [];
                     $closingStyleMap = [];
+                    $netClosingStyleMap = [];
                     foreach ($allBrandStyleKeys as $sKey) {
                         $cs = floatval($currentStockStylesPerBrand[$bId][$sKey] ?? 0);
                         $itn = floatval($inwardTillNowStylesPerBrand[$bId][$sKey] ?? 0);
                         $stn = floatval($salesTillNowStylesPerBrand[$bId][$sKey] ?? 0);
+                        $rtn = floatval($returnsTillNowStylesPerBrand[$bId][$sKey] ?? 0);
                         $inP = floatval($inwardStylesPerBrand[$bId][$sKey] ?? 0);
                         $saP = floatval($salesStylesPerBrand[$bId][$sKey] ?? 0);
-                        $opS = $cs - $itn + $stn;
+                        $retP = floatval($returnStylesPerBrand[$bId][$sKey] ?? 0);
+                        $opS = $cs - $itn + $stn - $rtn;
                         $clS = $opS + $inP - $saP;
+                        $netClS = $clS + $retP;
                         $opStyleMap[$sKey] = $opS;
                         $closingStyleMap[$sKey] = $clS;
+                        $netClosingStyleMap[$sKey] = $netClS;
                     }
 
                     $bNameSafe = addslashes($brand->brand_name);
@@ -1857,8 +1868,8 @@ class WarehouseReportController extends Controller
                         'inward' => $inward > 0 ? ('<div class="fw-bold text-dark">' . number_format($inward, 0) . '</div>' . $formatStyleLines($inwardStylesPerBrand[$bId] ?? [])) : '',
                         'sales' => $salesLink,
                         'closing' => $closing != 0 ? ('<div class="fw-bold text-dark">' . number_format($closing, 0) . '</div>' . $formatStyleLines($closingStyleMap)) : '',
-                        'sales_return' => $salesReturn > 0 ? ('<div class="fw-bold text-dark">' . number_format($salesReturn, 0) . '</div>') : '',
-                        'net_closing' => $netClosing != 0 ? ('<div class="fw-bold text-dark">' . number_format($netClosing, 0) . '</div>' . $formatStyleLines($closingStyleMap)) : '',
+                        'sales_return' => $salesReturn > 0 ? ('<div class="fw-bold text-dark">' . number_format($salesReturn, 0) . '</div>' . $formatStyleLines($returnStylesPerBrand[$bId] ?? [])) : '',
+                        'net_closing' => $netClosing != 0 ? ('<div class="fw-bold text-dark">' . number_format($netClosing, 0) . '</div>' . $formatStyleLines($netClosingStyleMap)) : '',
                     ];
 
                     foreach ($warehouses as $wh) {
@@ -6947,13 +6958,15 @@ class WarehouseReportController extends Controller
             ];
         }
 
-        $returnPerBrand = $this->getStockInwardReturnsPerBrand(
+        $returnData = $this->getStockInwardReturnsWithStylesPerBrand(
             $brandIdFilter,
             $storeIdFilter,
             $warehouseIdFilter,
             $storeTypeIdFilter,
             fn ($q) => $q->whereBetween('credit_notes.note_date', [$fromDate, $toDate])
         );
+        $returnPerBrand = $returnData['totals'];
+        $returnStylesPerBrand = $returnData['styles'];
 
         $currentStockQuery = DB::table('stock_entry_items')
             ->leftJoin('styles', 'stock_entry_items.style_id', '=', 'styles.id')
@@ -7077,13 +7090,15 @@ class WarehouseReportController extends Controller
             $salesTillNowStylesPerBrand[$bId][$sKey] = ($salesTillNowStylesPerBrand[$bId][$sKey] ?? 0) + $qty;
         }
 
-        $returnsTillNowPerBrand = $this->getStockInwardReturnsPerBrand(
+        $returnsTillNowData = $this->getStockInwardReturnsWithStylesPerBrand(
             $brandIdFilter,
             $storeIdFilter,
             $warehouseIdFilter,
             $storeTypeIdFilter,
             fn ($q) => $q->where('credit_notes.note_date', '>=', $fromDate)
         );
+        $returnsTillNowPerBrand = $returnsTillNowData['totals'];
+        $returnsTillNowStylesPerBrand = $returnsTillNowData['styles'];
 
         $rows = [];
         $totals = [
@@ -7133,21 +7148,28 @@ class WarehouseReportController extends Controller
                 array_keys($currentStockStylesPerBrand[$bId] ?? []),
                 array_keys($inwardTillNowStylesPerBrand[$bId] ?? []),
                 array_keys($salesTillNowStylesPerBrand[$bId] ?? []),
+                array_keys($returnsTillNowStylesPerBrand[$bId] ?? []),
                 array_keys($inwardStylesPerBrand[$bId] ?? []),
-                array_keys($salesStylesPerBrand[$bId] ?? [])
+                array_keys($salesStylesPerBrand[$bId] ?? []),
+                array_keys($returnStylesPerBrand[$bId] ?? [])
             ));
             $opStyleMap = [];
             $closingStyleMap = [];
+            $netClosingStyleMap = [];
             foreach ($allBrandStyleKeys as $sKey) {
                 $cs = floatval($currentStockStylesPerBrand[$bId][$sKey] ?? 0);
                 $itn = floatval($inwardTillNowStylesPerBrand[$bId][$sKey] ?? 0);
                 $stn = floatval($salesTillNowStylesPerBrand[$bId][$sKey] ?? 0);
+                $rtn = floatval($returnsTillNowStylesPerBrand[$bId][$sKey] ?? 0);
                 $inP = floatval($inwardStylesPerBrand[$bId][$sKey] ?? 0);
                 $saP = floatval($salesStylesPerBrand[$bId][$sKey] ?? 0);
-                $opS = $cs - $itn + $stn;
+                $retP = floatval($returnStylesPerBrand[$bId][$sKey] ?? 0);
+                $opS = $cs - $itn + $stn - $rtn;
                 $clS = $opS + $inP - $saP;
+                $netClS = $clS + $retP;
                 $opStyleMap[$sKey] = $opS;
                 $closingStyleMap[$sKey] = $clS;
+                $netClosingStyleMap[$sKey] = $netClS;
             }
 
             $brandInwardWh = [];
@@ -7182,8 +7204,9 @@ class WarehouseReportController extends Controller
                 'closing' => $closing,
                 'closing_styles' => $cleanStyles($closingStyleMap),
                 'sales_return' => $salesReturn,
+                'sales_return_styles' => $cleanStyles($returnStylesPerBrand[$bId] ?? []),
                 'net_closing' => $netClosing,
-                'net_closing_styles' => $cleanStyles($closingStyleMap),
+                'net_closing_styles' => $cleanStyles($netClosingStyleMap),
             ];
         }
 
@@ -7979,6 +8002,76 @@ class WarehouseReportController extends Controller
             'brands.id as brand_id',
             DB::raw('SUM(credit_note_items.quantity) as return_qty')
         )->groupBy('brands.id')->pluck('return_qty', 'brand_id');
+    }
+
+    /**
+     * Aggregate credit note return quantities by brand AND style name.
+     */
+    private function getStockInwardReturnsWithStylesPerBrand($brandIdFilter, $storeIdFilter, $warehouseIdFilter, ?int $storeTypeIdFilter, callable $dateFilter): array
+    {
+        $query = DB::table('credit_note_items')
+            ->join('credit_notes', 'credit_note_items.credit_note_id', '=', 'credit_notes.id')
+            ->leftJoin('sales_invoice_items', 'credit_note_items.sales_invoice_item_id', '=', 'sales_invoice_items.id')
+            ->leftJoin('stock_entry_items', DB::raw('COALESCE(sales_invoice_items.stock_entry_item_id, credit_note_items.stock_entry_item_id)'), '=', 'stock_entry_items.id')
+            ->leftJoin('styles', 'stock_entry_items.style_id', '=', 'styles.id')
+            ->leftJoin('brands', function ($join) {
+                $join->on(function ($q) {
+                    $q->on('stock_entry_items.brand_id', '=', 'brands.id')
+                        ->orOn(function ($sub) {
+                            $sub->whereNull('stock_entry_items.brand_id')
+                                ->whereRaw("COALESCE(sales_invoice_items.art_no, credit_note_items.art_no) LIKE CONCAT(brands.code, '%')")
+                                ->whereRaw("NOT EXISTS (
+                                    SELECT 1 FROM brands b2
+                                    WHERE COALESCE(sales_invoice_items.art_no, credit_note_items.art_no) LIKE CONCAT(b2.code, '%')
+                                    AND LENGTH(b2.code) > LENGTH(brands.code)
+                                )");
+                        });
+                });
+            })
+            ->whereNull('credit_notes.deleted_at')
+            ->whereNull('credit_note_items.deleted_at')
+            ->where(function ($sq) {
+                $sq->whereNull('credit_notes.status')
+                    ->orWhereRaw('LOWER(credit_notes.status) != ?', ['cancelled']);
+            })
+            ->where(function ($sq) {
+                $sq->whereNull('credit_notes.einvoice_status')
+                    ->orWhereRaw('LOWER(credit_notes.einvoice_status) != ?', ['cancelled']);
+            });
+
+        $dateFilter($query);
+
+        if ($brandIdFilter) {
+            $query->where('brands.id', $brandIdFilter);
+        }
+        if ($storeIdFilter) {
+            $query->where('stock_entry_items.store_location_id', $storeIdFilter);
+        }
+        if ($warehouseIdFilter) {
+            $query->where('stock_entry_items.warehouse_id', $warehouseIdFilter);
+        }
+        if ($storeTypeIdFilter) {
+            $this->applyFgStoreTypeFilter($query, $storeTypeIdFilter);
+        }
+
+        $rows = $query->select(
+            'brands.id as brand_id',
+            'styles.style_name',
+            DB::raw('SUM(credit_note_items.quantity) as return_qty')
+        )->groupBy('brands.id', 'styles.style_name')->get();
+
+        $totals = [];
+        $styles = [];
+        foreach ($rows as $r) {
+            $bId = (int) $r->brand_id;
+            $qty = floatval($r->return_qty);
+            $sName = trim((string) ($r->style_name ?? ''));
+            $sKey = $sName !== '' ? strtoupper($sName) : 'OTHER';
+            $totals[$bId] = ($totals[$bId] ?? 0) + $qty;
+            $styles[$bId][$sKey] = ($styles[$bId][$sKey] ?? 0) + $qty;
+        }
+
+        return ['totals' => $totals, 'styles' => $styles];
     }
 
     public function exportBrandwiseStockPdf(Request $request)

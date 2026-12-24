@@ -492,7 +492,10 @@
                     @php $retQty = $row['sales_return'] ?? 0; @endphp
                     <td>
                         @if($retQty != 0)
-                            <span class="qty-return">{{ number_format($retQty, 0) }}</span>
+                            <div class="qty-return">{{ number_format($retQty, 0) }}</div>
+                            @foreach(($row['sales_return_styles'] ?? []) as $sName => $sQty)
+                                <div class="style-line">{{ $sName }}: {{ number_format($sQty, 0) }}</div>
+                            @endforeach
                         @endif
                     </td>
                     <td class="num-strong">
