@@ -1,6 +1,16 @@
 @extends('layouts.common')
 @section('title', ($purchaseOrder ? 'Edit' : 'Add') . ' Purchase Order - ' . env('WEBSITE_NAME'))
 @section('content')
+<style>
+    .po_store_category + .select2-container {
+        pointer-events: none;
+        opacity: 0.85;
+    }
+    .po_store_category + .select2-container .select2-selection {
+        background-color: #f5f5f9 !important;
+        cursor: not-allowed !important;
+    }
+</style>
 
 <div class="container-xxl section-padding">
     <div class="row">
@@ -1194,6 +1204,10 @@
                     });
                 });
             }
+
+            $(document).on('select2:opening', '.po_store_category', function (e) {
+                e.preventDefault();
+            });
 
             $(document).on('change', '.po_store_category', function () {
                 let category_id = $(this).val();
