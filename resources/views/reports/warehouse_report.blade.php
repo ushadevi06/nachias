@@ -365,6 +365,20 @@ var commonExportFormat = {
                 return items.join(', ');
             }
 
+            var blockDivs = temp.find('div').filter(function() {
+                return $(this).find('div').length === 0;
+            });
+            if (blockDivs.length > 1) {
+                var lines = [];
+                blockDivs.each(function() {
+                    var t = $(this).text().trim();
+                    if (t) lines.push(t);
+                });
+                if (lines.length) {
+                    return lines.join('\n');
+                }
+            }
+
             return temp.text().trim();
         }
         return data;

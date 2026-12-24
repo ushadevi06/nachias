@@ -372,6 +372,18 @@
                                 </div>
                                 <div class="col-md-6 col-xl-4">
                                     <div class="form-floating form-floating-outline">
+                                        <select class="select2 form-select" id="style_id" name="style_id" data-placeholder="Select Style" {{ $isRestrictedEdit ? 'disabled' : '' }}>
+                                            <option value="">Select Style</option>
+                                            @foreach($styles ?? [] as $style)
+                                                <option value="{{ $style->id }}" {{ old('style_id', $jobCard ? $jobCard->style_id : '') == $style->id ? 'selected' : '' }}>{{ $style->style_name }}</option>
+                                            @endforeach
+                                        </select>
+                                        <label for="style_id">Style</label>
+                                    </div>
+                                    @error('style_id') <span class="text-danger">{{ $message }}</span> @enderror
+                                </div>
+                                <div class="col-md-6 col-xl-4">
+                                    <div class="form-floating form-floating-outline">
                                         <input type="text" class="form-control" id="reference_no" placeholder="Enter Reference No" name="reference_no" value="{{ old('reference_no', $jobCard ? $jobCard->reference_no : '') }}" readonly>
                                         <label for="reference_no">Reference No * </label>
                                     </div>

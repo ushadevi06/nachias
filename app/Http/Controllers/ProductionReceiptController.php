@@ -35,7 +35,15 @@ class ProductionReceiptController extends Controller
         }
 
         if ($request->ajax()) {
-            $query = ProductionReceipt::with(['jobCard.serviceProvider', 'storeType', 'warehouse', 'additionalBatch', 'employee'])
+            $query = ProductionReceipt::with([
+                'jobCard.serviceProvider',
+                'jobCard.operations.operationStage',
+                'jobCard.operations.serviceProvider',
+                'storeType',
+                'warehouse',
+                'additionalBatch',
+                'employee',
+            ])
                 ->withSum('items as total_qty_sum', 'qty_to_receive')
                 ->orderBy('id', 'desc');
 
@@ -46,7 +54,10 @@ class ProductionReceiptController extends Controller
                 $hasFilters = true;
                 $plantId = $request->plant_id;
                 $query->whereHas('jobCard', function ($q) use ($plantId) {
-                    $q->where('service_provider_id', $plantId);
+                    $q->where('service_provider_id', $plantId)
+                      ->orWhereHas('operations', function ($oq) use ($plantId) {
+                          $oq->where('service_provider_id', $plantId);
+                      });
                 });
             }
 
@@ -237,11 +248,33 @@ class ProductionReceiptController extends Controller
 
                 $totalQty = (float) ($row->total_qty_sum ?? 0);
 
+                $plantHtml = '<div class="fw-medium">' . e($row->jobCard?->serviceProvider?->name ?? '-') . '</div>';
+                $stagePlants = [];
+                if ($row->jobCard && $row->jobCard->operations) {
+                    foreach ($row->jobCard->operations as $op) {
+                        $stageNameUpper = strtoupper(trim((string) ($op->operationStage?->operation_stage_name ?? '')));
+                        $opPlantName = trim((string) ($op->serviceProvider?->name ?? ''));
+                        if ($opPlantName === '') {
+                            continue;
+                        }
+                        if ($stageNameUpper === 'STITCHING READY' && !isset($stagePlants['stitching_ready'])) {
+                            $stagePlants['stitching_ready'] = 'Stitching Ready : ' . $opPlantName;
+                        } elseif (str_contains($stageNameUpper, 'IRONING') && str_contains($stageNameUpper, 'PACKING') && !isset($stagePlants['ironing_packing'])) {
+                            $stagePlants['ironing_packing'] = 'Ironing & Packing : ' . $opPlantName;
+                        }
+                    }
+                }
+                foreach (['stitching_ready', 'ironing_packing'] as $spKey) {
+                    if (!empty($stagePlants[$spKey])) {
+                        $plantHtml .= '<div class="small text-muted" style="font-size: 0.72rem; line-height: 1.3; white-space: nowrap;">' . e($stagePlants[$spKey]) . '</div>';
+                    }
+                }
+
                 $data[] = [
                     'DT_RowIndex' => $i++,
                     'receipt_no' => $row->receipt_no ?? ('RCPT-' . str_pad($row->id, 4, '0', STR_PAD_LEFT)),
                     'job_card_no' => $jobCardLabel,
-                    'plant' => $row->jobCard?->serviceProvider?->name ?? '-',
+                    'plant' => $plantHtml,
                     'receipt_date' => $row->receipt_date ? date('d-m-Y', strtotime($row->receipt_date)) : '-',
                     'warehouse' => $row->warehouse ? $row->warehouse->warehouse_name : '-',
                     'store' => $row->storeType ? $row->storeType->store_type_name : '-',

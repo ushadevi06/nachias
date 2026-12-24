@@ -307,6 +307,7 @@ class JobCardEntryController extends Controller
                 'brand_id' => 'required|exists:brands,id',
                 'receipt_store_id' => 'required|exists:store_types,id',
                 'process_group_id' => 'required|exists:process_groups,id',
+                'style_id' => 'nullable|exists:styles,id',
                 'reference_no' => 'required|string|max:255|same:job_card_no',
                 'status' => 'required|string',
                 'job_card_type' => 'required|string|in:Regular,Urgent,Sample,Special Order',
@@ -571,6 +572,7 @@ class JobCardEntryController extends Controller
                     'total_qty_hs' => $baseHs + $existingAddHs,
                     'grand_total_qty' => $baseFs + $baseHs + $existingAddQty,
                     'process_group_id' => $request->process_group_id,
+                    'style_id' => $request->style_id,
                     'size_ratio_id' => $request->size_ratio_id,
                     'ex_1_label' => $request->ex_1_label,
                     'ex_2_label' => $request->ex_2_label,
@@ -1067,6 +1069,7 @@ class JobCardEntryController extends Controller
         $hasIssuedItems = $jobCard ? $jobCard->issueItems()->exists() : false;
         $hasProductionReceipts = $jobCard ? \App\Models\ProductionReceipt::where('job_card_id', $jobCard->id)->exists() : false;
         $isFgConverted = $jobCard ? ($jobCard->status === 'Production Completed' || $hasProductionReceipts) : false;
+        $styles = Style::where('status', 'Active')->orderBy('style_name')->get();
         return view('job_card_entry/add', compact(
             'jobCard',
             'grnImageMap',
@@ -1074,6 +1077,7 @@ class JobCardEntryController extends Controller
             'brands',
             'seasons',
             'processGroups',
+            'styles',
             'sizeRatios',
             'employees',
             'fits',

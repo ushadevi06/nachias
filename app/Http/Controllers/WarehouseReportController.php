@@ -3082,10 +3082,57 @@ class WarehouseReportController extends Controller
                     $jcMeta = DB::table('job_card_entries as jc')
                         ->leftJoin('service_providers as sp', 'jc.service_provider_id', '=', 'sp.id')
                         ->leftJoin('brands as b', 'jc.brand_id', '=', 'b.id')
+                        ->leftJoin('styles as st', 'jc.style_id', '=', 'st.id')
                         ->whereIn('jc.id', $jcIds)
-                        ->select('jc.id', 'sp.name as unit_name', 'b.brand_name')
+                        ->select('jc.id', 'sp.name as unit_name', 'b.brand_name', 'st.style_name')
                         ->get()
                         ->keyBy('id');
+
+                    $unStyledJcIds = [];
+                    foreach ($jcMeta as $m) {
+                        if (trim((string) ($m->style_name ?? '')) === '') {
+                            $unStyledJcIds[] = $m->id;
+                        }
+                    }
+
+                    $fallbackStylesByJc = [];
+                    if (!empty($unStyledJcIds)) {
+                        $fdRows = DB::table('job_card_fabric_details')
+                            ->whereIn('job_card_entry_id', $unStyledJcIds)
+                            ->whereNotNull('art_no')
+                            ->where('art_no', '!=', '')
+                            ->select('job_card_entry_id', 'art_no')
+                            ->get();
+
+                        $artNos = $fdRows->pluck('art_no')->map(fn ($a) => trim((string) $a))->filter()->unique()->values()->all();
+                        $artStyleMap = [];
+                        if (!empty($artNos)) {
+                            $seiStyleRows = DB::table('stock_entry_items as sei')
+                                ->join('styles as s', 's.id', '=', 'sei.style_id')
+                                ->whereIn('sei.art_no', $artNos)
+                                ->whereNotNull('sei.style_id')
+                                ->whereNull('sei.deleted_at')
+                                ->select('sei.art_no', 's.style_name')
+                                ->distinct()
+                                ->get();
+                            foreach ($seiStyleRows as $sr) {
+                                $aKey = trim((string) $sr->art_no);
+                                $sName = trim((string) $sr->style_name);
+                                if ($aKey !== '' && $sName !== '') {
+                                    $artStyleMap[$aKey][$sName] = $sName;
+                                }
+                            }
+                        }
+
+                        foreach ($fdRows as $fdr) {
+                            $aKey = trim((string) $fdr->art_no);
+                            if (!empty($artStyleMap[$aKey])) {
+                                foreach ($artStyleMap[$aKey] as $sName) {
+                                    $fallbackStylesByJc[$fdr->job_card_entry_id][$sName] = $sName;
+                                }
+                            }
+                        }
+                    }
 
                     $locQuery = DB::table('production_receipts as pr')
                         ->leftJoin('production_receipt_items as pri', 'pr.id', '=', 'pri.production_receipt_id')
@@ -3123,6 +3170,26 @@ class WarehouseReportController extends Controller
                     }
 
                     $pendingReasons = JobCardPendingReason::whereIn('job_card_id', $jcIds)->get()->groupBy('job_card_id');
+
+                    $stagePlantsByJc = [];
+                    $stageOpRows = DB::table('job_card_operations as jco')
+                        ->leftJoin('operation_stages as os', 'os.id', '=', 'jco.operation_stage_id')
+                        ->leftJoin('service_providers as sp', 'sp.id', '=', 'jco.service_provider_id')
+                        ->whereIn('jco.job_card_entry_id', $jcIds)
+                        ->select('jco.job_card_entry_id', 'os.operation_stage_name', 'sp.name as plant_name')
+                        ->get();
+                    foreach ($stageOpRows as $opRow) {
+                        $stageNameUpper = strtoupper(trim((string) ($opRow->operation_stage_name ?? '')));
+                        $opPlantName = trim((string) ($opRow->plant_name ?? ''));
+                        if ($opPlantName === '') {
+                            continue;
+                        }
+                        if ($stageNameUpper === 'STITCHING READY' && !isset($stagePlantsByJc[$opRow->job_card_entry_id]['stitching_ready'])) {
+                            $stagePlantsByJc[$opRow->job_card_entry_id]['stitching_ready'] = 'Stitching Ready : ' . $opPlantName;
+                        } elseif (str_contains($stageNameUpper, 'IRONING') && str_contains($stageNameUpper, 'PACKING') && !isset($stagePlantsByJc[$opRow->job_card_entry_id]['ironing_packing'])) {
+                            $stagePlantsByJc[$opRow->job_card_entry_id]['ironing_packing'] = 'Ironing & Packing : ' . $opPlantName;
+                        }
+                    }
                 }
 
                 $data = [];
@@ -3175,10 +3242,23 @@ class WarehouseReportController extends Controller
 
                     $dateDisplay = $r->last_receipt_date ? date('d-m-Y', strtotime($r->last_receipt_date)) : '<span class="text-muted">-</span>';
 
+                    $unitHtml = '<div class="fw-medium">' . e($unitName ?: '-') . '</div>';
+                    foreach (['stitching_ready', 'ironing_packing'] as $spKey) {
+                        if (!empty($stagePlantsByJc[$r->id][$spKey])) {
+                            $unitHtml .= '<div class="small text-muted" style="font-size: 0.72rem; line-height: 1.3; white-space: nowrap;">' . e($stagePlantsByJc[$r->id][$spKey]) . '</div>';
+                        }
+                    }
+
+                    $savedStyle = trim((string) ($meta->style_name ?? ''));
+                    $styleDisplay = $savedStyle !== ''
+                        ? $savedStyle
+                        : (!empty($fallbackStylesByJc[$r->id]) ? implode(', ', array_values($fallbackStylesByJc[$r->id])) : '-');
+
                     $data[] = [
                         'index' => $rowIdx++,
                         'job_card_no' => '<strong>' . e($r->job_card_no) . '</strong>',
-                        'unit_from' => e($unitName ?: '-'),
+                        'unit_from' => $unitHtml,
+                        'style' => e($styleDisplay),
                         'warehouse_to' => $whDisplay,
                         'store_location' => $locDisplay,
                         'receipt_date' => $dateDisplay,

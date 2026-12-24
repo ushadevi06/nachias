@@ -6,6 +6,7 @@
                 <th style="width: 40px;">#</th>
                 <th>Job Card No.</th>
                 <th>Unit (From)</th>
+                <th>Style</th>
                 <th>Warehouse (To)</th>
                 <th>Store Location</th>
                 <th class="text-center">Receipt Date</th>
@@ -21,7 +22,7 @@
         </tbody>
         <tfoot class="table-light border-top" id="jobCardTrackingTfoot">
             <tr class="bg-light fw-bold">
-                <th colspan="6" class="text-end fw-bold">TOTAL</th>
+                <th colspan="7" class="text-end fw-bold">TOTAL</th>
                 <th class="text-end fw-bold text-dark" id="jcFootPlanQty">0</th>
                 <th class="text-end fw-bold text-primary" id="jcFootRecQty">0</th>
                 <th class="text-center fw-bold text-danger" id="jcFootPendQty">0</th>
@@ -223,6 +224,7 @@ window.initJobCardTrackingTable = function() {
             { data: 'index', name: 'index', className: 'text-center', orderable: false, searchable: false },
             { data: 'job_card_no', name: 'jc.job_card_no' },
             { data: 'unit_from', name: 'sp.name' },
+            { data: 'style', name: 'style', orderable: false, searchable: false },
             { data: 'warehouse_to', name: 'wh.warehouse_name', className: 'text-center' },
             { data: 'store_location', name: 'sl.store_location', className: 'text-center' },
             { data: 'receipt_date', name: 'pr.receipt_date', className: 'text-center' },
