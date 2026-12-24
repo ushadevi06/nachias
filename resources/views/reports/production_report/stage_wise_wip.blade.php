@@ -109,6 +109,12 @@ window.initStageWiseWipTable = function() {
     var stageText = $('#stage_wip_stage_select option:selected').text().trim() || 'CUTTING';
     $('#stageWipHeaderTitle').text('HO ' + stageText + ' SECTION OPENING STOCK & W.I.P REPORT');
 
+    // Destroy existing DataTable before rebuilding dynamic thead/tfoot columns
+    if ($.fn.DataTable.isDataTable('#stageWiseWipTable')) {
+        $('#stageWiseWipTable').DataTable().clear().destroy();
+        $('#stageWiseWipTbody').empty();
+    }
+
     var services = (window.allStageServices && window.allStageServices[stageId]) ? window.allStageServices[stageId] : null;
 
     if (services && services.length) {
@@ -143,6 +149,14 @@ window.initStageWiseWipTable = function() {
                     buildStageWipMatrix(meta.abstract_matrix);
                 }
                 initStageWipDataTable(meta.services, stageId);
+            },
+            error: function(xhr, status, error) {
+                $('#stageWiseWipTbody').html('<tr><td colspan="20" class="text-center py-4 text-danger fw-bold">Failed to load Stage WIP records (' + (xhr.status || status) + '). Please try again.</td></tr>');
+                if (typeof window.showReportLoading === 'function') {
+                    window.showReportLoading(false);
+                }
+                $('#report_loader').remove();
+                $('#reportTabsContent').css('opacity', '1');
             }
         });
     }
@@ -533,13 +547,22 @@ function initStageWipDataTable(services, stageId) {
         ],
         ajax: {
             url: "{{ url('production_reports/ajax/stage-wise-wip') }}",
-            type: 'GET',
+            type: 'POST',
             data: function(d) {
+                d._token = "{{ csrf_token() }}";
                 d.operation_stage_id = $('#stage_wip_stage_select').val() || stageId;
                 d.from_date = $('.start_date').val();
                 d.to_date = $('.end_date').val();
                 d.brand_id = $('select[name="brand_id"]').val();
                 d.unit_id = $('#unit_id_filter').val();
+            },
+            error: function(xhr, status, error) {
+                $('#stageWiseWipTbody').html('<tr><td colspan="' + columns.length + '" class="text-center py-4 text-danger fw-bold">Failed to load Stage WIP records (' + (xhr.status || status) + '). Please try again.</td></tr>');
+                if (typeof window.showReportLoading === 'function') {
+                    window.showReportLoading(false);
+                }
+                $('#report_loader').remove();
+                $('#reportTabsContent').css('opacity', '1');
             }
         },
         columns: columns,

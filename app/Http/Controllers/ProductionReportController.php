@@ -103,6 +103,7 @@ class ProductionReportController extends Controller
                         'processGroup',
                         'serviceProvider',
                         'operations.operationStage',
+                        'tasks.stage',
                         'tasks.assignments'
                     ])->where('grand_total_qty', '>', 0);
 
@@ -192,31 +193,44 @@ class ProductionReportController extends Controller
                         foreach ($stages as $stage) {
                             $stageId = $stage->id;
 
-                            $stageTasks = $jc->tasks->where('stage_id', $stageId);
-                            $assignments = $stageTasks->flatMap->assignments;
-
-                            $serviceCompletions = $assignments->groupBy('service_id')->map(function ($group) use ($openingDate, $closingDate) {
-                                return [
-                                    'opening' => $group->where('updated_at', '<', $openingDate)->sum('completed_qty'),
-                                    'period' => $group->where('updated_at', '>=', $openingDate . ' 00:00:00')->where('updated_at', '<=', $closingDate . ' 23:59:59')->sum('completed_qty'),
-                                ];
+                            $stageTasks = $jc->tasks->filter(function ($t) use ($stageId) {
+                                return $t->stage_id == $stageId || ($t->stage && $t->stage->operation_stage_id == $stageId);
                             });
-
-                            if ($serviceCompletions->isEmpty()) {
-                                $openingOutward = 0;
-                                $periodOutward = 0;
-                            } else {
-                                $openingOutward = $serviceCompletions->min('opening');
-                                $periodOutward = $serviceCompletions->min('period');
-                            }
 
                             $openingInward = $prevStageOpeningOutward;
                             $periodInward = $prevStagePeriodOutward;
 
-                            $openingWip = max(0, $openingInward - $openingOutward);
-                            $currentWip = $openingWip + $periodInward - $periodOutward;
+                            $allStageTasksCompleted = $stageTasks->isNotEmpty()
+                                && $stageTasks->every(function ($t) {
+                                    return strtolower(trim($t->status ?? '')) === 'completed';
+                                });
 
-                            if ($currentWip != 0 || $periodInward > 0 || $periodOutward > 0) {
+                            if ($allStageTasksCompleted) {
+                                $openingOutward = $openingInward;
+                                $periodOutward = $periodInward;
+                            } else {
+                                $assignments = $stageTasks->flatMap->assignments;
+
+                                $serviceCompletions = $assignments->groupBy('service_id')->map(function ($group) use ($openingDate, $closingDate) {
+                                    return [
+                                        'opening' => $group->where('updated_at', '<', $openingDate)->sum('completed_qty'),
+                                        'period' => $group->where('updated_at', '>=', $openingDate . ' 00:00:00')->where('updated_at', '<=', $closingDate . ' 23:59:59')->sum('completed_qty'),
+                                    ];
+                                });
+
+                                if ($serviceCompletions->isEmpty()) {
+                                    $openingOutward = 0;
+                                    $periodOutward = 0;
+                                } else {
+                                    $openingOutward = min($openingInward, $serviceCompletions->min('opening'));
+                                    $periodOutward = min($periodInward + max(0, $openingInward - $openingOutward), $serviceCompletions->min('period'));
+                                }
+                            }
+
+                            $openingWip = max(0, $openingInward - $openingOutward);
+                            $currentWip = max(0, $openingWip + $periodInward - $periodOutward);
+
+                            if ($currentWip > 0) {
                                 $rows[] = [
                                     'job_card_no' => '<strong>' . htmlspecialchars($jc->job_card_no ?? '') . '</strong>',
                                     'process' => htmlspecialchars($stage->operation_stage_name ?? 'N/A'),
