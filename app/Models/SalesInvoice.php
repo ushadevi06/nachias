@@ -222,7 +222,7 @@ class SalesInvoice extends Model
     {
         if (!empty($storeName)) {
             $name = strtoupper(trim($storeName));
-            if (str_contains($name, 'FABRIC') || str_contains($name, 'ACCESSORIES') || str_contains($name, 'SCRAP')) {
+            if (str_contains($name, 'FABRIC') || str_contains($name, 'ACCESSORIES') || str_contains($name, 'SCRAP') || str_contains($name, 'DHOTI')) {
                 return true;
             }
         }
@@ -243,7 +243,8 @@ class SalesInvoice extends Model
         return str_contains($name, 'FABRIC')
             || str_contains($name, 'ACCESSORIES')
             || str_contains($name, 'SCRAP')
-            || in_array($id, [1, 2]);
+            || str_contains($name, 'DHOTI')
+            || in_array($id, [1, 2, 16]);
     }
 
     public static function isScrapStore($storeIdOrModel, $storeName = null)

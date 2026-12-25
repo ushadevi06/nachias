@@ -158,7 +158,14 @@ class PurchaseReportController extends Controller
 
         if ($request->ajax() && $request->has('fetch_report')) {
             $html = [
+                'po-report' => view('reports.purchase_reports._po_supplier_wise', ['qtyLabel' => 'Qty'])->render(),
                 'stock-report' => view('reports.purchase_reports._stock_report', ['isFabric' => false, 'storeCategoryId' => 7, 'storeLabel' => 'Dhoties Store'])->render(),
+                'ageing-report' => view('reports.purchase_reports._ageing_report', ['isFabric' => false])->render(),
+                'cost-report' => view('reports.purchase_reports._cost_report')->render(),
+                'consumption-report' => view('reports.purchase_reports._accessories_consumption_report')->render(),
+                'minstock-report' => view('reports.purchase_reports._minstock_report', ['isFabric' => false])->render(),
+                'return-report' => view('reports.purchase_reports._return_report', ['isFabric' => false])->render(),
+                'performance-report' => view('reports.purchase_reports._supplier_performance')->render(),
             ];
 
             return response()->json($html);
@@ -380,9 +387,10 @@ class PurchaseReportController extends Controller
         return $this->buildSupplierPerformanceData($suppliers, $request);
     }
 
-    private function getAccessoriesSupplierPerformanceData(Request $request)
+    private function getAccessoriesSupplierPerformanceData(Request $request, int $storeCategoryId = 2)
     {
-        $query = Supplier::with(['purchaseOrders', 'debitNotes', 'storeType'])->where('status', 'Active')->whereHas('storeType', function($q) { $q->where('id', 2); }); 
+        $storeTypeId = ($storeCategoryId === 7) ? 16 : $storeCategoryId;
+        $query = Supplier::with(['purchaseOrders', 'debitNotes', 'storeType'])->where('status', 'Active')->whereHas('storeType', function($q) use ($storeTypeId) { $q->where('id', $storeTypeId); }); 
         if ($request->supplier_id) {
             $query->where('id', $request->supplier_id);
         }
@@ -390,11 +398,11 @@ class PurchaseReportController extends Controller
         return $this->buildSupplierPerformanceData($suppliers, $request);
     }
 
-    private function getAverageCostData(Request $request)
+    private function getAverageCostData(Request $request, int $storeCategoryId = 2)
     {
         $query = \App\Models\PurchaseInvoiceItem::with(['rawMaterial', 'purchaseInvoice.supplier'])
-            ->whereHas('rawMaterial', function($q) {
-                $q->where('store_category_id', 2);
+            ->whereHas('rawMaterial', function($q) use ($storeCategoryId) {
+                $q->where('store_category_id', $storeCategoryId);
             });
 
         if ($request->from_date) {
@@ -413,11 +421,7 @@ class PurchaseReportController extends Controller
             });
         }
         if ($request->brand_id) {
-            if ($storeCategoryId == 1 && $isStockReport) {
-                $query->whereIn('brand_id', $this->getMergedStockBrandIds((int) $request->brand_id));
-            } else {
-                $query->where('brand_id', $request->brand_id);
-            }
+            $query->where('brand_id', $request->brand_id);
         }
 
         if ($request->style_id) {
@@ -564,11 +568,7 @@ class PurchaseReportController extends Controller
         }
 
         if ($request->brand_id) {
-            if ($storeCategoryId == 1 && $isStockReport) {
-                $query->whereIn('brand_id', $this->getMergedStockBrandIds((int) $request->brand_id));
-            } else {
-                $query->where('brand_id', $request->brand_id);
-            }
+            $query->where('brand_id', $request->brand_id);
         }
 
         if ($request->style_id) {
@@ -1382,7 +1382,7 @@ class PurchaseReportController extends Controller
     /**
      * Fetch accessories average consumption and Cost/Pc per job card using bulk queries.
      */
-    private function getAccessoriesConsumptionData(Request $request)
+    private function getAccessoriesConsumptionData(Request $request, int $storeCategoryId = 2)
     {
         $query = DB::table('job_card_entries as jce')
             ->leftJoin('brands as b', 'jce.brand_id', '=', 'b.id')
@@ -1445,17 +1445,24 @@ class PurchaseReportController extends Controller
             ->leftJoin('stock_entry_items as sei', 'jcii.stock_entry_item_id', '=', 'sei.id')
             ->whereIn('jcii.job_card_entry_id', $jcIds)
             ->whereNull('jcii.deleted_at')
-            ->where(function ($q) {
-                $q->where('rm.store_category_id', '!=', 1)
-                  ->orWhere('sei.store_category_id', '!=', 1);
-            })
-            ->where(function ($q) {
-                $q->whereNull('rm.store_category_id')
-                  ->orWhere('rm.store_category_id', '!=', 1);
-            })
-            ->where(function ($q) {
-                $q->whereNull('sei.store_category_id')
-                  ->orWhere('sei.store_category_id', '!=', 1);
+            ->when($storeCategoryId === 7, function ($query) {
+                $query->where(function ($q) {
+                    $q->where('rm.store_category_id', 7)
+                      ->orWhere('sei.store_category_id', 7);
+                });
+            }, function ($query) {
+                $query->where(function ($q) {
+                    $q->where('rm.store_category_id', '!=', 1)
+                      ->orWhere('sei.store_category_id', '!=', 1);
+                })
+                ->where(function ($q) {
+                    $q->whereNull('rm.store_category_id')
+                      ->orWhere('rm.store_category_id', '!=', 1);
+                })
+                ->where(function ($q) {
+                    $q->whereNull('sei.store_category_id')
+                      ->orWhere('sei.store_category_id', '!=', 1);
+                });
             })
             ->select(
                 'jcii.job_card_entry_id',
@@ -1658,11 +1665,7 @@ class PurchaseReportController extends Controller
             });
 
         if ($request->brand_id) {
-            if ($storeCategoryId == 1 && $isStockReport) {
-                $query->whereIn('brand_id', $this->getMergedStockBrandIds((int) $request->brand_id));
-            } else {
-                $query->where('brand_id', $request->brand_id);
-            }
+            $query->where('brand_id', $request->brand_id);
         }
 
         if ($request->style_id) {
@@ -1802,7 +1805,8 @@ class PurchaseReportController extends Controller
                 return $this->getStockReportDrilldownData($request, $storeCategoryId);
 
             case 'po-report':
-                $baseQuery = PurchaseOrder::where('store_type_id', $storeCategoryId);
+                $poStoreTypeId = ($storeCategoryId == 7) ? 16 : $storeCategoryId;
+                $baseQuery = PurchaseOrder::where('store_type_id', $poStoreTypeId);
                 if ($request->from_date) {
                     $baseQuery->whereDate('po_date', '>=', date('Y-m-d', strtotime($request->from_date)));
                 }
@@ -2375,7 +2379,7 @@ class PurchaseReportController extends Controller
 
             case 'consumption-report':
                 if (!$isFabric) {
-                    $consumptionData = $this->getAccessoriesConsumptionData($request);
+                    $consumptionData = $this->getAccessoriesConsumptionData($request, (int) $storeCategoryId);
                     $totalRecords = count($consumptionData);
 
                     if (!empty($search)) {
@@ -2725,7 +2729,7 @@ class PurchaseReportController extends Controller
             case 'performance-report':
                 $performanceData = $isFabric 
                     ? $this->getFabricSupplierPerformanceData($request) 
-                    : $this->getAccessoriesSupplierPerformanceData($request);
+                    : $this->getAccessoriesSupplierPerformanceData($request, (int) $storeCategoryId);
                 $totalRecords = count($performanceData);
 
                 if (!empty($search)) {
@@ -2765,6 +2769,9 @@ class PurchaseReportController extends Controller
 
                 $totals = [
                     'po_count' => number_format($totPoCount),
+                    'total_po_value' => '₹ ' . number_format($totPoValue, 2),
+                    'dn_count' => number_format($totDnCount),
+                    'return_rate' => number_format($overallReturnRate, 2) . '%',
                     'order_summary' => number_format($totOrderedQty, 2) . ' / ₹ ' . number_format($totPoValue, 2),
                     'received_summary' => number_format($totReceivedQty, 2) . ' / ₹ ' . number_format($totReceivedValue, 2),
                     'delivery_perf' => $overallOnTimeRate,
@@ -2825,9 +2832,14 @@ class PurchaseReportController extends Controller
                     $kpiHtml = '<span class="badge ' . $kpiBadgeClass . '">Grade ' . $row['kpi_grade'] . ' (' . $row['kpi_score'] . '%)</span>'
                         . '<div class="small text-muted mt-1">' . $row['kpi_label'] . '</div>';
 
+                    $returnBadgeClass = $returnRateVal > 20 ? 'bg-label-danger' : ($returnRateVal > 5 ? 'bg-label-warning' : 'bg-label-success');
                     $data[] = [
                         'DT_RowIndex' => $count++,
                         'supplier_name' => '<span class="fw-semibold">' . e($row['supplier_name']) . '</span>',
+                        'po_count' => number_format($row['po_count']),
+                        'total_po_value' => '₹ ' . number_format($row['total_po_value'], 2),
+                        'dn_count' => number_format($row['dn_count']),
+                        'return_rate' => '<span class="badge ' . $returnBadgeClass . '">' . $row['return_rate'] . '%</span>',
                         'order_summary' => $orderSummaryHtml,
                         'received_summary' => $receivedSummaryHtml,
                         'delivery_perf' => $deliveryHtml,
@@ -2961,7 +2973,7 @@ class PurchaseReportController extends Controller
                 return $this->getBrandwisePoDrilldownData($request);
 
             case 'cost-report':
-                $costData = $this->getAverageCostData($request);
+                $costData = $this->getAverageCostData($request, (int) $storeCategoryId);
                 $totalRecords = count($costData);
 
                 if (!empty($search)) {

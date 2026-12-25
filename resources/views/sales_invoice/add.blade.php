@@ -4487,7 +4487,7 @@
             let storeText = window.getSelectedStoreText();
 
             let isRM = ($('input[name="store_category_group"]:checked').val() === 'rm')
-                || (storeText.includes('FABRIC') || storeText.includes('ACCESSORIES') || storeText.includes('SCRAP') || storeIds.includes('1') || storeIds.includes('2'));
+                || (storeText.includes('FABRIC') || storeText.includes('ACCESSORIES') || storeText.includes('SCRAP') || storeText.includes('DHOTI') || storeIds.includes('1') || storeIds.includes('2') || storeIds.includes('16'));
             if (isRM) {
                 if (!invDate) {
                     $('#inv_no').val('');
@@ -4624,7 +4624,7 @@
             let storeIds = Array.isArray(storeIdsInput) ? storeIdsInput : window.getSelectedStoreIds();
             let storeText = window.getSelectedStoreText();
             let isAllowed = ($('input[name="store_category_group"]:checked').val() === 'rm')
-                || (storeText.includes('FABRIC') || storeText.includes('ACCESSORIES') || storeText.includes('SCRAP') || storeIds.includes('1') || storeIds.includes('2'));
+                || (storeText.includes('FABRIC') || storeText.includes('ACCESSORIES') || storeText.includes('SCRAP') || storeText.includes('DHOTI') || storeIds.includes('1') || storeIds.includes('2') || storeIds.includes('16'));
             if (!storeIds.length || !isAllowed) {
                 window.availableStoreStockItems = [];
                 return;
@@ -4749,7 +4749,7 @@
             let storeIds = window.getSelectedStoreIds();
             let storeText = window.getSelectedStoreText();
             let activeGroup = $('input[name="store_category_group"]:checked').val();
-            let isRM = (activeGroup === 'rm') || (storeText.includes('FABRIC') || storeText.includes('ACCESSORIES') || storeText.includes('SCRAP') || storeIds.includes('1') || storeIds.includes('2'));
+            let isRM = (activeGroup === 'rm') || (storeText.includes('FABRIC') || storeText.includes('ACCESSORIES') || storeText.includes('SCRAP') || storeText.includes('DHOTI') || storeIds.includes('1') || storeIds.includes('2') || storeIds.includes('16'));
             let isOnlyScrap = (storeIds.length === 1 && (storeText.includes('SCRAP') || storeIds.includes('15')));
             let isFabric = storeText.includes('FABRIC') || storeIds.includes('1');
 
@@ -4842,7 +4842,7 @@
             $('#primary_store_id').val(storeIds[0] || '');
             let storeText = window.getSelectedStoreText();
             let isRM = ($('input[name="store_category_group"]:checked').val() === 'rm')
-                || (storeText.includes('FABRIC') || storeText.includes('ACCESSORIES') || storeText.includes('SCRAP') || storeIds.includes('1') || storeIds.includes('2'));
+                || (storeText.includes('FABRIC') || storeText.includes('ACCESSORIES') || storeText.includes('SCRAP') || storeText.includes('DHOTI') || storeIds.includes('1') || storeIds.includes('2') || storeIds.includes('16'));
 
             // Only clear items when switching between Finished Goods and Raw Material / Scrap groups
             if (isRM !== previousStoreIsRM) {

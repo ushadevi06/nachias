@@ -446,12 +446,12 @@ class SalesInvoiceController extends Controller
         }
 
         $customers = Customer::select('id', 'name', 'code')->orderBy('name')->get();
-        $storeNames = ['FINISHED GOODS', 'SINGLE STORE (ASSORTED)', 'FABRIC', 'ACCESSORIES', 'DAMAGE GOODS STORE', 'SCRAP STORE'];
+        $storeNames = ['FINISHED GOODS', 'SINGLE STORE (ASSORTED)', 'FABRIC', 'ACCESSORIES', 'DAMAGE GOODS STORE', 'SCRAP STORE', 'DHOTIES STORE'];
         $stores = StoreType::active()
             ->where(function ($q) use ($storeNames) {
                 $q->whereIn(DB::raw('UPPER(TRIM(store_type_name))'), $storeNames)
                   ->orWhere('store_type_name', 'like', '%DAMAGE%GOOD%')
-                  ->orWhereIn('id', [1, 2, 3, 6, 12, 15]);
+                  ->orWhereIn('id', [1, 2, 3, 6, 12, 15, 16]);
             })
             ->orderByRaw("CASE 
                 WHEN UPPER(store_type_name) LIKE '%FINISHED GOODS%' THEN 1
@@ -460,7 +460,8 @@ class SalesInvoiceController extends Controller
                 WHEN UPPER(store_type_name) LIKE '%ACCESSORIES%' THEN 4
                 WHEN UPPER(store_type_name) LIKE '%DAMAGE%' THEN 5
                 WHEN UPPER(store_type_name) LIKE '%SCRAP%' THEN 6
-                ELSE 7 END")
+                WHEN UPPER(store_type_name) LIKE '%DHOTI%' THEN 7
+                ELSE 8 END")
             ->get();
         return view('sales_invoice.view', compact('customers', 'stores'));
     }
@@ -516,6 +517,7 @@ class SalesInvoiceController extends Controller
 
         $rmStoreIds = [];
         $hasScrapStore = false;
+        $hasDhotiStore = false;
         $hasFabricStore = false;
         $storeModels = StoreType::whereIn('id', $storeIds)->get()->keyBy('id');
         foreach ($storeIds as $sid) {
@@ -524,6 +526,9 @@ class SalesInvoiceController extends Controller
                 $rmStoreIds[] = $sid;
                 if (SalesInvoice::isScrapStore($sModel, $storeName)) {
                     $hasScrapStore = true;
+                }
+                if ($sid === 16 || ($sModel instanceof StoreType && str_contains(strtoupper($sModel->store_type_name ?? ''), 'DHOTI'))) {
+                    $hasDhotiStore = true;
                 }
                 if ($sid === 1 || ($sModel instanceof StoreType && str_contains(strtoupper($sModel->store_type_name ?? ''), 'FABRIC'))) {
                     $hasFabricStore = true;
@@ -546,7 +551,7 @@ class SalesInvoiceController extends Controller
             ->whereNull('sei.deleted_at')
             ->whereNull('se.deleted_at')
             ->where('sei.stock_type', 'raw_material')
-            ->where(function($q) use ($rmStoreIds, $hasScrapStore) {
+            ->where(function($q) use ($rmStoreIds, $hasScrapStore, $hasDhotiStore) {
                 $q->whereIn('sei.store_type_id', $rmStoreIds)
                   ->orWhereIn('se.store_type_id', $rmStoreIds)
                   ->orWhereIn('sei.store_category_id', $rmStoreIds)
@@ -559,6 +564,13 @@ class SalesInvoiceController extends Controller
                       ->orWhere(function($q2) {
                           $q2->whereNull('sei.store_type_id')
                              ->where('rm.store_category_id', 6);
+                      });
+                }
+                if ($hasDhotiStore) {
+                    $q->orWhere('sei.store_category_id', 7)
+                      ->orWhere(function($q2) {
+                          $q2->whereNull('sei.store_type_id')
+                             ->where('rm.store_category_id', 7);
                       });
                 }
             })
@@ -1294,12 +1306,12 @@ class SalesInvoiceController extends Controller
         $customers = [];
         $brandCategories = BrandCategory::active()->get();
         $uoms = Uom::active()->get();
-        $storeNames = ['FINISHED GOODS', 'SINGLE STORE (ASSORTED)', 'FABRIC', 'ACCESSORIES', 'DAMAGE GOODS STORE', 'SCRAP STORE'];
+        $storeNames = ['FINISHED GOODS', 'SINGLE STORE (ASSORTED)', 'FABRIC', 'ACCESSORIES', 'DAMAGE GOODS STORE', 'SCRAP STORE', 'DHOTIES STORE'];
         $stores = StoreType::active()
             ->where(function ($q) use ($storeNames, $invoice) {
                 $q->whereIn(DB::raw('UPPER(TRIM(store_type_name))'), $storeNames)
                   ->orWhere('store_type_name', 'like', '%DAMAGE%GOOD%')
-                  ->orWhereIn('id', [1, 2, 3, 6, 12, 15]);
+                  ->orWhereIn('id', [1, 2, 3, 6, 12, 15, 16]);
                 if ($invoice && $invoice->store_id) {
                     $q->orWhere('id', (int)$invoice->store_id);
                 }
@@ -1311,7 +1323,8 @@ class SalesInvoiceController extends Controller
                 WHEN UPPER(store_type_name) LIKE '%ACCESSORIES%' THEN 4
                 WHEN UPPER(store_type_name) LIKE '%DAMAGE%' THEN 5
                 WHEN UPPER(store_type_name) LIKE '%SCRAP%' THEN 6
-                ELSE 7 END")
+                WHEN UPPER(store_type_name) LIKE '%DHOTI%' THEN 7
+                ELSE 8 END")
             ->get();
         $sales_agent = SalesAgent::where('status', 'Active')->orderBy('id', 'desc')->get();
 
