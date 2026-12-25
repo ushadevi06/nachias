@@ -1701,10 +1701,8 @@
 
                 // Column & PDF-checkbox visibility based on Store Type
                 if (isMaintenance) {
-                    $('.th-brand, .td-brand, .th-fabric-width, .td-fabric-width, .th-style, .td-style, .th-color, .td-color').addClass('d-none');
-                    $('.th-fabric-type, .td-fabric-type').removeClass('d-none');
-                    $('.show-field-brand, .show-field-style, .show-field-fabric_width, .show-field-color').addClass('d-none').find('input[type="checkbox"]').prop('checked', false);
-                    $('.show-field-fabric_type').removeClass('d-none').find('input[type="checkbox"]').prop('checked', true);
+                    $('.th-brand, .td-brand, .th-fabric-width, .td-fabric-width, .th-style, .td-style, .th-fabric-type, .td-fabric-type, .th-color, .td-color').addClass('d-none');
+                    $('.show-field-brand, .show-field-style, .show-field-fabric_width, .show-field-fabric_type, .show-field-color').addClass('d-none').find('input[type="checkbox"]').prop('checked', false);
                 } else if (isAccessories) {
                     $('.th-brand, .td-brand').removeClass('d-none');
                     $('.th-fabric-width, .td-fabric-width, .th-style, .td-style, .th-fabric-type, .td-fabric-type, .th-color, .td-color').addClass('d-none');

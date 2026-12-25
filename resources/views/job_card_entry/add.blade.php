@@ -163,12 +163,15 @@
                                             }
 
                                             $stockEntries = StockEntry::with('stockEntryItems.rawMaterial', 'stockEntryItems.uom')->whereIn('id', array_unique($seIds))->get();
+                                            $allSeiIds = $stockEntries->flatMap(fn($se) => $se->stockEntryItems->pluck('id'))->all();
+                                            $priorShortages = \App\Services\FabricStockAdjustmentService::getPriorShortagesByStockItemIds($allSeiIds);
 
                                             foreach ($stockEntries as $se) {
                                                 if (!isset($filters[$se->id])) {
                                                     $names = [];
                                                     $qtys = [];
                                                     $artNos = [];
+                                                    $addedIssuedForArt = [];
                                                     foreach ($se->stockEntryItems as $item) {
                                                         if ($item->art_no && !in_array($item->art_no, $artNos)) {
                                                             $artNos[] = $item->art_no;
@@ -186,8 +189,13 @@
                                                             $names[] = $name;
                                                         }
                                                         $uom = $item->uom->uom_code ?? '';
-                                                        $alreadyIssued = (float) ($issuedQtys[$item->art_no ?? ''] ?? 0);
-                                                        $netQty = min((float) $item->qty_in, ($item->qty_in - ($item->qty_out ?? 0) + $alreadyIssued));
+                                                        $shortage = (float) ($priorShortages[$item->id] ?? 0.0);
+                                                        $netQty = max(0, (float) $item->qty_in - (float) ($item->qty_out ?? 0) - $shortage);
+                                                        $artKey = $item->art_no ?? '';
+                                                        if ($artKey !== '' && !isset($addedIssuedForArt[$artKey])) {
+                                                            $netQty += (float) ($issuedQtys[$artKey] ?? 0);
+                                                            $addedIssuedForArt[$artKey] = true;
+                                                        }
 
                                                         if (!isset($qtys[$uom])) {
                                                             $qtys[$uom] = 0;
@@ -214,6 +222,7 @@
                                                         $artNo = '';
                                                         $uom = '';
                                                         $netQty = 0;
+                                                        $addedIssuedForArt = [];
                                                         foreach ($se->stockEntryItems as $item) {
                                                             $match = false;
                                                             if ($f['type'] === 'rm' && $item->raw_material_id == $f['val']) {
@@ -234,8 +243,13 @@
 
                                                             if ($match) {
                                                                 $uom = $item->uom->uom_code ?? '';
-                                                                $alreadyIssued = (float) ($issuedQtys[$item->art_no ?? ''] ?? 0);
-                                                                $netQty += min((float) $item->qty_in, ($item->qty_in - ($item->qty_out ?? 0) + $alreadyIssued));
+                                                                $shortage = (float) ($priorShortages[$item->id] ?? 0.0);
+                                                                $netQty += max(0, (float) $item->qty_in - (float) ($item->qty_out ?? 0) - $shortage);
+                                                                $artKey = $item->art_no ?? '';
+                                                                if ($artKey !== '' && !isset($addedIssuedForArt[$artKey])) {
+                                                                    $netQty += (float) ($issuedQtys[$artKey] ?? 0);
+                                                                    $addedIssuedForArt[$artKey] = true;
+                                                                }
                                                             }
                                                         }
                                                         $initialEntries[] = [

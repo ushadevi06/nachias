@@ -255,6 +255,7 @@
             $showBrand = false;
             $showStyle = false;
             $showFabricWidth = false;
+            $showFabricType = false;
             $showColor = false;
         } elseif ($pdfStoreTypeId === 2) {
             $showStyle = false;
