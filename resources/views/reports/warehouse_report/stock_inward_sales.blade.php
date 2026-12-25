@@ -6,7 +6,7 @@
 </div>
 
 <div class="card-datatable table-responsive">
-    <table class="datatables-products table table-hover" id="stockInwardSalesTable">
+    <table class="table table-hover" id="stockInwardSalesTable">
         <thead class="table-light" id="stockInwardSalesThead">
             <tr>
                 <th>Brand</th>
@@ -46,8 +46,12 @@ var isStockInwardSalesRoot = true;
 var stockInwardSalesXhr = null;
 
 function destroyStockInwardSalesDataTable() {
-    if ($.fn.DataTable.isDataTable('#stockInwardSalesTable')) {
-        $('#stockInwardSalesTable').DataTable().clear().destroy();
+    if ($.fn && $.fn.DataTable && $.fn.DataTable.isDataTable('#stockInwardSalesTable')) {
+        try {
+            $('#stockInwardSalesTable').DataTable().clear().destroy();
+        } catch (e) {
+            $('#stockInwardSalesTable').removeClass('dataTable');
+        }
     }
 }
 
@@ -477,7 +481,9 @@ function initStockInwardSalesTable() {
     window.initStockInwardSalesTable();
 }
 
-if ($('#stock-inward-sales').hasClass('active')) {
-    window.initStockInwardSalesTable();
-}
+$(function() {
+    if ($('#stock-inward-sales').hasClass('active')) {
+        window.initStockInwardSalesTable();
+    }
+});
 </script>
