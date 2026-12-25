@@ -92,6 +92,16 @@ class GrnEntryController extends Controller
             }
 
             $grnEntries = $query->with(['purchaseInvoice.purchaseOrder', 'supplier', 'grnEntryItems', 'createdBy'])->get();
+            $grnIds = $grnEntries->pluck('id')->all();
+            $grnIdsWithStock = [];
+            if (!empty($grnIds)) {
+                $directStockGrnIds = \App\Models\StockEntry::whereIn('grn_entry_id', $grnIds)->pluck('grn_entry_id')->all();
+                $itemStockGrnIds = \App\Models\StockEntryItem::whereHas('grnEntryItem', function ($q) use ($grnIds) {
+                    $q->whereIn('grn_entry_id', $grnIds);
+                })->with('grnEntryItem:id,grn_entry_id')->get()->pluck('grnEntryItem.grn_entry_id')->filter()->all();
+                $grnIdsWithStock = array_unique(array_merge($directStockGrnIds, $itemStockGrnIds));
+            }
+
             $data = [];
             $count = $start + 1;
 
@@ -126,6 +136,10 @@ class GrnEntryController extends Controller
                 }
                 if (auth()->id() == 1 || auth()->user()->can('edit grn-entry')) {
                     $action .= '<a href="' . url('grn_entries/add/' . $grn->id) . '" class="btn btn-edit"><i class="icon-base ri ri-edit-box-line"></i></a>';
+                }
+                $isLockedStatus = in_array($grn->status, ['Received', 'Invoiced', 'Closed'], true);
+                if ((auth()->id() == 1 || auth()->user()->can('delete grn-entry')) && !in_array($grn->id, $grnIdsWithStock) && !$isLockedStatus) {
+                    $action .= '<button type="button" class="btn btn-delete" onclick="openDeleteGrnModal(\'' . url('grn_entries/delete/' . $grn->id) . '\')" title="Delete"><i class="icon-base ri ri-delete-bin-line"></i></button>';
                 }
                 $action .= '</div>';
 
@@ -213,6 +227,12 @@ class GrnEntryController extends Controller
             ];
 
             $request->validate($headerRules, $messages);
+
+            if ($id && $grn && in_array($grn->status, ['Received', 'Invoiced', 'Closed'], true) && in_array($request->status, ['Draft', 'Partially Received', 'Cancelled'], true)) {
+                return back()->withInput()->withErrors([
+                    'status' => "Once a GRN Entry is {$grn->status}, its status cannot be reverted to {$request->status}.",
+                ]);
+            }
 
             $selectedItems = collect($request->items)->filter(function ($item) {
                 return ($item['row_selected'] ?? 0) == 1;
@@ -533,20 +553,89 @@ class GrnEntryController extends Controller
         return view('grn_entry.view_details', compact('grn'));
     }
 
-    public function destroy($id)
+    public function destroy(Request $request, $id)
     {
         if (auth()->id() != 1 && !auth()->user()->can('delete grn-entry')) {
+            if ($request->ajax()) {
+                return response()->json(['success' => false, 'message' => 'Unauthorized action.'], 403);
+            }
             return unauthorizedRedirect();
         }
-        $grn = GrnEntry::findOrFail($id);
-        $oldData = $grn->toArray();
-        $grn->grnEntryItems()->each(function ($item) {
-            $item->variants()->delete();
-            $item->delete();
-        });
-        $grn->delete();
-        addLog('delete', 'GRN Entry', 'grn_entries', $id, $oldData, null);
 
+        $grn = GrnEntry::with(['grnEntryItems', 'purchaseInvoice'])->findOrFail($id);
+
+        $deleteReason = trim((string) $request->input('delete_reason', ''));
+        if ($deleteReason === '') {
+            $msg = 'Please provide a reason for deleting this GRN Entry.';
+            if ($request->ajax()) {
+                return response()->json(['success' => false, 'message' => $msg], 422);
+            }
+            return redirect('grn_entries')->with('error', $msg);
+        }
+
+        if (in_array($grn->status, ['Received', 'Invoiced', 'Closed'], true)) {
+            $msg = 'Cannot delete this GRN Entry because its status is already ' . $grn->status . '.';
+            if ($request->ajax()) {
+                return response()->json(['success' => false, 'message' => $msg], 422);
+            }
+            return redirect('grn_entries')->with('error', $msg);
+        }
+
+        $hasStockEntry = \App\Models\StockEntry::where('grn_entry_id', $grn->id)->exists()
+            || \App\Models\StockEntryItem::whereIn('grn_entry_item_id', $grn->grnEntryItems->pluck('id')->all())->exists();
+
+        if ($hasStockEntry) {
+            $msg = 'Cannot delete this GRN Entry because a Stock Entry has already been created for it.';
+            if ($request->ajax()) {
+                return response()->json(['success' => false, 'message' => $msg], 422);
+            }
+            return redirect('grn_entries')->with('error', $msg);
+        }
+
+        $oldData = $grn->toArray();
+
+        DB::beginTransaction();
+        try {
+            $grn->grnEntryItems()->each(function ($item) {
+                $item->variants()->delete();
+                $item->delete();
+            });
+            $grn->delete();
+
+            if ($grn->purchaseInvoice && $grn->purchaseInvoice->purchase_order_id) {
+                $po = PurchaseOrder::with('items')->find($grn->purchaseInvoice->purchase_order_id);
+                if ($po && $po->status === 'Received') {
+                    $isFullyReceived = true;
+                    foreach ($po->items as $poItem) {
+                        $totalReceived = GrnEntryItem::whereHas('purchaseInvoiceItem', function ($q) use ($poItem) {
+                            $q->where('purchase_order_item_id', $poItem->id);
+                        })->sum('qty_received');
+                        if ($totalReceived < $poItem->quantity) {
+                            $isFullyReceived = false;
+                            break;
+                        }
+                    }
+                    if (!$isFullyReceived) {
+                        $po->update(['status' => 'Approved']);
+                        addLog('update', 'Purchase Order Status (Auto Revert)', 'purchase_orders', $po->id, ['status' => 'Received'], ['status' => 'Approved']);
+                    }
+                }
+            }
+
+            DB::commit();
+        } catch (\Exception $e) {
+            DB::rollBack();
+            if ($request->ajax()) {
+                return response()->json(['success' => false, 'message' => 'Failed to delete GRN Entry: ' . $e->getMessage()], 500);
+            }
+            return redirect('grn_entries')->with('error', 'Failed to delete GRN Entry: ' . $e->getMessage());
+        }
+
+        addLog('delete', 'GRN Entry', 'grn_entries', $id, $oldData, null, 'Delete Reason: ' . $deleteReason);
+
+        if ($request->ajax()) {
+            return response()->json(['success' => true, 'message' => 'GRN Entry deleted successfully']);
+        }
         return redirect('grn_entries')->with('success', 'GRN Entry deleted successfully');
     }
 

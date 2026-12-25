@@ -71,6 +71,27 @@
         </div>
     </div>
 </div>
+
+<!-- Delete Reason Modal -->
+<div class="modal fade" id="deleteGrnModal" tabindex="-1" aria-labelledby="deleteGrnModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="deleteGrnModalLabel">Delete GRN Entry</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <p class="mb-2">Please enter a reason for deleting this GRN entry:</p>
+                <textarea id="grn_delete_reason" class="form-control" rows="3" maxlength="500" placeholder="e.g., Wrong brand entered in PO Invoice"></textarea>
+                <div id="grn_delete_reason_error" class="text-danger small mt-1 d-none">Delete reason is required.</div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn btn-danger" id="confirmGrnDeleteBtn">Delete</button>
+            </div>
+        </div>
+    </div>
+</div>
 @endsection
 
 @section('scripts')
@@ -129,16 +150,62 @@
         });
     });
 
-    function delete_data(url) {
-        if (confirm('Are you sure you want to delete this GRN entry?')) {
-            $.post(url, {
-                _token: "{{ csrf_token() }}",
-            }, function(res) {
-                if (res.success) {
-                    $('#grn-table').DataTable().ajax.reload();
-                }
-            });
-        }
+    let pendingDeleteGrnUrl = null;
+
+    function openDeleteGrnModal(url) {
+        pendingDeleteGrnUrl = url;
+        $('#grn_delete_reason').val('').removeClass('is-invalid');
+        $('#grn_delete_reason_error').addClass('d-none');
+        $('#deleteGrnModal').modal('show');
     }
+
+    $('#confirmGrnDeleteBtn').on('click', function() {
+        let reason = ($('#grn_delete_reason').val() || '').trim();
+        if (!reason) {
+            $('#grn_delete_reason').addClass('is-invalid');
+            $('#grn_delete_reason_error').removeClass('d-none');
+            return;
+        }
+        let $btn = $(this).prop('disabled', true);
+        $.ajax({
+            url: pendingDeleteGrnUrl,
+            type: 'POST',
+            data: {
+                _token: "{{ csrf_token() }}",
+                _method: 'DELETE',
+                delete_reason: reason
+            },
+            success: function(res) {
+                $('#deleteGrnModal').modal('hide');
+                if (res.success) {
+                    $('#grn-table').DataTable().ajax.reload(null, false);
+                    Swal.fire({
+                        icon: 'success',
+                        title: 'Deleted!',
+                        text: res.message || 'GRN Entry deleted successfully',
+                        timer: 2000,
+                        showConfirmButton: false
+                    });
+                } else {
+                    Swal.fire({
+                        icon: 'error',
+                        title: 'Error',
+                        text: res.message || 'Unable to delete GRN entry.'
+                    });
+                }
+            },
+            error: function(xhr) {
+                let msg = (xhr.responseJSON && xhr.responseJSON.message) ? xhr.responseJSON.message : 'Unable to delete GRN entry.';
+                Swal.fire({
+                    icon: 'error',
+                    title: 'Error',
+                    text: msg
+                });
+            },
+            complete: function() {
+                $btn.prop('disabled', false);
+            }
+        });
+    });
 </script>
 @endsection

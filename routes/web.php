@@ -523,7 +523,7 @@ Route::middleware(['auth.admin', 'auth.session', 'role.active', 'employee.active
     /* Grn Entry */
     Route::get('grn_entries', [GrnEntryController::class, 'index']);
     Route::match(['get', 'post'], 'grn_entries/add/{id?}', [GrnEntryController::class, 'add']);
-    Route::delete('grn_entries/delete/{id}', [GrnEntryController::class, 'destroy']);
+    Route::match(['delete', 'post'], 'grn_entries/delete/{id}', [GrnEntryController::class, 'destroy']);
     Route::post('grn_entries/status/{id}', [GrnEntryController::class, 'updateStatus']);
     Route::get('grn_entries/get-invoice-details/{id}', [GrnEntryController::class, 'getInvoiceDetails']);
     Route::get('grn_entries/view/{id}', [GrnEntryController::class, 'view']);

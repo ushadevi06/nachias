@@ -66,14 +66,18 @@
                                             @enderror
                                         </div>
                                         <div class="col-md-6 col-xl-4">
+                                            @php
+                                                $currentGrnStatus = $grn->status ?? 'Draft';
+                                                $isPostReceived = $grn && in_array($currentGrnStatus, ['Received', 'Invoiced', 'Closed'], true);
+                                            @endphp
                                             <div class="form-floating form-floating-outline">
                                                 <select name="status" id="status" class="select2 form-select @error('status') is-invalid @enderror" data-placeholder="Select Status">
                                                     <option value="">Select Status</option>
-                                                    <option value="Draft" {{ old('status', $grn->status ?? 'Draft') == 'Draft' ? 'selected' : '' }}>Draft</option>
-                                                    <option value="Received" {{ old('status', $grn->status ?? 'Draft') == 'Received' ? 'selected' : '' }}>Received</option>
-                                                    <option value="Partially Received" {{ old('status', $grn->status ?? 'Draft') == 'Partially Received' ? 'selected' : '' }}>Partially Received</option>
-                                                    <option value="Invoiced" {{ old('status', $grn->status ?? 'Draft') == 'Invoiced' ? 'selected' : '' }}>Invoiced</option>
-                                                    <option value="Cancelled" {{ old('status', $grn->status ?? 'Draft') == 'Cancelled' ? 'selected' : '' }}>Cancelled</option>
+                                                    <option value="Draft" {{ old('status', $currentGrnStatus) == 'Draft' ? 'selected' : '' }} {{ $isPostReceived ? 'disabled' : '' }}>Draft</option>
+                                                    <option value="Received" {{ old('status', $currentGrnStatus) == 'Received' ? 'selected' : '' }}>Received</option>
+                                                    <option value="Partially Received" {{ old('status', $currentGrnStatus) == 'Partially Received' ? 'selected' : '' }} {{ $isPostReceived ? 'disabled' : '' }}>Partially Received</option>
+                                                    <option value="Invoiced" {{ old('status', $currentGrnStatus) == 'Invoiced' ? 'selected' : '' }}>Invoiced</option>
+                                                    <option value="Cancelled" {{ old('status', $currentGrnStatus) == 'Cancelled' ? 'selected' : '' }} {{ $isPostReceived ? 'disabled' : '' }}>Cancelled</option>
                                                 </select>
                                                 <label>Status *</label>
                                             </div>
