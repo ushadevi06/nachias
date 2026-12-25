@@ -433,7 +433,6 @@ window.printStockInwardSalesReport = function() {
         + '</style></head><body>'
         + '<h1 class="print-title">' + $('<div>').text(title).html() + '</h1>'
         + '<table><thead>' + $theadClone.html() + '</thead><tbody>' + tbodyHtml + '</tbody><tfoot>' + $tfootClone.html() + '</tfoot></table>'
-        + '<script>window.onload = function() { setTimeout(function() { window.focus(); window.print(); }, 150); };<\/script>'
         + '</body></html>';
 
     var printWin = window.open('', '_blank');
@@ -444,6 +443,10 @@ window.printStockInwardSalesReport = function() {
     printWin.document.open();
     printWin.document.write(html);
     printWin.document.close();
+    setTimeout(function() {
+        printWin.focus();
+        printWin.print();
+    }, 200);
 };
 
 window.initStockInwardSalesTable = function() {
