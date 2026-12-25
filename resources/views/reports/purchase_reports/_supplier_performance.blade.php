@@ -4,20 +4,26 @@
             <tr>
                 <th>#</th>
                 <th>SUPPLIER NAME</th>
-                <th>PO COUNT</th>
-                <th>TOTAL PO VALUE</th>
-                <th>DEBIT NOTE COUNT</th>
-                <th>RETURN RATE (%)</th>
+                <th>ORDER SUMMARY</th>
+                <th>RECEIVED SUMMARY</th>
+                <th>DELIVERY PERF.</th>
+                <th>DELAY DAYS</th>
+                <th>QUALITY ISSUES</th>
+                <th>CORRECTIVE ACTION</th>
+                <th>KPI RATING</th>
             </tr>
         </thead>
         <tbody></tbody>
         <tfoot>
             <tr class="fw-bold" style="background: #f1f5f9;">
-                <td colspan="2" class="text-end">TOTAL</td>
-                <td id="footer-perf-po-count" class="text-center">0</td>
-                <td id="footer-perf-po-val" class="text-end text-primary">₹ 0.00</td>
-                <td id="footer-perf-dn-count" class="text-center">0</td>
-                <td id="footer-perf-return-rate" class="text-center text-danger">0.00%</td>
+                <td colspan="2" class="text-end">TOTAL / OVERALL</td>
+                <td id="footer-perf-order" class="text-start">0.00 / ₹ 0.00</td>
+                <td id="footer-perf-received" class="text-start">0.00 / ₹ 0.00</td>
+                <td id="footer-perf-delivery" class="text-center">N/A</td>
+                <td id="footer-perf-delay" class="text-center">0 days</td>
+                <td id="footer-perf-quality" class="text-center">0 DN</td>
+                <td class="text-center">-</td>
+                <td id="footer-perf-kpi" class="text-center">0%</td>
             </tr>
         </tfoot>
     </table>
@@ -53,18 +59,23 @@
             columns: [
                 { data: 'DT_RowIndex', orderable: false, searchable: false },
                 { data: 'supplier_name' },
-                { data: 'po_count', className: 'text-center' },
-                { data: 'total_po_value', className: 'text-end fw-semibold' },
-                { data: 'dn_count', className: 'text-center' },
-                { data: 'return_rate', className: 'text-center', orderable: false, searchable: false }
+                { data: 'order_summary', orderable: false },
+                { data: 'received_summary', orderable: false },
+                { data: 'delivery_perf', className: 'text-center', orderable: false },
+                { data: 'delay_days', className: 'text-center', orderable: false },
+                { data: 'quality_issues', className: 'text-center', orderable: false },
+                { data: 'corrective_action', orderable: false },
+                { data: 'kpi_rating', className: 'text-center', orderable: false }
             ],
             drawCallback: function(settings) {
                 var json = settings.json;
                 if (json && json.totals) {
-                    $('#footer-perf-po-count').text(json.totals.po_count || '0');
-                    $('#footer-perf-po-val').text(json.totals.total_po_value || '₹ 0.00');
-                    $('#footer-perf-dn-count').text(json.totals.dn_count || '0');
-                    $('#footer-perf-return-rate').text(json.totals.return_rate || '0.00%');
+                    $('#footer-perf-order').text(json.totals.order_summary || '0.00 / ₹ 0.00');
+                    $('#footer-perf-received').text(json.totals.received_summary || '0.00 / ₹ 0.00');
+                    $('#footer-perf-delivery').text(json.totals.delivery_perf || 'N/A');
+                    $('#footer-perf-delay').text(json.totals.delay_days || '0 days');
+                    $('#footer-perf-quality').text(json.totals.quality_issues || '0 DN');
+                    $('#footer-perf-kpi').text(json.totals.kpi_rating || '0%');
                 }
             },
             language: {

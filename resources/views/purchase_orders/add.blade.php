@@ -1184,7 +1184,10 @@
                 
                 let storeTypeId = $('#store_type_id').val();
                 if (storeTypeId) {
-                    lastRow.find('.po_store_category').val(storeTypeId).trigger('change.select2').trigger('change');
+                    let resolvedCatId = resolveStoreCategoryId(storeTypeId, lastRow.find('.po_store_category'));
+                    if (resolvedCatId) {
+                        lastRow.find('.po_store_category').val(resolvedCatId).trigger('change.select2').trigger('change');
+                    }
                 }
         
                 itemIndex++;
@@ -1918,12 +1921,41 @@
                 });
             });
 
+            function resolveStoreCategoryId(storeTypeId, $catSelect) {
+                if (!storeTypeId || !$catSelect || !$catSelect.length) return '';
+                let storeName = ($('#store_type_id option:selected').text() || '').trim().toUpperCase();
+                let cleanStoreName = storeName.replace(/\bSTORE\b/g, '').trim();
+                let prefix = cleanStoreName.length >= 5 ? cleanStoreName.substring(0, 5) : '';
+                let matchedVal = '';
+                $catSelect.find('option').each(function () {
+                    let optVal = $(this).val();
+                    if (!optVal) return;
+                    let optText = ($(this).text() || '').trim().toUpperCase();
+                    if (
+                        optText === storeName ||
+                        (cleanStoreName && optText.indexOf(cleanStoreName) !== -1) ||
+                        (prefix && optText.indexOf(prefix) !== -1)
+                    ) {
+                        matchedVal = optVal;
+                        return false;
+                    }
+                });
+                if (matchedVal) return matchedVal;
+                if ($catSelect.find('option[value="' + storeTypeId + '"]').length > 0) {
+                    return storeTypeId;
+                }
+                return '';
+            }
+
             $(document).on('change', '#store_type_id', function() {
                 let storeTypeId = $(this).val();
                 $('#store_type_id_hidden').val(storeTypeId);
                 if (storeTypeId) {
-                    if ($('.po_store_category').first().find('option[value="' + storeTypeId + '"]').length > 0) {
-                        $('.po_store_category').val(storeTypeId).trigger('change.select2').trigger('change');
+                    let resolvedCatId = resolveStoreCategoryId(storeTypeId, $('.po_store_category').first());
+                    if (resolvedCatId) {
+                        $('.po_store_category').val(resolvedCatId).trigger('change.select2').trigger('change');
+                    } else {
+                        $('.po_store_category').val('').trigger('change.select2').trigger('change');
                     }
                 } else {
                     $('.po_store_category').val('').trigger('change.select2').trigger('change');

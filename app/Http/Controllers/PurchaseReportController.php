@@ -1386,6 +1386,7 @@ class PurchaseReportController extends Controller
     {
         $query = DB::table('job_card_entries as jce')
             ->leftJoin('brands as b', 'jce.brand_id', '=', 'b.id')
+            ->leftJoin('fabric_sizes as fs', 'jce.width', '=', 'fs.id')
             ->where('jce.status', '!=', 'cancelled')
             ->whereNotNull('jce.job_card_date')
             ->whereNull('jce.deleted_at');

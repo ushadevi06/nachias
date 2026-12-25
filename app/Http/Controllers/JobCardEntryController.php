@@ -5401,6 +5401,8 @@ class JobCardEntryController extends Controller
             'item.style',
             'fabricDetails.quantities',
             'fabricDetails.rawMaterial',
+            'fabricType',
+            'issueItems.rawMaterial',
             'fit'
         ])->find($id);
 
@@ -5412,6 +5414,8 @@ class JobCardEntryController extends Controller
                 'item.style',
                 'fabricDetails.quantities',
                 'fabricDetails.rawMaterial',
+                'fabricType',
+                'issueItems.rawMaterial',
                 'fit'
             ]);
         }
@@ -5489,12 +5493,23 @@ class JobCardEntryController extends Controller
         }
         $artNos = array_values(array_unique($artNos));
 
-        $pricesByArt = ItemPrice::where('status', 'Active')
-            ->whereIn('art_no', $artNos)
-            ->whereDate('effective_from', '<=', now())
-            ->orderBy('effective_from', 'desc')
-            ->get()
-            ->groupBy('art_no');
+        $normalizedArtNos = array_values(array_unique(array_map(function ($a) {
+            return strtoupper(str_replace(' ', '', $a));
+        }, $artNos)));
+
+        $pricesByArt = collect();
+        if (!empty($normalizedArtNos)) {
+            $placeholders = implode(',', array_fill(0, count($normalizedArtNos), '?'));
+            $pricesByArt = ItemPrice::where('status', 'Active')
+                ->whereRaw("UPPER(REPLACE(art_no, ' ', '')) IN ($placeholders)", $normalizedArtNos)
+                ->whereDate('effective_from', '<=', now())
+                ->orderBy('effective_from', 'desc')
+                ->orderBy('id', 'desc')
+                ->get()
+                ->groupBy(function ($p) {
+                    return strtoupper(str_replace(' ', '', trim($p->art_no)));
+                });
+        }
 
         $existingBarcodes = BarcodeMaster::where('job_card_entry_id', $jobCard->id)->get()->keyBy(function($b) {
             return trim($b->art_no) . '_' . trim($b->size) . '_' . trim($b->sleeve_type);
@@ -5566,8 +5581,18 @@ class JobCardEntryController extends Controller
                 if ($mq->qty_hs > 0) $sleevesToProcess[] = ['type' => 'H/S', 'qty' => (float)$mq->qty_hs, 'code' => '02'];
             }
 
+            $normalizedArtKey = strtoupper(str_replace(' ', '', $artNo));
+            $matchedIssueItem = $jobCard->issueItems->first(function ($ii) use ($fd, $normalizedArtKey) {
+                $iiArt = strtoupper(str_replace(' ', '', trim($ii->art_no ?? '')));
+                return ($fd->raw_material_id && $ii->raw_material_id == $fd->raw_material_id)
+                    || ($iiArt !== '' && $iiArt === $normalizedArtKey);
+            }) ?: $jobCard->issueItems->first();
+
             $colorName = '-';
-            $fabricName = $fd->rawMaterial?->name ?? '-';
+            $fabricName = $fd->rawMaterial?->name
+                ?? $matchedIssueItem?->rawMaterial?->name
+                ?? $jobCard->fabricType?->fabric_type
+                ?? '-';
 
             foreach ($sleevesToProcess as $slv) {
                 $slvType = $slv['type'];
@@ -5613,7 +5638,7 @@ class JobCardEntryController extends Controller
                     }
                 }
 
-                $artPrices = $pricesByArt->get($artNo);
+                $artPrices = $pricesByArt->get($normalizedArtKey);
                 $priceRecord = null;
                 if ($artPrices) {
                     $priceRecord = $artPrices->first(function($p) use ($mq) {
@@ -5623,7 +5648,9 @@ class JobCardEntryController extends Controller
                     }) ?: $artPrices->first();
                 }
 
-                $mrpPrice = $priceRecord ? ($priceRecord->mrp > 0 ? $priceRecord->mrp : $priceRecord->selling_price) : ($jobCard->mrp > 0 ? $jobCard->mrp : 0);
+                $mrpPrice = $priceRecord
+                    ? ($priceRecord->mrp > 0 ? $priceRecord->mrp : $priceRecord->selling_price)
+                    : ($jobCard->mrp > 0 ? $jobCard->mrp : ($matchedIssueItem?->unit_price ?? 0));
 
                 $rowStyle = $artStyleMap[$artNo] ?? $style;
                 if (!$rowStyle && $existingBm && $existingBm->style_id) {

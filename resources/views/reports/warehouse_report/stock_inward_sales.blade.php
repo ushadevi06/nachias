@@ -432,10 +432,10 @@ window.printStockInwardSalesReport = function() {
         + '.mt-1 { margin-top: 2px; }'
         + 'a { color: #22303e; text-decoration: none; font-weight: 500; }'
         + 'tr { page-break-inside: avoid; }'
-        + '</style></head><body>'
+        + '<' + '/style><' + '/head><body>'
         + '<h1 class="print-title">' + $('<div>').text(title).html() + '</h1>'
         + '<table><thead>' + $theadClone.html() + '</thead><tbody>' + tbodyHtml + '</tbody><tfoot>' + $tfootClone.html() + '</tfoot></table>'
-        + '</body></html>';
+        + '<' + '/body><' + '/html>';
 
     var printWin = window.open('', '_blank');
     if (!printWin) {
