@@ -7,7 +7,7 @@
                 $hasFabric = $jobCard->fabricDetails->contains(function ($detail) use ($artCategoryMap, $artDhotiMap) {
                     $trimmedArt = trim($detail->art_no);
                     $catId = $artCategoryMap[$trimmedArt] ?? 1;
-                    return $catId == 1 || $catId == 7 || !empty($artDhotiMap[$trimmedArt]);
+                    return $catId == 1 && empty($artDhotiMap[$trimmedArt]);
                 });
                 $isCanvas = false;
                 if (!$hasFabric && $jobCard->brand && in_array(strtoupper(trim($jobCard->brand->brand_name)), ['CANVAS ACCESSORIES', 'CANVAS ACCESSORIES (CAS)'])) {
@@ -86,7 +86,7 @@
                         return true;
                     }
                     $catId = $artCategoryMap[$trimmedArt] ?? 1;
-                    return $catId == 1 || $catId == 7 || !empty($artDhotiMap[$trimmedArt]);
+                    return $catId == 1 && empty($artDhotiMap[$trimmedArt]);
                 });
                 $fabricImageMap = [];
                 foreach ($fabricDetails as $detail) {

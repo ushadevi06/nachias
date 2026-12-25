@@ -172,7 +172,7 @@
         $hasFabric = $jobCard->fabricDetails->contains(function ($detail) use ($artCategoryMap, $artDhotiMap) {
             $trimmedArt = trim($detail->art_no);
             $catId = $artCategoryMap[$trimmedArt] ?? 1;
-            return $catId == 1 || $catId == 7 || !empty($artDhotiMap[$trimmedArt]);
+            return $catId == 1 && empty($artDhotiMap[$trimmedArt]);
         });
         $isCanvas = false;
         if (!$hasFabric && $jobCard->brand && in_array(strtoupper(trim($jobCard->brand->brand_name)), ['CANVAS ACCESSORIES', 'CANVAS ACCESSORIES (CAS)'])) {
@@ -361,7 +361,7 @@
                 return true;
             }
             $catId = $artCategoryMap[$trimmedArt] ?? 1;
-            return $catId == 1 || $catId == 7 || !empty($artDhotiMap[$trimmedArt]);
+            return $catId == 1 && empty($artDhotiMap[$trimmedArt]);
         });
 
         $fabricImageSrcMap = [];
@@ -1006,7 +1006,7 @@
                                     foreach ($chunk as $detail) {
                                         $trimmedArt = trim($detail->art_no);
                                         $catId = $artCategoryMap[$trimmedArt] ?? 1;
-                                        if ($isCanvas || $catId == 1 || $catId == 7 || !empty($artDhotiMap[$trimmedArt])) {
+                                        if ($isCanvas || ($catId == 1 && empty($artDhotiMap[$trimmedArt]))) {
                                             $sumFs += $detail->quantities->where('size', $s)->sum('qty_fs');
                                         }
                                     }
@@ -1022,7 +1022,7 @@
                                     foreach ($chunk as $detail) {
                                         $trimmedArt = trim($detail->art_no);
                                         $catId = $artCategoryMap[$trimmedArt] ?? 1;
-                                        if ($catId == 1 || $catId == 7 || !empty($artDhotiMap[$trimmedArt])) {
+                                        if ($catId == 1 && empty($artDhotiMap[$trimmedArt])) {
                                             $sumHs += $detail->quantities->where('size', $s)->sum('qty_hs');
                                         }
                                     }

@@ -542,7 +542,7 @@ class JobCardEntryController extends Controller
                 }
 
                 if (!$isJobCardCompleted && !$isCanvas && is_array($fabrics) && count($fabrics) > 0) {
-                    $hasAccessoryItem = false;
+                    $hasFabricItem = false;
                     foreach ($fabrics as $fCheck) {
                         $fArtNo = isset($fCheck['art_no']) ? trim($fCheck['art_no']) : '';
                         if ($fArtNo === '') {
@@ -550,32 +550,17 @@ class JobCardEntryController extends Controller
                         }
                         $fCatId = (int) ($fCheck['store_category_id'] ?? 0);
                         $fIsDhoti = !empty($fCheck['is_dhoti']) || ($fCatId === 7);
-                        if (!$fIsDhoti && $fCatId === 2) {
-                            $seiCheck = StockEntryItem::with('brand')
-                                ->where('art_no', $fArtNo)
-                                ->when(!empty($fCheck['stock_entry_id']), fn ($q) => $q->where('stock_entry_id', $fCheck['stock_entry_id']))
-                                ->orderBy('id', 'desc')
-                                ->first();
-                            $seiBrand = strtoupper(trim((string) ($seiCheck?->brand?->brand_name ?? '')));
-                            if (in_array($seiBrand, ['DHOTIS', 'DHOTI'], true)) {
-                                $fIsDhoti = true;
-                            }
-                        }
-                        if (!$fIsDhoti && $fCatId !== 1 && $fCatId !== 0) {
-                            $hasAccessoryItem = true;
-                            break;
-                        }
                         if ($fCatId === 0) {
                             $fRm = RawMaterial::where('code', $fArtNo)->orWhere('name', $fArtNo)->first();
-                            $rmCatId = (int) ($fRm->store_category_id ?? 0);
-                            if ($rmCatId !== 1 && $rmCatId !== 7 && $rmCatId !== 0) {
-                                $hasAccessoryItem = true;
-                                break;
-                            }
+                            $fCatId = (int) ($fRm->store_category_id ?? 0);
+                        }
+                        if (!$fIsDhoti && $fCatId === 1) {
+                            $hasFabricItem = true;
+                            break;
                         }
                     }
-                    if (!$hasAccessoryItem) {
-                        $validator->errors()->add('fabrics', 'Please add at least one Accessories to proceed.');
+                    if (!$hasFabricItem) {
+                        $validator->errors()->add('fabrics', 'Please select at least one Fabric to proceed.');
                     }
                 }
 
@@ -592,9 +577,8 @@ class JobCardEntryController extends Controller
                                 $catId = $rm->store_category_id ?? ($rm->category_id ?? null);
                             }
                             $isFabric = ($catId == 1);
-                            $isDhoti = ($catId == 7) || (stripos($rm->brand->brand_name ?? '', 'DHOTI') !== false) || (!empty($fabric['is_dhoti']));
                             $artName = $rm->name ?? '';
-                            $isVisible = $isFabric || $isDhoti || (stripos($artName, 'BUTTONS') !== false) || (stripos($artName, 'LABEL') !== false);
+                            $isVisible = $isFabric || (stripos($artName, 'BUTTONS') !== false) || (stripos($artName, 'LABEL') !== false);
 
                             if ($isVisible && (empty($fabric['mtr']) || (float) $fabric['mtr'] <= 0)) {
                                 $validator->errors()->add("fabrics.$index.mtr", "The Issued Meters field is required for material: $artNo ($artName).");
@@ -607,7 +591,7 @@ class JobCardEntryController extends Controller
                                 return !empty($lm['meter']) && !empty($lm['no_of_lay']);
                             });
 
-                            if ($isFabric || $isDhoti || $hasLayMarks) {
+                            if ($isFabric || $hasLayMarks) {
                                 if ($hasLayMarks) {
                                     foreach ($layMarks as $lm) {
                                         $mkMeter = (float) ($lm['meter'] ?? 0);

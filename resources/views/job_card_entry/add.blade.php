@@ -505,7 +505,7 @@
                                             <th class="text-center" style="width: 150px;">Total Quantity</th>
                                             <th class="text-center" style="width: 180px;">Quantity Issued</th>
                                             <th class="text-center" style="width: 150px;">Quantity Remaining</th>
-                                            {{-- <th class="text-center" style="width: 120px;">Date</th> --}}
+                                            <th class="text-center" style="width: 120px;">Date</th>
                                         </tr>
                                     </thead>
                                     <tbody id="item-details-accessories-tbody">
@@ -521,6 +521,7 @@
                                             <th class="text-center" style="width: 150px;">Total Quantity</th>
                                             <th class="text-center" style="width: 180px;">Quantity Issued</th>
                                             <th class="text-center" style="width: 150px;">Quantity Remaining</th>
+                                            <th class="text-center" style="width: 120px;">Date</th>
                                         </tr>
                                     </thead>
                                     <tbody id="item-details-dhoti-tbody">
@@ -1892,16 +1893,15 @@
             $('.lay-mark-row .is-invalid').removeClass('is-invalid');
 
             if (!isJobCardCompleted && !isCanvasMode() && Array.isArray(currentArtData) && currentArtData.length > 0) {
-                const hasAccessoryItem = currentArtData.some(function(d) {
+                const hasFabricItem = currentArtData.some(function(d) {
                     const isDhotiItem = !!(d.is_dhoti || d.store_category_id == 7);
-                    const isFabricItem = !isDhotiItem && (d.store_category_id == 1);
-                    return !isFabricItem && !isDhotiItem;
+                    return !isDhotiItem && (d.store_category_id == 1);
                 });
-                if (!hasAccessoryItem) {
+                if (!hasFabricItem) {
                     Swal.fire({
                         icon: 'error',
                         title: 'Validation Error',
-                        text: 'Please add at least one Accessories to proceed.',
+                        text: 'Please select at least one Fabric to proceed.',
                         confirmButtonColor: '#6200ee'
                     });
                     return false;
@@ -2192,12 +2192,12 @@
 
                     let isCanvas = isCanvasMode();
 
-                    if (!isJobCardCompleted && !hasFabric && !hasDhoti && !isCanvas) {
+                    if (!isJobCardCompleted && !hasFabric && !isCanvas) {
                         $('#fabric-validation-error').hide();
                         Swal.fire({
                             icon: 'error',
                             title: 'Validation Error',
-                            text: 'Please select at least one Fabric or Dhoti to proceed.',
+                            text: 'Please select at least one Fabric to proceed.',
                             confirmButtonColor: '#6200ee'
                         });
                         $('#fabric-details-card').addClass('d-none');
@@ -3599,8 +3599,6 @@
             $tbody.empty();
 
             if (!currentArtNumbers.length) return;
-            let renderedHasFabric = false;
-            let renderedHasDhoti = false;
             let headHtml = '<tr>';
             let artRow = '<tr>';
             let widthRow = '<tr>';
@@ -3644,14 +3642,7 @@
                     ? currentArtData.find(d => d.art_no == art)
                     : null;
                 const isDhoti = !!(matchedFabricArt && (matchedFabricArt.is_dhoti || matchedFabricArt.store_category_id == 7));
-                const isAllowed = isCanvas ? true : (catId == 1 || catId == 7 || isDhoti);
-                if (isAllowed) {
-                    if (isDhoti || catId == 7) {
-                        renderedHasDhoti = true;
-                    } else if (catId == 1) {
-                        renderedHasFabric = true;
-                    }
-                }
+                const isAllowed = isCanvas ? true : (catId == 1 && !isDhoti);
                 const currentArtInfo = currentArtData.find(d => String(d.art_no || '').replace(/\s+/g, '') === String(art || '').replace(/\s+/g, ''));
                 const grnImageKey = Object.keys(grnImageMap).find(k => String(k).replace(/\s+/g, '') === String(art || '').replace(/\s+/g, ''));
                 const grnImageName = currentArtInfo?.grn_image || (grnImageKey ? grnImageMap[grnImageKey].image : '');
@@ -3783,7 +3774,7 @@
 
                 let sizeTableHtml = '';
                 if (sizes.length > 0) {
-                    if (catId == 1 || catId == 7 || isDhoti || isCanvas) {
+                    if (catId == 1 || isCanvas) {
                         sizeTableHtml = `<table class="table table-bordered table-sm mb-0 mt-1 lay-mark-table" id="lay-mark-table-art-${index}" data-art="${art}" style="font-size: 11px;">
                             <thead class="bg-light">
                                 <tr class="text-center">
@@ -3946,10 +3937,7 @@
 
             });
 
-            const detailsHeading = (renderedHasFabric && renderedHasDhoti)
-                ? 'Fabric & Dhoti Details'
-                : (renderedHasDhoti ? 'Dhoti Details' : 'Fabric Details');
-            $('#fabric-details-heading').text(detailsHeading);
+            $('#fabric-details-heading').text('Fabric Details');
 
             $thead.append(headHtml + '</tr>');
             $tbody.append(artRow + '</tr>');
@@ -5042,7 +5030,8 @@
                             ${validationErrors[`fabrics.${index}.mtr`] ? `<div class="text-danger small mt-1" style="font-size: 11px;">${validationErrors[`fabrics.${index}.mtr`][0]}</div>` : ''}
                         </td>
                         <td class="text-center item-remaining-qty fw-bold ${remaining < -0.001 ? 'text-danger' : 'text-success'}">${remaining.toFixed(2)}</td>
-                        {{-- ${(!isDhoti && !isFabric) ? `<td class="text-center fw-semibold text-nowrap">{{ date('d-m-Y') }}</td>` : ''} --}}
+                        ${isDhoti ? `<td class="text-center fw-semibold text-nowrap">{{ date('d-m-Y') }}</td>` : ''}
+                        ${(!isDhoti && !isFabric) ? `<td class="text-center fw-semibold text-nowrap">{{ date('d-m-Y') }}</td>` : ''}
                     </tr>
                 `;
 
@@ -5059,10 +5048,10 @@
                 $fabricTbody.append(`<tr><td colspan="5" class="text-center text-muted">No Fabric Items</td></tr>`);
             }
             if (accIndex === 0) {
-                $accTbody.append(`<tr><td colspan="5" class="text-center text-muted">No Accessories Items</td></tr>`);
+                $accTbody.append(`<tr><td colspan="6" class="text-center text-muted">No Accessories Items</td></tr>`);
             }
             if (dhotiIndex === 0) {
-                $dhotiTbody.append(`<tr><td colspan="5" class="text-center text-muted">No Dhoti Items</td></tr>`);
+                $dhotiTbody.append(`<tr><td colspan="6" class="text-center text-muted">No Dhoti Items</td></tr>`);
             }
         }
 

@@ -12,7 +12,7 @@
     }
 </style>
 
-<div class="container-xxl section-padding">
+<div class="container-xxl section-padding mt-5">
     <div class="row">
         <div class="col-lg-12">
             @include('flash_messages')
@@ -33,7 +33,7 @@
                 @csrf
                 <div class="card mb-4">
                     <div class="card-body">
-                        <div class="card-header-box">
+                        <div class="card-header-box mb-3">
                             <h4>{{ $purchaseOrder ? 'Edit' : 'Add' }} Purchase Order</h4>
                         </div>
                         <div class="row g-4">
@@ -726,7 +726,7 @@
                     <div class="col-lg-6">
                         <div class="card">
                             <div class="card-body">
-                                <div class="card-header-box">
+                                <div class="card-header-box mb-3">
                                     <h4>Additional Information</h4>
                                 </div>
                                 <div class="row g-4">
@@ -863,7 +863,7 @@
                     <div class="col-lg-6">
                         <div class="card">
                             <div class="card-body">
-                                <div class="card-header-box">
+                                <div class="card-header-box mb-3">
                                     <h4>Tax Summary</h4>
                                 </div>
                                 <div class="row g-4">
