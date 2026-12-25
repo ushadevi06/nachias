@@ -9,7 +9,7 @@
         margin: 15px;
     }
     body {
-        font-family: 'Arial', sans-serif;
+        font-family: Helvetica, Arial, sans-serif;
         font-size: 9pt;
         color: #000;
         line-height: 1.2;
@@ -212,14 +212,15 @@
         <thead>
             <tr>
                 <th width="20">S.No</th>
-                <th width="130">Raw Material</th>
-                <th width="40">Style</th>
-                <th width="40">Color</th>
-                <th width="40">Width</th>
+                <th width="110">Raw Material</th>
+                <th width="48">Brand</th>
+                <th width="38">Style</th>
+                <th width="35">Color</th>
+                <th width="32">Width</th>
                 <th width="50">Supplier Design</th>
-                <th width="50">Art No</th>
-                <th width="40">Location</th>
-                <th width="30">UOM</th>
+                <th width="48">Art No</th>
+                <th width="38">Location</th>
+                <th width="28">UOM</th>
                 <th width="40">Quantity</th>
             </tr>
         </thead>
@@ -257,6 +258,7 @@
                         @endif
                         <br> [{{ $brandName }}]
                     </td>
+                    <td class="text-center">{{ $brandName }}</td>
                     <td class="text-center">{{ $styleName }}</td>
                     <td class="text-center">{{ $colorName }}</td>
                     <td class="text-center">{{ $widthVal }}</td>
@@ -285,10 +287,11 @@
                     <td>&nbsp;</td>
                     <td>&nbsp;</td>
                     <td>&nbsp;</td>
+                    <td>&nbsp;</td>
                 </tr>
             @endfor
             <tr style="font-weight: bold;">
-                <td colspan="9" class="text-right" style="border: none; border-top: 1px solid #000; border-left-style: hidden;">Total Quantity: &nbsp;</td>
+                <td colspan="10" class="text-right" style="border: none; border-top: 1px solid #000; border-left-style: hidden;">Total Quantity: &nbsp;</td>
                 <td class="text-right" style="border: 1px solid #000; border-top: 1px solid #000; padding: 6px 4px;">{{ number_format($totalQty, 2) }}</td>
             </tr>
         </tbody>

@@ -448,7 +448,7 @@ class GrnEntryController extends Controller
 
     public function getInvoiceDetails($id)
     {
-        $invoice = PurchaseInvoice::with(['purchaseOrder.storeType', 'supplier', 'items.rawMaterial', 'items.uom', 'items.purchaseOrderItem.brand', 'items.purchaseOrderItem.color'])->findOrFail($id);
+        $invoice = PurchaseInvoice::with(['purchaseOrder.storeType', 'supplier', 'items.rawMaterial', 'items.uom', 'items.purchaseOrderItem.brand', 'items.purchaseOrderItem.style', 'items.purchaseOrderItem.color'])->findOrFail($id);
 
         $brandSequences = [];
 
@@ -486,6 +486,8 @@ class GrnEntryController extends Controller
                 'id' => $item->id,
                 'design_name' => $design_name,
                 'art_no' => $art_no,
+                'brand_name' => $item->purchaseOrderItem->brand->brand_name ?? '-',
+                'style_name' => $item->purchaseOrderItem->style->style_name ?? '-',
                 'width' => $item->purchaseOrderItem->fabricWidth->width ?? '-',
                 'uom' => $item->uom->uom_code ?? 'MTR',
                 'qty_ordered' => $item->quantity,

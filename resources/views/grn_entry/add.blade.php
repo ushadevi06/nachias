@@ -91,6 +91,8 @@
                                                             <th rowspan="2">Supplier Design Name(Code)</th>
                                                             <th rowspan="2">Item Image</th>
                                                             <th rowspan="2">Art No. *</th>
+                                                            <th rowspan="2">Brand</th>
+                                                            <th rowspan="2">Style</th>
                                                             <th rowspan="2">Width</th>
                                                             <th rowspan="2">UOM</th>
                                                             <th rowspan="2">Fabric Type</th>
@@ -113,7 +115,7 @@
                                                             @php
                                                                 $itemObj = is_array($item) ? (object) $item : $item;
                                                                 if (is_array($item)) {
-                                                                    $dbItem = \App\Models\PurchaseInvoiceItem::with(['uom', 'rawMaterial', 'purchaseOrderItem'])->find($item['purchase_invoice_item_id'] ?? 0);
+                                                                    $dbItem = \App\Models\PurchaseInvoiceItem::with(['uom', 'rawMaterial', 'purchaseOrderItem.brand', 'purchaseOrderItem.style'])->find($item['purchase_invoice_item_id'] ?? 0);
                                                                     if ($dbItem && $dbItem->rawMaterial && $dbItem->rawMaterial->store_category_id == 1 && $dbItem->purchaseOrderItem && strval($dbItem->purchaseOrderItem->supplier_design_name) !== '') {
                                                                         $designName = $dbItem->purchaseOrderItem->supplier_design_name;
                                                                     } else {
@@ -197,6 +199,21 @@
                                                                         {{ (isset($itemObj->purchaseInvoiceItem->rawMaterial->store_category_id) && $itemObj->purchaseInvoiceItem->rawMaterial->store_category_id == 2) ? 'readonly style=background-color:#e9ecef;' : '' }}>
                                                                     @error("items.$idx.art_no") <div class="text-danger small">{{ $message }}</div> @enderror
                                                                 </td>
+                                                                <td>
+                                                                    @php
+                                                                        $brandName = '-';
+                                                                        $styleName = '-';
+                                                                        if (is_array($item)) {
+                                                                            $brandName = $dbItem->purchaseOrderItem->brand->brand_name ?? '-';
+                                                                            $styleName = $dbItem->purchaseOrderItem->style->style_name ?? '-';
+                                                                        } else {
+                                                                            $brandName = $item->purchaseInvoiceItem->purchaseOrderItem->brand->brand_name ?? '-';
+                                                                            $styleName = $item->purchaseInvoiceItem->purchaseOrderItem->style->style_name ?? '-';
+                                                                        }
+                                                                    @endphp
+                                                                    {{ $brandName }}
+                                                                </td>
+                                                                <td>{{ $styleName }}</td>
                                                                 <td>
                                                                     @php
                                                                         $width = '-';
@@ -531,7 +548,7 @@
                 if (po_id) {
                     $('#show_item_det').removeClass('d-none');
                     $('#supplier_display').val('Loading...');
-                    $('#grn-items-table tbody').empty().append('<tr><td colspan="12" class="text-center">Loading items...</td></tr>');
+                    $('#grn-items-table tbody').empty().append('<tr><td colspan="14" class="text-center">Loading items...</td></tr>');
 
                     $.get("{{ url('grn_entries/get-invoice-details') }}/" + po_id, function(res) {
                         $('#supplier_display').val(res.supplier_name);
@@ -564,6 +581,8 @@
                                         <input type="text" name="items[${idx}][art_no]" value="${item.art_no}"
                                             class="form-control art-no-input" ${item.store_category_id == 2 ? 'readonly style="background-color:#e9ecef;"' : ''}>
                                     </td>
+                                    <td>${item.brand_name || '-'}</td>
+                                    <td>${item.style_name || '-'}</td>
                                     <td>${item.width}</td>
                                     <td>${item.uom}</td>
                                     <td class="fabric-type-cell" style="vertical-align:middle; text-align:center;">

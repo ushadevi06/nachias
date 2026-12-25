@@ -91,9 +91,10 @@
                                     <th class="py-3 text-muted text-uppercase small fw-bold text-center">QC Status</th>
                                     <th class="py-3 text-muted text-uppercase small fw-bold">Item Image</th>
                                     <th class="py-3 text-muted text-uppercase small fw-bold text-center">Art No</th>
+                                    <th class="py-3 text-muted text-uppercase small fw-bold text-center">Brand</th>
+                                    <th class="py-3 text-muted text-uppercase small fw-bold text-center">Style</th>
                                     <th class="py-3 text-muted text-uppercase small fw-bold text-center">Width</th>
                                     <th class="py-3 text-muted text-uppercase small fw-bold text-center">UOM</th>
-                                    <th class="py-3 text-muted text-uppercase small fw-bold text-center">Style</th>
                                     <th class="py-3 text-muted text-uppercase small fw-bold text-center">Color</th>
                                     <th class="py-3 text-muted text-uppercase small fw-bold text-center">Supplier Design Name</th>
                                     <th class="py-3 text-muted text-uppercase small fw-bold text-center">Store Location</th>
@@ -110,7 +111,7 @@
                             <tbody>
                                 @if($grn->grnEntryItems->isEmpty())
                                     <tr>
-                                        <td colspan="13" class="text-center py-5 text-muted">No items found</td>
+                                        <td colspan="21" class="text-center py-5 text-muted">No items found</td>
                                     </tr>
                                 @else
                                     @foreach($grn->grnEntryItems as $index => $item)
@@ -178,9 +179,10 @@
                                             @endif
                                         </td>
                                         <td class="text-center small fw-bold">{{ $item->art_no ?? '-' }}</td>
+                                        <td class="text-center small fw-bold">{{ $brandName }}</td>
+                                        <td class="text-center small fw-bold">{{ $styleName }}</td>
                                         <td class="text-center small fw-bold">{{ $widthVal }}</td>
                                         <td class="text-center small fw-bold">{{ $uomCode }}</td>
-                                        <td class="text-center small fw-bold">{{ $styleName }}</td>
                                         <td class="text-center">
                                             <div class="small fw-bold">{{ $colorName }}</div>
                                             @if($item->variants->count() > 0)
