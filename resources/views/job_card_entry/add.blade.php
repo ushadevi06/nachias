@@ -340,7 +340,7 @@
                                                 <option value="{{ $fs->id }}" {{ old('width', $jobCard ? $jobCard->width : '') == $fs->id ? 'selected' : '' }}>{{ $fs->width }}</option>
                                             @endforeach
                                         </select>
-                                        <label for="width">Width</label>
+                                        <label for="width">Width *</label>
                                     </div>
                                     @error('width') <span class="text-danger">{{ $message }}</span> @enderror
                                 </div>
@@ -355,7 +355,7 @@
                                                 </option>
                                             @endforeach
                                         </select>
-                                        <label for="season">Season Code</label>
+                                        <label for="season">Season Code *</label>
                                     </div>
                                     @error('season_id') <span class="text-danger">{{ $message }}</span> @enderror
                                 </div>
@@ -392,7 +392,7 @@
                                                 <option value="{{ $style->id }}" {{ old('style_id', $jobCard ? $jobCard->style_id : '') == $style->id ? 'selected' : '' }}>{{ $style->style_name }}</option>
                                             @endforeach
                                         </select>
-                                        <label for="style_id">Style</label>
+                                        <label for="style_id">Style *</label>
                                     </div>
                                     @error('style_id') <span class="text-danger">{{ $message }}</span> @enderror
                                 </div>
