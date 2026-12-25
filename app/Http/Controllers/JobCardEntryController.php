@@ -535,7 +535,13 @@ class JobCardEntryController extends Controller
                 $fabrics = $request->input('fabrics', []);
                 $articleMatrix = collect($request->input('article_matrix', []));
 
-                if (!$isCanvas && is_array($fabrics) && count($fabrics) > 0) {
+                $isJobCardCompleted = false;
+                if ($id) {
+                    $jcStatusCheck = JobCardEntry::where('id', $id)->value('status');
+                    $isJobCardCompleted = str_contains(strtolower((string) $jcStatusCheck), 'complet');
+                }
+
+                if (!$isJobCardCompleted && !$isCanvas && is_array($fabrics) && count($fabrics) > 0) {
                     $hasAccessoryItem = false;
                     foreach ($fabrics as $fCheck) {
                         $fArtNo = isset($fCheck['art_no']) ? trim($fCheck['art_no']) : '';

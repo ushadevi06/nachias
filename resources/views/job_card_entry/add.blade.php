@@ -404,11 +404,24 @@
                                 </div>
                                 <div class="col-md-6 col-xl-4">
                                     <div class="form-floating form-floating-outline">
+                                        @php
+                                            $rawJcStatus = old('status', $jobCard ? $jobCard->status : '');
+                                            $normJcStatusLower = strtolower(trim((string) $rawJcStatus));
+                                            if (str_contains($normJcStatusLower, 'hold')) {
+                                                $selectedJcStatus = 'Production Hold';
+                                            } elseif (str_contains($normJcStatusLower, 'complet')) {
+                                                $selectedJcStatus = 'Production Completed';
+                                            } elseif (str_contains($normJcStatusLower, 'progress')) {
+                                                $selectedJcStatus = 'Production In Progress';
+                                            } else {
+                                                $selectedJcStatus = $rawJcStatus;
+                                            }
+                                        @endphp
                                         <select id="status" name="status" class="form-select select2" data-placeholder="Select Status">
                                             <option value="">Select Status</option>
-                                            <option value="Production Hold" {{ (old('status', $jobCard ? $jobCard->status : '') == 'Production Hold') ? 'selected' : '' }}>Production Hold</option>
-                                            <option value="Production In Progress" {{ (old('status', $jobCard ? $jobCard->status : '') == 'Production In Progress') ? 'selected' : '' }}>Production In Progress</option>
-                                            <option value="Production Completed" {{ (old('status', $jobCard ? $jobCard->status : '') == 'Production Completed') ? 'selected' : '' }}>Production Completed</option>
+                                            <option value="Production Hold" {{ ($selectedJcStatus == 'Production Hold') ? 'selected' : '' }}>Production Hold</option>
+                                            <option value="Production In Progress" {{ ($selectedJcStatus == 'Production In Progress') ? 'selected' : '' }}>Production In Progress</option>
+                                            <option value="Production Completed" {{ ($selectedJcStatus == 'Production Completed') ? 'selected' : '' }}>Production Completed</option>
                                         </select>
                                         <label for="status">Status *</label>
                                     </div>
@@ -416,7 +429,7 @@
                                         document.addEventListener('DOMContentLoaded', function() {
                                             setTimeout(() => {
                                                 if ($('#status').hasClass('select2-hidden-accessible')) {
-                                                    $('#status').val('{{ old('status', $jobCard ? $jobCard->status : '') }}').trigger('change');
+                                                    $('#status').val('{{ $selectedJcStatus }}').trigger('change');
                                                 }
                                             }, 500);
                                         });
@@ -478,6 +491,7 @@
                                             <th class="text-center" style="width: 150px;">Total Quantity</th>
                                             <th class="text-center" style="width: 180px;">Quantity Issued</th>
                                             <th class="text-center" style="width: 150px;">Quantity Remaining</th>
+                                            {{-- <th class="text-center" style="width: 120px;">Date</th> --}}
                                         </tr>
                                     </thead>
                                     <tbody id="item-details-accessories-tbody">
@@ -1330,6 +1344,7 @@
         const hasTasks = @json($hasTasks);
         const hasIssuedItems = @json($hasIssuedItems ?? false);
         const isFgConverted = @json($isFgConverted ?? false);
+        const isJobCardCompleted = @json($jobCard ? str_contains(strtolower($jobCard->status ?? ''), 'complet') : false);
         const existingImages = @json($jobCard && $jobCard->images ? $jobCard->images : []);
         const grnImageMap = @json($grnImageMap ?? []);
         const matrixItems = @json(array_values(old('matrix_items', $jobCard && $jobCard->cuttingSizeRatios ? $jobCard->cuttingSizeRatios->toArray() : [])));
@@ -1862,7 +1877,7 @@
             $('.text-danger.small.fw-bold, .backend-error, .lay-mark-error').hide();
             $('.lay-mark-row .is-invalid').removeClass('is-invalid');
 
-            if (!isCanvasMode() && Array.isArray(currentArtData) && currentArtData.length > 0) {
+            if (!isJobCardCompleted && !isCanvasMode() && Array.isArray(currentArtData) && currentArtData.length > 0) {
                 const hasAccessoryItem = currentArtData.some(function(d) {
                     const isDhotiItem = !!(d.is_dhoti || d.store_category_id == 7);
                     const isFabricItem = !isDhotiItem && (d.store_category_id == 1);
@@ -2163,7 +2178,7 @@
 
                     let isCanvas = isCanvasMode();
 
-                    if (!hasFabric && !hasDhoti && !isCanvas) {
+                    if (!isJobCardCompleted && !hasFabric && !hasDhoti && !isCanvas) {
                         $('#fabric-validation-error').hide();
                         Swal.fire({
                             icon: 'error',
@@ -5013,6 +5028,7 @@
                             ${validationErrors[`fabrics.${index}.mtr`] ? `<div class="text-danger small mt-1" style="font-size: 11px;">${validationErrors[`fabrics.${index}.mtr`][0]}</div>` : ''}
                         </td>
                         <td class="text-center item-remaining-qty fw-bold ${remaining < -0.001 ? 'text-danger' : 'text-success'}">${remaining.toFixed(2)}</td>
+                        {{-- ${(!isDhoti && !isFabric) ? `<td class="text-center fw-semibold text-nowrap">{{ date('d-m-Y') }}</td>` : ''} --}}
                     </tr>
                 `;
 
