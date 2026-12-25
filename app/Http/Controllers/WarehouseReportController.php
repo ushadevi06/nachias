@@ -1638,14 +1638,10 @@ class WarehouseReportController extends Controller
                 $currentStockRows = $currentStockQuery->select(
                     'brands.id as brand_id',
                     'styles.style_name',
-                    DB::raw('SUM(stock_entry_items.qty_in - stock_entry_items.qty_out) as total_qty'),
-                    DB::raw('SUM(CASE WHEN (stock_entry_items.qty_in - stock_entry_items.qty_out) > 0 THEN (stock_entry_items.qty_in - stock_entry_items.qty_out) * COALESCE(stock_entry_items.price, 0) ELSE 0 END) as total_value'),
-                    DB::raw('SUM(CASE WHEN (stock_entry_items.qty_in - stock_entry_items.qty_out) > 0 AND COALESCE(stock_entry_items.price, 0) > 0 THEN (stock_entry_items.qty_in - stock_entry_items.qty_out) ELSE 0 END) as priced_qty')
+                    DB::raw('SUM(stock_entry_items.qty_in - stock_entry_items.qty_out) as total_qty')
                 )->groupBy('brands.id', 'styles.style_name')->get();
                 $currentStockPerBrand = [];
                 $currentStockStylesPerBrand = [];
-                $currentStockValuePerBrand = [];
-                $currentStockPricedQtyPerBrand = [];
                 foreach ($currentStockRows as $r) {
                     $bId = (int) $r->brand_id;
                     $qty = floatval($r->total_qty);
@@ -1653,8 +1649,6 @@ class WarehouseReportController extends Controller
                     $sKey = $sName !== '' ? strtoupper($sName) : 'OTHER';
                     $currentStockPerBrand[$bId] = ($currentStockPerBrand[$bId] ?? 0) + $qty;
                     $currentStockStylesPerBrand[$bId][$sKey] = ($currentStockStylesPerBrand[$bId][$sKey] ?? 0) + $qty;
-                    $currentStockValuePerBrand[$bId] = ($currentStockValuePerBrand[$bId] ?? 0) + floatval($r->total_value ?? 0);
-                    $currentStockPricedQtyPerBrand[$bId] = ($currentStockPricedQtyPerBrand[$bId] ?? 0) + floatval($r->priced_qty ?? 0);
                 }
 
                 $inwardFromDateTillNowQuery = DB::table('stock_entry_items')
@@ -1780,7 +1774,6 @@ class WarehouseReportController extends Controller
                 $totClosing = 0;
                 $totSalesReturn = 0;
                 $totNetClosing = 0;
-                $totNetTotal = 0;
 
                 foreach ($brands as $brand) {
                     $bId = $brand->id;
@@ -1802,17 +1795,12 @@ class WarehouseReportController extends Controller
                         continue;
                     }
 
-                    $brandPricedQty = floatval($currentStockPricedQtyPerBrand[$bId] ?? 0);
-                    $brandAvgPrice = $brandPricedQty > 0 ? (floatval($currentStockValuePerBrand[$bId] ?? 0) / $brandPricedQty) : 0;
-                    $netTotalAmount = $netClosing * $brandAvgPrice;
-
                     $totOpStock += $opStock;
                     $totInward += $inward;
                     $totSales += $sales;
                     $totClosing += $closing;
                     $totSalesReturn += $salesReturn;
                     $totNetClosing += $netClosing;
-                    $totNetTotal += $netTotalAmount;
 
                     $formatStyleLines = function (array $styleMap): string {
                         $clean = [];
@@ -1882,7 +1870,6 @@ class WarehouseReportController extends Controller
                         'closing' => $closing != 0 ? ('<div class="fw-bold text-dark">' . number_format($closing, 0) . '</div>' . $formatStyleLines($closingStyleMap)) : '',
                         'sales_return' => $salesReturn > 0 ? ('<div class="fw-bold text-dark">' . number_format($salesReturn, 0) . '</div>' . $formatStyleLines($returnStylesPerBrand[$bId] ?? [])) : '',
                         'net_closing' => $netClosing != 0 ? ('<div class="fw-bold text-dark">' . number_format($netClosing, 0) . '</div>' . $formatStyleLines($netClosingStyleMap)) : '',
-                        'net_total' => $netTotalAmount != 0 ? ('<div class="fw-bold text-dark text-nowrap">&#8377; ' . number_format($netTotalAmount, 2) . '</div>') : '',
                     ];
 
                     foreach ($warehouses as $wh) {
@@ -1917,7 +1904,6 @@ class WarehouseReportController extends Controller
                     'closing' => number_format($totClosing, 0),
                     'sales_return' => number_format($totSalesReturn, 0),
                     'net_closing' => number_format($totNetClosing, 0),
-                    'net_total' => '&#8377; ' . number_format($totNetTotal, 2),
                 ];
                 foreach ($warehouses as $wh) {
                     $wId = $wh['id'];
@@ -7124,14 +7110,10 @@ class WarehouseReportController extends Controller
         $currentStockRows = $currentStockQuery->select(
             'brands.id as brand_id',
             'styles.style_name',
-            DB::raw('SUM(stock_entry_items.qty_in - stock_entry_items.qty_out) as total_qty'),
-            DB::raw('SUM(CASE WHEN (stock_entry_items.qty_in - stock_entry_items.qty_out) > 0 THEN (stock_entry_items.qty_in - stock_entry_items.qty_out) * COALESCE(stock_entry_items.price, 0) ELSE 0 END) as total_value'),
-            DB::raw('SUM(CASE WHEN (stock_entry_items.qty_in - stock_entry_items.qty_out) > 0 AND COALESCE(stock_entry_items.price, 0) > 0 THEN (stock_entry_items.qty_in - stock_entry_items.qty_out) ELSE 0 END) as priced_qty')
+            DB::raw('SUM(stock_entry_items.qty_in - stock_entry_items.qty_out) as total_qty')
         )->groupBy('brands.id', 'styles.style_name')->get();
         $currentStockPerBrand = [];
         $currentStockStylesPerBrand = [];
-        $currentStockValuePerBrand = [];
-        $currentStockPricedQtyPerBrand = [];
         foreach ($currentStockRows as $r) {
             $bId = (int) $r->brand_id;
             $qty = floatval($r->total_qty);
@@ -7139,8 +7121,6 @@ class WarehouseReportController extends Controller
             $sKey = $sName !== '' ? strtoupper($sName) : 'OTHER';
             $currentStockPerBrand[$bId] = ($currentStockPerBrand[$bId] ?? 0) + $qty;
             $currentStockStylesPerBrand[$bId][$sKey] = ($currentStockStylesPerBrand[$bId][$sKey] ?? 0) + $qty;
-            $currentStockValuePerBrand[$bId] = ($currentStockValuePerBrand[$bId] ?? 0) + floatval($r->total_value ?? 0);
-            $currentStockPricedQtyPerBrand[$bId] = ($currentStockPricedQtyPerBrand[$bId] ?? 0) + floatval($r->priced_qty ?? 0);
         }
 
         $inwardFromDateTillNowQuery = DB::table('stock_entry_items')
@@ -7248,7 +7228,6 @@ class WarehouseReportController extends Controller
             'closing' => 0,
             'sales_return' => 0,
             'net_closing' => 0,
-            'net_total' => 0,
         ];
 
         foreach ($warehouses as $wh) {
@@ -7329,15 +7308,10 @@ class WarehouseReportController extends Controller
                 $totals['sales_by_wh'][$wId] += $saQty;
             }
 
-            $brandPricedQty = floatval($currentStockPricedQtyPerBrand[$bId] ?? 0);
-            $brandAvgPrice = $brandPricedQty > 0 ? (floatval($currentStockValuePerBrand[$bId] ?? 0) / $brandPricedQty) : 0;
-            $netTotalAmount = $netClosing * $brandAvgPrice;
-
             $totals['op_stock'] += $opStock;
             $totals['closing'] += $closing;
             $totals['sales_return'] += $salesReturn;
             $totals['net_closing'] += $netClosing;
-            $totals['net_total'] += $netTotalAmount;
 
             $rows[] = [
                 'brand_name' => $brand->brand_name,
@@ -7353,7 +7327,6 @@ class WarehouseReportController extends Controller
                 'sales_return_styles' => $cleanStyles($returnStylesPerBrand[$bId] ?? []),
                 'net_closing' => $netClosing,
                 'net_closing_styles' => $cleanStyles($netClosingStyleMap),
-                'net_total' => $netTotalAmount,
             ];
         }
 

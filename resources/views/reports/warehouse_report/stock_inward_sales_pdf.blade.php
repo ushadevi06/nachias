@@ -417,7 +417,6 @@
                 <th rowspan="2" class="th-main">CLOSING</th>
                 <th rowspan="2" class="th-main">SALES RETURN</th>
                 <th rowspan="2" class="th-main">NET CLOSING</th>
-                <th rowspan="2" class="th-main">NET TOTAL</th>
             </tr>
             <tr>
                 @if(count($warehouses) > 0)
@@ -509,17 +508,10 @@
                             0
                         @endif
                     </td>
-                    <td class="num-strong" style="text-align: right; white-space: nowrap;">
-                        @if(($row['net_total'] ?? 0) != 0)
-                            Rs. {{ number_format($row['net_total'] ?? 0, 2) }}
-                        @else
-                            0.00
-                        @endif
-                    </td>
                 </tr>
             @empty
                 <tr>
-                    <td colspan="{{ 6 + ($whCount * 2) }}" class="empty-row">No stock inward or sales records found for the selected filters.</td>
+                    <td colspan="{{ 5 + ($whCount * 2) }}" class="empty-row">No stock inward or sales records found for the selected filters.</td>
                 </tr>
             @endforelse
         </tbody>
@@ -541,7 +533,6 @@
                 <td>{{ number_format($totals['closing'] ?? 0, 0) }}</td>
                 <td>{{ number_format($totals['sales_return'] ?? 0, 0) }}</td>
                 <td>{{ number_format($totals['net_closing'] ?? 0, 0) }}</td>
-                <td style="text-align: right; white-space: nowrap;">Rs. {{ number_format($totals['net_total'] ?? 0, 2) }}</td>
             </tr>
         </tfoot>
     </table>

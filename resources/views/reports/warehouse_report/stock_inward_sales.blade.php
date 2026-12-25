@@ -16,7 +16,6 @@
                 <th class="text-center">Closing</th>
                 <th class="text-center">Sales Return</th>
                 <th class="text-center">Net Closing</th>
-                <th class="text-end">Net Total</th>
             </tr>
         </thead>
         <tbody id="stockInwardSalesTbody">
@@ -30,7 +29,6 @@
                 <th class="text-center" id="total_closing">0</th>
                 <th class="text-center" id="total_sales_return">0</th>
                 <th class="text-center" id="total_net_closing">0</th>
-                <th class="text-end" id="total_net_total">0</th>
             </tr>
         </tfoot>
     </table>
@@ -66,7 +64,7 @@ function renderStockInwardSalesBrandLevel() {
     }
 
     destroyStockInwardSalesDataTable();
-    $('#stockInwardSalesTbody').html('<tr><td colspan="8" class="text-center py-4 text-muted">Loading...</td></tr>');
+    $('#stockInwardSalesTbody').html('<tr><td colspan="7" class="text-center py-4 text-muted">Loading...</td></tr>');
 
     stockInwardSalesXhr = $.ajax({
         url: "{{ url('warehouse_reports/ajax/stock-inward-sales') }}",
@@ -93,7 +91,6 @@ function renderStockInwardSalesBrandLevel() {
                 <th rowspan="2" class="text-center align-middle">Closing</th>
                 <th rowspan="2" class="text-center align-middle">Sales Return</th>
                 <th rowspan="2" class="text-center align-middle">Net Closing</th>
-                <th rowspan="2" class="text-end align-middle">Net Total</th>
             </tr>`;
 
             var headerRow2 = '<tr>';
@@ -129,7 +126,6 @@ function renderStockInwardSalesBrandLevel() {
                 <th class="text-center fw-bold text-primary">${totals.closing || 0}</th>
                 <th class="text-center fw-bold text-primary">${totals.sales_return || 0}</th>
                 <th class="text-center fw-bold text-primary">${totals.net_closing || 0}</th>
-                <th class="text-end fw-bold text-primary text-nowrap">${totals.net_total || '&#8377; 0.00'}</th>
             </tr>`;
             $('#stockInwardSalesTfoot').html(footHtml).show();
 
@@ -151,8 +147,7 @@ function renderStockInwardSalesBrandLevel() {
             cols.push(
                 { data: 'closing', name: 'closing', className: 'text-center' },
                 { data: 'sales_return', name: 'sales_return', className: 'text-center' },
-                { data: 'net_closing', name: 'net_closing', className: 'text-center' },
-                { data: 'net_total', name: 'net_total', className: 'text-end' }
+                { data: 'net_closing', name: 'net_closing', className: 'text-center' }
             );
 
             $('#stockInwardSalesTbody').empty();
