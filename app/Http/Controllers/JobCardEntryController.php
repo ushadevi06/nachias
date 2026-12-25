@@ -59,7 +59,17 @@ class JobCardEntryController extends Controller
             return unauthorizedRedirect();
         }
         if ($request->ajax()) {
-            $query = JobCardEntry::with(['brand', 'season', 'processGroup', 'serviceProvider', 'fabricDetails.layMarks'])
+            $query = JobCardEntry::with([
+                    'brand',
+                    'season',
+                    'processGroup',
+                    'serviceProvider',
+                    'fabricDetails.layMarks',
+                    'fabricSize',
+                    'style',
+                    'purchaseOrder.items.style',
+                    'item.style',
+                ])
                 ->orderBy('job_card_date', 'desc')
                 ->orderBy('id', 'desc');
 
@@ -124,6 +134,39 @@ class JobCardEntryController extends Controller
             }
         
             $jobCards = $query->get();
+
+            $allSeIds = [];
+            foreach ($jobCards as $jc) {
+                $seIds = is_array($jc->stock_entry_ids)
+                    ? $jc->stock_entry_ids
+                    : (json_decode($jc->stock_entry_ids ?? '[]', true) ?: []);
+                foreach ($seIds as $idStr) {
+                    $seId = strpos((string) $idStr, '::') !== false ? explode('::', (string) $idStr)[0] : $idStr;
+                    if (!empty($seId)) {
+                        $allSeIds[] = $seId;
+                    }
+                }
+                if ($jc->fabricDetails) {
+                    foreach ($jc->fabricDetails as $fd) {
+                        if (!empty($fd->stock_entry_id)) {
+                            $allSeIds[] = $fd->stock_entry_id;
+                        }
+                    }
+                }
+            }
+
+            $stockItemsBySeId = collect();
+            $allSeIds = array_values(array_unique(array_filter($allSeIds)));
+            if (!empty($allSeIds)) {
+                $stockItemsBySeId = StockEntryItem::with([
+                        'style',
+                        'item.style',
+                        'grnEntryItem.purchaseInvoiceItem.purchaseOrderItem.style',
+                    ])
+                    ->whereIn('stock_entry_id', $allSeIds)
+                    ->get()
+                    ->groupBy('stock_entry_id');
+            }
 
             $data = [];
             foreach ($jobCards as $index => $jc) {
@@ -190,6 +233,81 @@ class JobCardEntryController extends Controller
                 }
 
 
+                $width = $jc->fabricSize->width ?? '-';
+
+                $styleName = $jc->style->style_name ?? null;
+                if (empty($styleName)) {
+                    $jcSeIds = [];
+                    $jcArtNos = [];
+                    $rawSeIds = is_array($jc->stock_entry_ids)
+                        ? $jc->stock_entry_ids
+                        : (json_decode($jc->stock_entry_ids ?? '[]', true) ?: []);
+                    foreach ($rawSeIds as $idStr) {
+                        if (strpos((string) $idStr, '::') !== false) {
+                            [$seId, $artNo] = explode('::', (string) $idStr, 2);
+                            if (!empty($seId)) $jcSeIds[] = $seId;
+                            if (!empty(trim($artNo))) $jcArtNos[] = trim($artNo);
+                        } elseif (!empty($idStr)) {
+                            $jcSeIds[] = $idStr;
+                        }
+                    }
+                    if ($jc->fabricDetails) {
+                        foreach ($jc->fabricDetails as $fd) {
+                            if (!empty($fd->stock_entry_id)) $jcSeIds[] = $fd->stock_entry_id;
+                            if (!empty(trim((string) $fd->art_no))) $jcArtNos[] = trim((string) $fd->art_no);
+                        }
+                    }
+                    $jcSeIds = array_values(array_unique($jcSeIds));
+                    $jcArtNos = array_values(array_unique($jcArtNos));
+
+                    $candidateItems = collect();
+                    foreach ($jcSeIds as $seId) {
+                        if ($stockItemsBySeId->has($seId)) {
+                            $candidateItems = $candidateItems->merge($stockItemsBySeId->get($seId));
+                        }
+                    }
+
+                    $resolveItemStyle = function ($si) {
+                        return $si->style?->style_name
+                            ?? $si->grnEntryItem?->purchaseInvoiceItem?->purchaseOrderItem?->style?->style_name
+                            ?? $si->item?->style?->style_name
+                            ?? null;
+                    };
+
+                    if (!empty($jcArtNos)) {
+                        foreach ($candidateItems as $si) {
+                            if (in_array(trim((string) $si->art_no), $jcArtNos, true)) {
+                                $foundStyle = $resolveItemStyle($si);
+                                if (!empty($foundStyle)) {
+                                    $styleName = $foundStyle;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
+                    if (empty($styleName)) {
+                        foreach ($candidateItems as $si) {
+                            $foundStyle = $resolveItemStyle($si);
+                            if (!empty($foundStyle)) {
+                                $styleName = $foundStyle;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (empty($styleName) && $jc->purchaseOrder && $jc->purchaseOrder->items) {
+                        $poItems = $jc->purchaseOrder->items;
+                        $matchingPoItem = $poItems->where('store_category_id', 1)->whereNotNull('style_id')->first()
+                            ?: $poItems->whereNotNull('style_id')->first();
+                        $styleName = $matchingPoItem?->style?->style_name ?? null;
+                    }
+
+                    if (empty($styleName)) {
+                        $styleName = $jc->item?->style?->style_name ?? null;
+                    }
+                }
+
                 $data[] = [
                     'DT_RowIndex' => $start + $index + 1,
                     'job_card_no' => $jc->job_card_no . $jcTypeBadge,
@@ -198,6 +316,8 @@ class JobCardEntryController extends Controller
                     'brand' => $jc->brand->brand_name ?? '-',
                     'season' => $jc->season->name ?? '-',
                     'process_group' => $jc->processGroup->name ?? '-',
+                    'width' => $width,
+                    'style' => $styleName ?: '-',
                     'total_meter' => number_format($totalMeter, 2),
                     'total_qty' => $jc->grand_total_qty,
                     'job_card_type' => $jc->job_card_type ?? 'Regular',

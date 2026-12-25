@@ -120,6 +120,7 @@
                                     <tr>
                                         <th>Jobcard No</th>
                                         <th>Stage</th>
+                                        <th>Unit</th>
                                         <th class="text-center">Opening</th>
                                         <th class="text-center">Inward</th>
                                         <th class="text-center">Outward</th>
@@ -129,7 +130,7 @@
                                 <tbody></tbody>
                                 <tfoot class="bg-light fw-bold border-top">
                                     <tr>
-                                        <th colspan="2" class="text-end text-uppercase">Total:</th>
+                                        <th colspan="3" class="text-end text-uppercase">Total:</th>
                                         <th class="text-center text-primary" id="pwip_total_opening">0</th>
                                         <th class="text-center text-info" id="pwip_total_inward">0</th>
                                         <th class="text-center text-warning" id="pwip_total_outward">0</th>
@@ -985,6 +986,7 @@
                     columns: [
                         { data: 'job_card_no', name: 'job_card_no' },
                         { data: 'process', name: 'process' },
+                        { data: 'unit', name: 'unit' },
                         { data: 'opening', name: 'opening', className: 'text-center' },
                         { data: 'inward', name: 'inward', className: 'text-center' },
                         { data: 'outward', name: 'outward', className: 'text-center' },

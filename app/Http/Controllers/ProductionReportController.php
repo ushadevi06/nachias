@@ -103,7 +103,8 @@ class ProductionReportController extends Controller
                         'processGroup',
                         'serviceProvider',
                         'operations.operationStage',
-                        'tasks.stage',
+                        'operations.serviceProvider',
+                        'tasks.stage.serviceProvider',
                         'tasks.assignments'
                     ])->where('grand_total_qty', '>', 0);
 
@@ -158,9 +159,11 @@ class ProductionReportController extends Controller
                             $currentWip = $openingWip + $periodInward - $periodOutward;
 
                             if ($currentWip != 0 || $periodInward > 0 || $periodOutward > 0) {
+                                $unitName = $jc->serviceProvider ? $jc->serviceProvider->name : 'N/A';
                                 $rows[] = [
                                     'job_card_no' => '<strong>' . htmlspecialchars($jc->job_card_no ?? '') . '</strong>',
                                     'process' => htmlspecialchars($processName),
+                                    'unit' => htmlspecialchars($unitName),
                                     'opening' => number_format($openingWip),
                                     'inward' => '<span class="text-success">' . number_format($periodInward) . '</span>',
                                     'outward' => '<span class="text-primary">' . number_format($periodOutward) . '</span>',
@@ -168,6 +171,7 @@ class ProductionReportController extends Controller
                                     '_search_text' => strtolower(implode(' ', [
                                         $jc->job_card_no ?? '',
                                         $processName,
+                                        $unitName,
                                         $openingWip,
                                         number_format($openingWip),
                                         $periodInward,
@@ -231,9 +235,20 @@ class ProductionReportController extends Controller
                             $currentWip = max(0, $openingWip + $periodInward - $periodOutward);
 
                             if ($currentWip > 0) {
+                                $stageTaskWithUnit = $stageTasks->first(function ($t) {
+                                    return $t->stage && $t->stage->serviceProvider;
+                                });
+                                $stageOp = $jc->operations->firstWhere('operation_stage_id', $stageId);
+                                $unitName = ($stageTaskWithUnit && $stageTaskWithUnit->stage && $stageTaskWithUnit->stage->serviceProvider)
+                                    ? $stageTaskWithUnit->stage->serviceProvider->name
+                                    : (($stageOp && $stageOp->serviceProvider)
+                                        ? $stageOp->serviceProvider->name
+                                        : ($jc->serviceProvider ? $jc->serviceProvider->name : 'N/A'));
+
                                 $rows[] = [
                                     'job_card_no' => '<strong>' . htmlspecialchars($jc->job_card_no ?? '') . '</strong>',
                                     'process' => htmlspecialchars($stage->operation_stage_name ?? 'N/A'),
+                                    'unit' => htmlspecialchars($unitName),
                                     'opening' => number_format($openingWip),
                                     'inward' => '<span class="text-success">' . number_format($periodInward) . '</span>',
                                     'outward' => '<span class="text-primary">' . number_format($periodOutward) . '</span>',
@@ -245,6 +260,7 @@ class ProductionReportController extends Controller
                                     '_search_text' => strtolower(implode(' ', [
                                         $jc->job_card_no ?? '',
                                         $stage->operation_stage_name ?? '',
+                                        $unitName,
                                         $openingWip,
                                         number_format($openingWip),
                                         $periodInward,

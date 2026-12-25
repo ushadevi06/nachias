@@ -16,7 +16,7 @@
     <div class="row">
         <div class="col-lg-12">
             @include('flash_messages')
-            @if ($errors->any())
+            {{-- @if ($errors->any())
                 <div class="alert alert-danger alert-dismissible fade show" role="alert">
                     <strong>Validation / Save Errors:</strong>
                     <ul class="mb-0 mt-1">
@@ -26,7 +26,7 @@
                     </ul>
                     <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
                 </div>
-            @endif
+            @endif --}}
         </div>
         <div class="col-lg-12">
             <form action="{{ $purchaseOrder ? url('purchase_orders/add/' . $purchaseOrder->id) : url('purchase_orders/add') }}" method="POST" enctype="multipart/form-data" class="common-form" autocomplete="off" novalidate>

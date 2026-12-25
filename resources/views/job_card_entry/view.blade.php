@@ -75,6 +75,8 @@
                                         <th>Brand</th>
                                         <th>Season</th>
                                         <th>Process Group</th>
+                                        <th>Width</th>
+                                        <th>Style</th>
                                         <th>Total Meter</th>
                                         <th>Total QTY</th>
                                         <th>Status</th>
@@ -119,6 +121,8 @@
                     { data: 'brand' },
                     { data: 'season' },
                     { data: 'process_group' },
+                    { data: 'width', orderable: false, searchable: false },
+                    { data: 'style', orderable: false, searchable: false },
                     { data: 'total_meter' },
                     { data: 'total_qty' },
                     {
