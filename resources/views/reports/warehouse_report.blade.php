@@ -1,6 +1,7 @@
 @extends('layouts.common')
 @section('title', 'Warehouse Report - ' . env('WEBSITE_NAME'))
 @section('content')
+@php($selectedReportType = request('report_type', 'warehouse-summary'))
 <div class="container-xxl section-padding">
     <!-- Header Section -->
     <div class="d-flex align-items-center justify-content-between mb-4">
@@ -27,19 +28,19 @@
                 <div class="col-12 col-md-4 col-xl-2">
                     <label class="form-label small fw-bold text-primary"><i class="ri ri-file-chart-line me-1"></i>Select Report Type</label>
                     <select class="form-select select2" id="report_type_select" name="report_type">
-                        <option value="warehouse-summary" selected>🏬 Warehouse Summary</option>
-                        <option value="brand-sales">📊 Brandwise Sales</option>
-                        <option value="brand-stock">📦 Brandwise Stock</option>
-                        <option value="brandwise-finalized-stock">✅ Brandwise Finalized Stock</option>
-                        <option value="assorted-stock">🏷️ Assorted Stock</option>
-                        <option value="order-dispatch">🔄 Order vs Dispatch</option>
-                        <option value="urgent-orders">🔥 Urgent Orders</option>
-                        <option value="dispatch">🚚 Dispatch</option>
-                        <option value="inward">📥 Stock Inward</option>
-                        <option value="order-processing-time">⏱️ Order Processing</option>
-                        <option value="stock-inward-sales">📊 Stock Inward & Sales</option>
-                        <option value="brandwise-completion">📈 Brandwise Completion</option>
-                        <option value="job-card-tracking">📋 Job Card Tracking</option>
+                        <option value="warehouse-summary" {{ $selectedReportType === 'warehouse-summary' ? 'selected' : '' }}>🏬 Warehouse Summary</option>
+                        <option value="brand-sales" {{ $selectedReportType === 'brand-sales' ? 'selected' : '' }}>📊 Brandwise Sales</option>
+                        <option value="brand-stock" {{ $selectedReportType === 'brand-stock' ? 'selected' : '' }}>📦 Brandwise Stock</option>
+                        <option value="brandwise-finalized-stock" {{ $selectedReportType === 'brandwise-finalized-stock' ? 'selected' : '' }}>✅ Brandwise Finalized Stock</option>
+                        <option value="assorted-stock" {{ $selectedReportType === 'assorted-stock' ? 'selected' : '' }}>🏷️ Assorted Stock</option>
+                        <option value="order-dispatch" {{ $selectedReportType === 'order-dispatch' ? 'selected' : '' }}>🔄 Order vs Dispatch</option>
+                        <option value="urgent-orders" {{ $selectedReportType === 'urgent-orders' ? 'selected' : '' }}>🔥 Urgent Orders</option>
+                        <option value="dispatch" {{ $selectedReportType === 'dispatch' ? 'selected' : '' }}>🚚 Dispatch</option>
+                        <option value="inward" {{ $selectedReportType === 'inward' ? 'selected' : '' }}>📥 Stock Inward</option>
+                        <option value="order-processing-time" {{ $selectedReportType === 'order-processing-time' ? 'selected' : '' }}>⏱️ Order Processing</option>
+                        <option value="stock-inward-sales" {{ $selectedReportType === 'stock-inward-sales' ? 'selected' : '' }}>📊 Stock Inward & Sales</option>
+                        <option value="brandwise-completion" {{ $selectedReportType === 'brandwise-completion' ? 'selected' : '' }}>📈 Brandwise Completion</option>
+                        <option value="job-card-tracking" {{ $selectedReportType === 'job-card-tracking' ? 'selected' : '' }}>📋 Job Card Tracking</option>
                     </select>
                 </div>
                 <div class="col-12 col-md-4 col-xl-3">
@@ -169,7 +170,7 @@
             </style>
             <div class="tab-content">
                 <!-- 0. Warehouse Summary Report -->
-                <div class="tab-pane fade show active" id="warehouse-summary" role="tabpanel">
+                <div class="tab-pane fade {{ $selectedReportType === 'warehouse-summary' ? 'show active' : '' }}" id="warehouse-summary" role="tabpanel">
                     @include('reports.warehouse_report.warehouse_summary', ['reportData' => [], 'totals' => []])
                 </div>
 
@@ -229,7 +230,7 @@
                 </div>
 
                 <!-- Stock Inward & Sales Report -->
-                <div class="tab-pane fade" id="stock-inward-sales" role="tabpanel">
+                <div class="tab-pane fade {{ $selectedReportType === 'stock-inward-sales' ? 'show active' : '' }}" id="stock-inward-sales" role="tabpanel">
                     @include('reports.warehouse_report.stock_inward_sales')
                 </div>
 
@@ -521,6 +522,27 @@ $.extend(true, $.fn.dataTable.defaults, {
 });
 
 $(document).ready(function() {
+    function syncReportUrl(activeTabId) {
+        const url = new URL(window.location.href);
+        const params = new URLSearchParams();
+
+        $('#warehouseReportForm').serializeArray().forEach(function(field) {
+            if (field.name !== 'warehouse_id' && field.name !== 'report_type') {
+                params.set(field.name, field.value || '');
+            }
+        });
+
+        params.set('report_type', activeTabId);
+        params.set('active_tab', activeTabId);
+
+        const warehouseId = activeTabId === 'warehouse-summary'
+            ? ($('#top_warehouse_select').val() || 'all')
+            : ($('#filter_warehouse_id').val() || 'all');
+        params.set('warehouse_id', warehouseId);
+
+        window.history.replaceState({}, '', url.pathname + '?' + params.toString());
+    }
+
     function syncReportFilterVisibility() {
         let targetTabId = $('#report_type_select').val();
 
@@ -581,6 +603,7 @@ $(document).ready(function() {
             window.warehouseSummaryXhr.abort();
         }
         let targetTabId = $(this).val();
+        syncReportUrl(targetTabId);
         let selectedText = $(this).find('option:selected').text();
         
         let reportTitle = selectedText;
@@ -633,15 +656,18 @@ $(document).ready(function() {
         submitBtn.html('<span class="spinner-border spinner-border-sm me-1"></span>').prop('disabled', true);
         showWarehouseReportLoading(true);
 
-        let activeTabId = $('.tab-pane.active').attr('id') || $('#report_type_select').val() || 'warehouse-summary';
+        let activeTabId = $('#report_type_select').val() || $('.tab-pane.active').attr('id') || 'warehouse-summary';
+        syncReportUrl(activeTabId);
 
         if (activeTabId === 'warehouse-summary') {
             if (window.warehouseSummaryXhr && window.warehouseSummaryXhr.readyState !== 4) {
                 window.warehouseSummaryXhr.abort();
             }
-            let formData = form.serializeArray();
+            let formData = form.serializeArray().filter(function(field) {
+                return field.name !== 'warehouse_id';
+            });
             formData.push({ name: 'active_tab', value: activeTabId });
-            formData.push({ name: 'warehouse_id', value: $('#top_warehouse_select').val() });
+            formData.push({ name: 'warehouse_id', value: $('#top_warehouse_select').val() || 'all' });
 
             window.warehouseSummaryXhr = $.ajax({
                 url: form.attr('action'),
