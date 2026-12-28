@@ -111,17 +111,18 @@
                     <th class="text-center" style="width: 3%;">#</th>
                     <th class="text-center" style="width: 7%;">Job Card Date</th>
                     <th class="text-start" style="width: 8%;">Job Card No</th>
-                    <th class="text-start" style="width: 9%;">Brand</th>
+                    <th class="text-start" style="width: 8%;">Brand</th>
                     <th class="text-start" style="width: 6%;">Style</th>
-                    <th class="text-end" style="width: 8%;">Fabric Used (Mtr)</th>
+                    <th class="text-end" style="width: 7%;">Fabric Used (Mtr)</th>
                     <th class="text-end" style="width: 6%;">Wastage (Mtr)</th>
-                    <th class="text-end" style="width: 6%;">Total Qty</th>
-                    <th class="text-end" style="width: 8%;">Issue Mtrs</th>
-                    <th class="text-start" style="width: 9%;">Issue Plant</th>
+                    <th class="text-end" style="width: 5%;">Total Qty</th>
+                    <th class="text-end" style="width: 7%;">Issue Mtrs</th>
+                    <th class="text-start" style="width: 8%;">Issue Plant</th>
                     <th class="text-end" style="width: 7%;">Avg Cons. (Mtr/Pc)</th>
-                    <th class="text-end" style="width: 8%;">Fabric Cost/Pc</th>
-                    <th class="text-end" style="width: 7%;">RM Cost/Pc</th>
-                    <th class="text-center" style="width: 8%;">Status</th>
+                    <th class="text-end" style="width: 7%;">Fabric Cost/Pc</th>
+                    <th class="text-end" style="width: 7%;">Accessories Cost/Pc</th>
+                    <th class="text-end" style="width: 7%;">Dhoti Cost/Pc</th>
+                    <th class="text-center" style="width: 7%;">Status</th>
                 </tr>
             </thead>
         </table>
@@ -131,7 +132,7 @@
         <table class="report-table">
             <tbody>
                 <tr>
-                    <td colspan="14" class="text-center" style="padding: 16px;">No consumption records found matching the selected filters.</td>
+                    <td colspan="15" class="text-center" style="padding: 16px;">No consumption records found matching the selected filters.</td>
                 </tr>
             </tbody>
         </table>
@@ -145,29 +146,30 @@
                             <td class="text-center" style="width: 3%;">{{ $rowNumber }}</td>
                             <td class="text-center" style="width: 7%;">{{ !empty($row['date']) ? date('d-M-Y', strtotime($row['date'])) : '-' }}</td>
                             <td class="text-start fw-bold" style="width: 8%;">{{ $row['job_card_no'] ?? '-' }}</td>
-                            <td class="text-start" style="width: 9%;">{{ $row['brand'] ?? '-' }}</td>
+                            <td class="text-start" style="width: 8%;">{{ $row['brand'] ?? '-' }}</td>
                             <td class="text-start" style="width: 6%;">{{ $row['style'] ?? '-' }}</td>
-                            <td class="text-end" style="width: 8%;">{{ number_format((float) ($row['total_fabric'] ?? 0), 2) }}</td>
+                            <td class="text-end" style="width: 7%;">{{ number_format((float) ($row['total_fabric'] ?? 0), 2) }}</td>
                             <td class="text-end" style="width: 6%;">{{ number_format((float) ($row['wastage'] ?? 0), 2) }}</td>
-                            <td class="text-end" style="width: 6%;">{{ number_format((float) ($row['total_garments'] ?? 0)) }}</td>
-                            <td class="text-end" style="width: 8%;">{{ number_format((float) ($row['issue_mtrs'] ?? 0), 2) }}</td>
-                            <td class="text-start" style="width: 9%;">{{ $row['issue_plant'] ?? '-' }}</td>
+                            <td class="text-end" style="width: 5%;">{{ number_format((float) ($row['total_garments'] ?? 0)) }}</td>
+                            <td class="text-end" style="width: 7%;">{{ number_format((float) ($row['issue_mtrs'] ?? 0), 2) }}</td>
+                            <td class="text-start" style="width: 8%;">{{ $row['issue_plant'] ?? '-' }}</td>
                             <td class="text-end fw-bold" style="width: 7%;">{{ number_format((float) ($row['average'] ?? 0), 2) }}</td>
-                            <td class="text-end" style="width: 8%;">{{ number_format((float) ($row['cost_per_pc'] ?? 0), 2) }}</td>
+                            <td class="text-end" style="width: 7%;">{{ number_format((float) ($row['cost_per_pc'] ?? 0), 2) }}</td>
                             <td class="text-end" style="width: 7%;">{{ number_format((float) ($row['rm_cost_per_pc'] ?? 0), 2) }}</td>
-                            <td class="text-center" style="width: 8%;">{{ !empty($row['status']) ? ucfirst($row['status']) : '-' }}</td>
+                            <td class="text-end" style="width: 7%;">{{ number_format((float) ($row['dhoti_cost_per_pc'] ?? 0), 2) }}</td>
+                            <td class="text-center" style="width: 7%;">{{ !empty($row['status']) ? ucfirst($row['status']) : '-' }}</td>
                         </tr>
                     @endforeach
                 </tbody>
                 @if($chunkIndex === $totalChunks - 1)
                     <tfoot>
                         <tr>
-                            <td colspan="5" class="text-end" style="width: 33%;">TOTAL</td>
-                            <td class="text-end" style="width: 8%;">{{ $totals['total_fabric'] ?? '0.00' }}</td>
+                            <td colspan="5" class="text-end" style="width: 32%;">TOTAL</td>
+                            <td class="text-end" style="width: 7%;">{{ $totals['total_fabric'] ?? '0.00' }}</td>
                             <td class="text-end" style="width: 6%;">{{ $totals['total_wastage'] ?? '0.00' }}</td>
-                            <td class="text-end" style="width: 6%;">{{ $totals['total_garments'] ?? '0' }}</td>
-                            <td class="text-end" style="width: 8%;">{{ $totals['total_issue_mtrs'] ?? '0.00' }}</td>
-                            <td colspan="5" style="width: 39%;"></td>
+                            <td class="text-end" style="width: 5%;">{{ $totals['total_garments'] ?? '0' }}</td>
+                            <td class="text-end" style="width: 7%;">{{ $totals['total_issue_mtrs'] ?? '0.00' }}</td>
+                            <td colspan="6" style="width: 43%;"></td>
                         </tr>
                     </tfoot>
                 @endif

@@ -1255,11 +1255,20 @@ class PurchaseReportController extends Controller
                     return true;
                 });
 
+                $dhotiIssueItems = $jcIssueItems->filter(function ($it) {
+                    return (int) ($it->rm_cat_id ?? 0) === 7 || (int) ($it->sei_cat_id ?? 0) === 7;
+                });
+
                 $accIssueItems = $jcIssueItems->filter(function ($it) {
-                    $hasNonFabricCat = ($it->rm_cat_id && (int) $it->rm_cat_id !== 1)
-                        || ($it->sei_cat_id && (int) $it->sei_cat_id !== 1);
-                    $notFabricRm = !$it->rm_cat_id || (int) $it->rm_cat_id !== 1;
-                    $notFabricSei = !$it->sei_cat_id || (int) $it->sei_cat_id !== 1;
+                    $rmCat = (int) ($it->rm_cat_id ?? 0);
+                    $seiCat = (int) ($it->sei_cat_id ?? 0);
+                    $isDhoti = $rmCat === 7 || $seiCat === 7;
+                    if ($isDhoti) {
+                        return false;
+                    }
+                    $hasNonFabricCat = ($rmCat && $rmCat !== 1) || ($seiCat && $seiCat !== 1);
+                    $notFabricRm = !$rmCat || $rmCat !== 1;
+                    $notFabricSei = !$seiCat || $seiCat !== 1;
                     return $hasNonFabricCat && $notFabricRm && $notFabricSei;
                 });
 
@@ -1286,9 +1295,21 @@ class PurchaseReportController extends Controller
                     $jc->purchase_order_id ? (int) $jc->purchase_order_id : null,
                     false
                 );
+                $dhotiTotalCost = $this->computeIssueItemsCost(
+                    $dhotiIssueItems,
+                    $fdArtMap,
+                    $artTotalMap,
+                    $garments,
+                    $jcSeIds,
+                    $sePricesBySeArt,
+                    $poPricesByPoArt,
+                    $jc->purchase_order_id ? (int) $jc->purchase_order_id : null,
+                    false
+                );
 
                 $costPerPc = round($totalCost / $garments, 2);
                 $rmCostPerPc = round($rmTotalCost / $garments, 2);
+                $dhotiCostPerPc = round($dhotiTotalCost / $garments, 2);
 
                 $rawWidth = trim((string) ($jc->width ?? ''));
                 $widthLabel = '-';
@@ -1311,6 +1332,7 @@ class PurchaseReportController extends Controller
                     'average' => $average,
                     'cost_per_pc' => $costPerPc,
                     'rm_cost_per_pc' => $rmCostPerPc,
+                    'dhoti_cost_per_pc' => $dhotiCostPerPc,
                     'status' => $jc->status,
                 ];
             }
@@ -2465,6 +2487,7 @@ class PurchaseReportController extends Controller
                         'average' => number_format($row['average'], 2),
                         'cost_per_pc' => number_format($row['cost_per_pc'], 2),
                         'rm_cost_per_pc' => number_format($row['rm_cost_per_pc'] ?? 0, 2),
+                        'dhoti_cost_per_pc' => number_format($row['dhoti_cost_per_pc'] ?? 0, 2),
                         'status' => $statusBadge,
                     ];
                 }
@@ -5089,7 +5112,9 @@ class PurchaseReportController extends Controller
                 || strpos((string) ($item['cost_per_pc'] ?? ''), $searchLower) !== false
                 || strpos(number_format((float) ($item['cost_per_pc'] ?? 0), 2), $searchLower) !== false
                 || strpos((string) ($item['rm_cost_per_pc'] ?? ''), $searchLower) !== false
-                || strpos(number_format((float) ($item['rm_cost_per_pc'] ?? 0), 2), $searchLower) !== false;
+                || strpos(number_format((float) ($item['rm_cost_per_pc'] ?? 0), 2), $searchLower) !== false
+                || strpos((string) ($item['dhoti_cost_per_pc'] ?? ''), $searchLower) !== false
+                || strpos(number_format((float) ($item['dhoti_cost_per_pc'] ?? 0), 2), $searchLower) !== false;
         }));
     }
 
