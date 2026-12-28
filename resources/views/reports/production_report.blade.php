@@ -89,6 +89,23 @@
                             @endforeach
                         </select>
                     </div>
+                    <div class="col-md-2" id="perf_stage_filter_col" style="display: none;">
+                        <label class="form-label small fw-bold text-muted">Stage</label>
+                        <select class="form-select select2" name="stage_id" id="perf_stage_filter" data-placeholder="Select Stage">
+                            <option value=""></option>
+                            @foreach($operationStages ?? [] as $stage)
+                                <option value="{{ $stage->id }}" {{ request('stage_id') == $stage->id ? 'selected' : '' }}>
+                                    {{ $stage->operation_stage_name }}
+                                </option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <div class="col-md-2" id="perf_service_filter_col" style="display: none;">
+                        <label class="form-label small fw-bold text-muted">Service</label>
+                        <select class="form-select select2" name="service_id" id="perf_service_filter" data-placeholder="Select Service">
+                            <option value=""></option>
+                        </select>
+                    </div>
 
                     <div class="col-md-1 d-flex gap-1">
                         <button type="submit" class="btn btn-primary w-100 rounded-pill p-2" title="Search">
@@ -1337,6 +1354,8 @@
                             d.unit_id = $('select[name="unit_id"]').val();
                             d.brand_id = $('select[name="brand_id"]').val();
                             d.jc_status = $('select[name="jc_status"]').val();
+                            d.stage_id = $('#perf_stage_filter').val();
+                            d.service_id = $('#perf_service_filter').val();
                         }
                     },
                     drawCallback: function (settings) {
@@ -2698,6 +2717,81 @@
                 }
             }
 
+            const perfStageServicesMap = @json($allStageServices ?? []);
+
+            function populatePerfServices(stageId, selectedServiceId = '') {
+                const $serviceSelect = $('#perf_service_filter');
+                let html = '<option value=""></option>';
+
+                if (!stageId) {
+                    $serviceSelect.html(html).prop('disabled', false);
+                    if ($serviceSelect.hasClass('select2-hidden-accessible')) {
+                        $serviceSelect.select2({
+                            placeholder: 'Select Service',
+                            allowClear: true,
+                            width: '100%'
+                        });
+                    }
+                    $serviceSelect.val('').trigger('change');
+                    return;
+                }
+
+                const services = perfStageServicesMap[stageId] || [];
+                services.forEach(function (svc) {
+                    const name = svc.service_name || svc.name || '';
+                    const isSelected = selectedServiceId && String(svc.id) === String(selectedServiceId) ? ' selected' : '';
+                    html += '<option value="' + svc.id + '"' + isSelected + '>' + $('<div>').text(name).html() + '</option>';
+                });
+
+                $serviceSelect.html(html).prop('disabled', false);
+                if ($serviceSelect.hasClass('select2-hidden-accessible')) {
+                    $serviceSelect.select2({
+                        placeholder: services.length ? 'Select Service' : 'No Services Found',
+                        allowClear: true,
+                        width: '100%'
+                    });
+                }
+                if (selectedServiceId) {
+                    $serviceSelect.val(String(selectedServiceId)).trigger('change');
+                } else {
+                    $serviceSelect.val('').trigger('change');
+                }
+            }
+
+            function togglePerformanceStageServiceFilter(reportType) {
+                if (reportType === 'performance-report') {
+                    $('#perf_stage_filter_col').show();
+                    $('#perf_service_filter_col').show();
+                    if (!$('#perf_stage_filter').hasClass('select2-hidden-accessible')) {
+                        $('#perf_stage_filter').select2({
+                            placeholder: 'Select Stage',
+                            allowClear: true,
+                            width: '100%'
+                        });
+                    } else {
+                        $('#perf_stage_filter').next('.select2-container').css('width', '100%');
+                    }
+                    if (!$('#perf_service_filter').hasClass('select2-hidden-accessible')) {
+                        $('#perf_service_filter').select2({
+                            placeholder: 'Select Service',
+                            allowClear: true,
+                            width: '100%'
+                        });
+                    } else {
+                        $('#perf_service_filter').next('.select2-container').css('width', '100%');
+                    }
+                } else {
+                    $('#perf_stage_filter_col').hide();
+                    $('#perf_service_filter_col').hide();
+                    $('#perf_stage_filter').val('').trigger('change');
+                    populatePerfServices('');
+                }
+            }
+
+            $('#perf_stage_filter').on('change', function () {
+                populatePerfServices($(this).val());
+            });
+
             // Select Report Type Change Listener
             $('#report_type_select').on('change', function () {
                 const selectedType = $(this).val();
@@ -2705,6 +2799,7 @@
                 $('#active_report_title').html(selectedText);
 
                 toggleCasinoStatusFilter(selectedType);
+                togglePerformanceStageServiceFilter(selectedType);
 
                 // Reset detail views if switching tabs
                 returnToDeptMainView();
@@ -2723,6 +2818,7 @@
                 $('#active_report_title').html(initialText);
             }
             toggleCasinoStatusFilter(initialReportType);
+            togglePerformanceStageServiceFilter(initialReportType);
             $('.tab-pane').removeClass('show active');
             $('#' + initialReportType).addClass('show active');
             loadActiveTabTable(initialReportType);
@@ -2814,6 +2910,8 @@
                 $('select[name="brand_id"]').val('').trigger('change');
                 $('select[name="unit_id"]').val('').trigger('change');
                 $('select[name="jc_status"]').val('').trigger('change');
+                $('#perf_stage_filter').val('').trigger('change');
+                populatePerfServices('');
                 returnToDeptMainView();
                 returnToEmpMainView();
                 $('#productionReportForm').trigger('submit');

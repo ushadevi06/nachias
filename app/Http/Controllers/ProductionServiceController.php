@@ -172,7 +172,7 @@ class ProductionServiceController extends Controller
                 $data['timing'] = null;
             } else {
                 $numPart = (int) trim(preg_replace('/\s+hours?$/i', '', trim((string) $data['timing'])));
-                $data['timing'] = $numPart . ' hour';
+                $data['timing'] = $numPart . ($numPart === 1 ? ' hour' : ' hours');
             }
             if (!isset($data['pcs']) || $data['pcs'] === '') {
                 $data['pcs'] = null;

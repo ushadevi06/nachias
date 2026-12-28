@@ -225,7 +225,8 @@ $(document).ready(function() {
 
         $timing.removeClass('is-invalid');
         $err.hide().text('');
-        $timing.val(parseInt(numPart, 10) + ' hour');
+        let num = parseInt(numPart, 10);
+        $timing.val(num + (num === 1 ? ' hour' : ' hours'));
         return true;
     }
 

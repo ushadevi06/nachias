@@ -358,6 +358,12 @@ class ProductionReportController extends Controller
                     if ($unitId) {
                         $perfQuery->where('jc.service_provider_id', $unitId);
                     }
+                    if (!empty($request->stage_id)) {
+                        $perfQuery->where('ps.operation_stage_id', $request->stage_id);
+                    }
+                    if (!empty($request->service_id)) {
+                        $perfQuery->where('tae.service_id', $request->service_id);
+                    }
 
                     $totalRecords = (clone $perfQuery)->count();
 
