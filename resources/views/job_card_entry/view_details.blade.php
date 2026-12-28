@@ -40,6 +40,14 @@
                     if ($ratio->qty_hs > 0)
                         $activeHs[] = $ratio->size;
                 }
+                foreach ($jobCard->fabricDetails as $fd) {
+                    foreach ($fd->quantities as $q) {
+                        if ($q->qty_fs > 0)
+                            $activeFs[] = (string) $q->size;
+                        if ($q->qty_hs > 0)
+                            $activeHs[] = (string) $q->size;
+                    }
+                }
                 $sleeveData = is_string($jobCard->sleeve_instances)
                     ? json_decode($jobCard->sleeve_instances, true)
                     : ($jobCard->sleeve_instances ?? []);

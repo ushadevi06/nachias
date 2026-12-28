@@ -2538,7 +2538,7 @@
                         renderItemDetailsTable(currentArtData);
                     }
                     renderCuttingSizeTable(currentSizes, currentRatios); 
-                    syncMatrixWithMasterTable(true);
+                    syncMatrixWithMasterTable(!(isEditMode && existingMatrix && existingMatrix.length > 0));
                     renderArticleQtyMatrix(currentArtNumbers, globalActiveSizes.fs, globalActiveSizes.hs);
                     calculateMatrixFromLayMarks();
                     updateQuantityRowVisibility();
@@ -2645,7 +2645,12 @@
 
                 artNumbers.forEach((art, index) => {
                     art = String(art).trim();
-                    const existingRow = isEditMode && existingMatrix.length > 0 ? existingMatrix.find(r => String(r.art_no).replace(/\s+/g, '').split('|')[0] == String(art).replace(/\s+/g, '').split('|')[0]) : null;
+                    const normalizedArt = String(art).replace(/\s+/g, '').split('|')[0];
+                const existingRow = isEditMode && existingMatrix.length > 0
+                    ? ((existingMatrix[index] && String(existingMatrix[index].art_no).replace(/\s+/g, '').split('|')[0] == normalizedArt)
+                        ? existingMatrix[index]
+                        : existingMatrix.find(r => String(r.art_no).replace(/\s+/g, '').split('|')[0] == normalizedArt))
+                    : null;
                     let oldRow = (oldMatrix && oldMatrix.length > 0) ? Object.values(oldMatrix).find(r => String(r.art_no).split('|')[0].trim() == String(art).split('|')[0].trim()) : null;
 
                     let uom = (articleUoms[art] || 'PCS').toUpperCase();
@@ -2873,7 +2878,12 @@
 
             artNumbers.forEach((art, index) => {
                 art = String(art).trim();
-                const existingRow = isEditMode && existingMatrix.length > 0 ? existingMatrix.find(r => String(r.art_no).replace(/\s+/g, '').split('|')[0] == String(art).replace(/\s+/g, '').split('|')[0]) : null;
+                const normalizedArt = String(art).replace(/\s+/g, '').split('|')[0];
+                const existingRow = isEditMode && existingMatrix.length > 0
+                    ? ((existingMatrix[index] && String(existingMatrix[index].art_no).replace(/\s+/g, '').split('|')[0] == normalizedArt)
+                        ? existingMatrix[index]
+                        : existingMatrix.find(r => String(r.art_no).replace(/\s+/g, '').split('|')[0] == normalizedArt))
+                    : null;
 
                 let oldRow = null;
                 if (oldMatrix && oldMatrix.length > 0) {
@@ -2913,20 +2923,20 @@
                 const matchedArt = (currentArtData && currentArtData.length > 0)
                     ? currentArtData.find(d => String(d.art_no).trim() == String(art).trim())
                     : null;
-                const isFabric = (catId == 1);
                 const isDhoti = !!(matchedArt && (matchedArt.is_dhoti || matchedArt.store_category_id == 7));
-                if (!isFabric && !isDhoti && !isCanvas) return;
+                const isFabric = !isDhoti && (catId == 1);
+                if (!isFabric && !isCanvas) return;
 
                 let hasAutoCons = false;
-                if (matchedArt && !isFabric && !isDhoti && (matchedArt.fs_cons != null || matchedArt.hs_cons != null)) {
+                if (matchedArt && !isFabric && (matchedArt.fs_cons != null || matchedArt.hs_cons != null)) {
                     hasAutoCons = true;
                 }
 
                 const isLocked = isFgConverted;
                 const isTaskReadOnly = isLocked ? 'readonly tabindex="-1"' : '';
-                const readonlyAttr = (!isFabric && !isDhoti && !hasAutoCons && !isCanvas) ? '' : ((isFabric || isDhoti || isCanvas) ? isTaskReadOnly : 'readonly tabindex="-1"');
-                const rowClass = (isFabric || isDhoti || isCanvas) ? 'cat1-row' : (hasAutoCons ? 'cat2-row-auto' : 'cat2-row-manual');
-                const styleAttr = (isFabric || isDhoti || hasAutoCons || isCanvas) ? '' : 'style="display: none;"';
+                const readonlyAttr = (!isFabric && !hasAutoCons && !isCanvas) ? '' : ((isFabric || isCanvas) ? isTaskReadOnly : 'readonly tabindex="-1"');
+                const rowClass = (isFabric || isCanvas) ? 'cat1-row' : (hasAutoCons ? 'cat2-row-auto' : 'cat2-row-manual');
+                const styleAttr = (isFabric || hasAutoCons || isCanvas) ? '' : 'style="display: none;"';
 
                 let fgArtNo = '';
                 if (capturedMatrix[art] && capturedMatrix[art].fg_art_no !== undefined && capturedMatrix[art].fg_art_no !== null && capturedMatrix[art].fg_art_no !== 'null' && String(capturedMatrix[art].fg_art_no).trim() !== '') {
@@ -3006,6 +3016,47 @@
             calculateMatrixTotals(true);
         }
 
+        function syncMasterFromMatrix() {
+            if (isCanvasMode() || isSyncing) return;
+            isSyncing = true;
+            try {
+                const colSums = { fs: {}, hs: {} };
+                $('#article-qty-matrix-body tr.cat1-row').each(function() {
+                    $(this).find('.qty-input').each(function() {
+                        const col = $(this).data('col') || '';
+                        const val = parseFloat($(this).val()) || 0;
+                        if (col.startsWith('fs-')) {
+                            const sz = col.slice(3);
+                            colSums.fs[sz] = (colSums.fs[sz] || 0) + val;
+                        } else if (col.startsWith('hs-')) {
+                            const sz = col.slice(3);
+                            colSums.hs[sz] = (colSums.hs[sz] || 0) + val;
+                        }
+                    });
+                });
+
+                currentSizes.forEach((size, idx) => {
+                    ['fs', 'hs'].forEach(type => {
+                        const total = colSums[type][size] || 0;
+                        const $inputs = $(`.qty-direct-input[data-type="${type}"][data-size="${size}"]`);
+                        if ($inputs.length === 1) {
+                            $inputs.val(total > 0 ? total : '');
+                        } else if ($inputs.length > 1) {
+                            $inputs.first().val(total > 0 ? total : '');
+                            $inputs.slice(1).val('');
+                        }
+                    });
+                    const totalFs = colSums.fs[size] || 0;
+                    const totalHs = colSums.hs[size] || 0;
+                    $(`#hidden-matrix-items-container input[name="matrix_items[${idx}][qty_fs]"]`).val(totalFs > 0 ? totalFs : '');
+                    $(`#hidden-matrix-items-container input[name="matrix_items[${idx}][qty_hs]"]`).val(totalHs > 0 ? totalHs : '');
+                });
+                updateSleeveJson();
+            } finally {
+                isSyncing = false;
+            }
+        }
+
         $(document).on('input', '.qty-input', function() {
             if (isSyncing) return;
             const $el = $(this);
@@ -3013,6 +3064,7 @@
             if ($row.closest('table').is('#article-qty-matrix')) {
                 window._isMatrixManuallyEdited = true;
                 calculateMatrixTotals();
+                syncMasterFromMatrix();
             }
         });
 
@@ -3106,7 +3158,7 @@
                         const rowCatId = $row.data('category');
                         const rowIsDhoti = ($row.data('is-dhoti') == 1);
 
-                        if (rowCatId == 1 || rowCatId == 7 || rowIsDhoti || isCanvas) {
+                        if ((rowCatId == 1 && !rowIsDhoti) || isCanvas) {
                             cat1ColSums[col] = (cat1ColSums[col] || 0) + val;
                         }
 
@@ -3272,7 +3324,7 @@
 
         renderSleeveInstanceList();
         renderCuttingSizeTable(currentSizes, currentRatios);
-        syncMatrixWithMasterTable(true); 
+        syncMatrixWithMasterTable(!(isEditMode && existingMatrix && existingMatrix.length > 0));
         updateQuantityRowVisibility();
 
         if (sleeveInstances && sleeveInstances.length > 0) {
@@ -3431,26 +3483,32 @@
         });
 
         function updateLayMarkSleeveOptions() {
-            let hasFS = sleeveInstances.some(i => i.type === 'fs');
-            let hasHS = sleeveInstances.some(i => i.type === 'hs');
-            
-            // If neither is present, fallback to F/S as default
-            if (!hasFS && !hasHS) {
-                hasFS = true;
-            }
-
-            $('.sleeve-input').each(function() {
-                let currentVal = $(this).val();
-                $(this).empty();
-                if(hasFS) $(this).append('<option value="F/S">F/S</option>');
-                if(hasHS) $(this).append('<option value="H/S">H/S</option>');
+            let wasSyncing = isSyncing;
+            isSyncing = true;
+            try {
+                let hasFS = sleeveInstances.some(i => i.type === 'fs');
+                let hasHS = sleeveInstances.some(i => i.type === 'hs');
                 
-                if(currentVal && $(this).find(`option[value="${currentVal}"]`).length) {
-                    $(this).val(currentVal);
-                } else {
-                    $(this).trigger('change');
+                // If neither is present, fallback to F/S as default
+                if (!hasFS && !hasHS) {
+                    hasFS = true;
                 }
-            });
+
+                $('.sleeve-input').each(function() {
+                    let currentVal = $(this).val();
+                    $(this).empty();
+                    if(hasFS) $(this).append('<option value="F/S">F/S</option>');
+                    if(hasHS) $(this).append('<option value="H/S">H/S</option>');
+                    
+                    if(currentVal && $(this).find(`option[value="${currentVal}"]`).length) {
+                        $(this).val(currentVal);
+                    } else {
+                        $(this).trigger('change');
+                    }
+                });
+            } finally {
+                isSyncing = wasSyncing;
+            }
         }
 
         function renderSleeveInstanceList() {
@@ -3651,7 +3709,7 @@
                         <input type="hidden" name="fabrics[${index}][store_category_id]" value="${catId}">
                         <input type="hidden" name="fabrics[${index}][art_no]" value="${art}">
                         <input type="hidden" name="fabrics[${index}][stock_entry_id]" value="${currentArtInfo?.stock_entry_id || ''}">
-                        <input type="hidden" name="fabrics[${index}][mtr]" class="mtr-input" data-art="${art}" value="${captured.mtr[art] || ''}">
+                        <input type="hidden" class="mtr-input" data-art="${art}" value="${captured.mtr[art] || ''}">
                         <input type="hidden" name="fabrics[${index}][total_qty]" class="total-qty-hidden" data-art="${art}" value="">
                         <input type="hidden" name="fabrics[${index}][grn_image]" value="${grnImageName || ''}">
                     `;
@@ -4433,7 +4491,7 @@
                                     $(this).attr('placeholder', '0');
                                     const $row = $(this).closest('tr');
                                     const catId = $row.data('category');
-                                    if (catId != 1 || isCanvas) {
+                                    if ((catId != 1 && !$row.hasClass('cat1-row')) || isCanvas) {
                                         const uom = ($row.attr('data-uom') || '').toUpperCase();
                                         let finalCalc = totalVal > 0 ? (uom === 'PCS' ? Math.round(totalVal).toString() : totalVal.toString()) : '';
 
@@ -4553,15 +4611,32 @@
                 }
             }
 
-            if (matrixData[0]) {
-                currentSizes.forEach(size => {
+            const masterTotals = { fs: {}, hs: {} };
+            for (const fIndex in matrixData) {
+                ['fs', 'hs'].forEach(type => {
+                    if (!matrixData[fIndex][type]) return;
+                    for (const sz in matrixData[fIndex][type]) {
+                        masterTotals[type][sz] = (masterTotals[type][sz] || 0) + (matrixData[fIndex][type][sz] || 0);
+                    }
+                });
+            }
+
+            if (Object.keys(matrixData).length > 0) {
+                currentSizes.forEach((size, idx) => {
                     ['fs', 'hs'].forEach(type => {
-                        const val = (matrixData[0][type] && matrixData[0][type][size]) ? matrixData[0][type][size] : '';
-                        const $masterInput = $(`.qty-direct-input[data-type="${type}"][data-size="${size}"]`);
-                        if ($masterInput.length) {
-                            $masterInput.val(val || '');
+                        const val = masterTotals[type][size] || 0;
+                        const $inputs = $(`.qty-direct-input[data-type="${type}"][data-size="${size}"]`);
+                        if ($inputs.length === 1) {
+                            $inputs.val(val > 0 ? val : '');
+                        } else if ($inputs.length > 1) {
+                            $inputs.first().val(val > 0 ? val : '');
+                            $inputs.slice(1).val('');
                         }
                     });
+                    const totalFs = masterTotals.fs[size] || 0;
+                    const totalHs = masterTotals.hs[size] || 0;
+                    $(`#hidden-matrix-items-container input[name="matrix_items[${idx}][qty_fs]"]`).val(totalFs > 0 ? totalFs : '');
+                    $(`#hidden-matrix-items-container input[name="matrix_items[${idx}][qty_hs]"]`).val(totalHs > 0 ? totalHs : '');
                 });
                 updateSleeveJson();
             }
@@ -4570,6 +4645,7 @@
         }
 
         $(document).on('input', 'input[name*="[no_of_lay]"], input[name*="[meter]"], .lay-mark-table input', function() {
+            if (isSyncing) return;
             window._isMatrixManuallyEdited = false;
             if (!isCanvasMode()) {
                 calculateMatrixFromLayMarks();
@@ -4579,6 +4655,7 @@
         });
 
         $(document).on('change select2:select select2:unselect', '.select2-size-multi, [name*="[sleeve]"]', function() {
+            if (isSyncing) return;
             window._isMatrixManuallyEdited = false;
             if (!isCanvasMode()) {
                 calculateMatrixFromLayMarks();
@@ -5078,6 +5155,11 @@
                     $fabricTbody.append(row);
                 } else {
                     $accTbody.append(row);
+                }
+
+                const $hiddenMtr = $(`.mtr-input[data-art="${artNo}"]`);
+                if ($hiddenMtr.length && $hiddenMtr.attr('type') === 'hidden') {
+                    $hiddenMtr.val(usedStr);
                 }
             });
 

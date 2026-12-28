@@ -432,6 +432,10 @@ class JobCardEntryController extends Controller
                 $fabrics = $request->input('fabrics', []);
                 $articleMatrix = collect($request->input('article_matrix', []));
 
+                if (is_array($fabrics) && count($fabrics) > 0 && $articleMatrix->isEmpty()) {
+                    $validator->errors()->add('article_matrix', 'Article Quantity Matrix data was not received (possible PHP max_input_vars limit). Please increase max_input_vars or try again.');
+                }
+
                 $isJobCardCompleted = false;
                 if ($id) {
                     $jcStatusCheck = JobCardEntry::where('id', $id)->value('status');
@@ -961,6 +965,21 @@ class JobCardEntryController extends Controller
                         $removedFd->layMarks()->delete();
                         $removedFd->delete();
                     }
+                }
+
+                $baseFabricIds = $jobCard->fabricDetails()
+                    ->where(function ($q) {
+                        $q->where('is_additional', 0)->orWhereNull('is_additional');
+                    })
+                    ->pluck('id');
+                $actualBaseFs = (float) JobCardMatrixQuantity::whereIn('job_card_fabric_detail_id', $baseFabricIds)->sum('qty_fs');
+                $actualBaseHs = (float) JobCardMatrixQuantity::whereIn('job_card_fabric_detail_id', $baseFabricIds)->sum('qty_hs');
+                if (($actualBaseFs + $actualBaseHs) > 0) {
+                    $jobCard->update([
+                        'total_qty_fs' => $actualBaseFs + $existingAddFs,
+                        'total_qty_hs' => $actualBaseHs + $existingAddHs,
+                        'grand_total_qty' => $actualBaseFs + $actualBaseHs + $existingAddQty,
+                    ]);
                 }
 
                 if ($request->has('production_stages')) {

@@ -76,7 +76,7 @@
                         @endforeach
                     </select>
                 </div>
-                <div class="col-6 col-md-4 col-xl-2" id="store_type_filter_col" style="{{ request('report_type') === 'stock-inward-sales' ? '' : 'display: none;' }}">
+                <div class="col-6 col-md-4 col-xl-2" id="store_type_filter_col" style="{{ in_array($selectedReportType ?? request('report_type'), ['stock-inward-sales', 'brand-sales', 'brandwise-sales']) ? '' : 'display: none;' }}">
                     <label class="form-label small fw-bold text-muted">Store Type</label>
                     <select class="form-select select2" name="store_type_id" id="filter_store_type_id">
                         <option value="all" {{ (request('store_type_id') == 'all' || empty(request('store_type_id'))) ? 'selected' : '' }}>All Store Types</option>
@@ -554,6 +554,9 @@ $(document).ready(function() {
             if (targetTabId === 'stock-inward-sales') {
                 $('#store_type_filter_col').show();
                 $('#store_location_filter_col').show();
+            } else if (targetTabId === 'brand-sales' || targetTabId === 'brandwise-sales') {
+                $('#store_type_filter_col').show();
+                $('#store_location_filter_col').hide();
             } else if (targetTabId === 'brandwise-finalized-stock') {
                 $('#store_type_filter_col').hide();
                 $('#store_location_filter_col').show();

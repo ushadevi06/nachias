@@ -504,10 +504,14 @@ class PurchaseReportController extends Controller
         foreach (array_chunk($stockItemIds, 5000) as $idChunk) {
             $jcQuery = DB::table('job_card_issue_items as jcii')
                 ->join('job_card_entries as jce', 'jcii.job_card_entry_id', '=', 'jce.id')
+                ->leftJoin('job_card_fabric_details as jcfd', function ($join) {
+                    $join->on('jcii.job_card_article_matrix_id', '=', 'jcfd.id')
+                        ->whereNull('jcfd.deleted_at');
+                })
                 ->whereIn('jcii.stock_entry_item_id', $idChunk)
                 ->whereNull('jcii.deleted_at')
                 ->whereNull('jce.deleted_at');
-            $whereDate($jcQuery, 'DATE(COALESCE(jce.job_card_date, jcii.created_at))');
+            $whereDate($jcQuery, 'DATE(COALESCE(jcfd.stock_date, jce.job_card_date, jcii.created_at))');
             $jcOut = $jcQuery->groupBy('jcii.stock_entry_item_id')
                 ->selectRaw('jcii.stock_entry_item_id as item_id, SUM(jcii.qty_issue) as total_qty')
                 ->pluck('total_qty', 'item_id');

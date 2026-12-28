@@ -43,6 +43,7 @@ window.initBrandwiseSalesTable = function() {
                     d.brand_id = $('select[name="brand_id"]').val();
                     d.customer_id = $('select[name="customer_id"]').val();
                     d.store_id = $('select[name="store_id"]').val();
+                    d.store_type_id = $('#filter_store_type_id').val();
                 }
             },
             columns: [

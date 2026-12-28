@@ -1923,14 +1923,7 @@ class WarehouseReportController extends Controller
             case 'brandwise-sales':
                 $fromDate = $request->from_date ? date('Y-m-d', strtotime(str_replace('/', '-', $request->from_date))) : date('Y-m-d', strtotime('-30 days'));
                 $toDate = $request->to_date ? date('Y-m-d', strtotime(str_replace('/', '-', $request->to_date))) : date('Y-m-d');
-
-                $allowedStoreIds = DB::table('store_types')
-                    ->whereIn('store_type_name', ['FINISHED GOODS', 'SINGLE STORE (ASSORTED)'])
-                    ->pluck('id')
-                    ->toArray();
-                if (empty($allowedStoreIds)) {
-                    $allowedStoreIds = [3, 12];
-                }
+                $storeTypeIdFilter = ($request->store_type_id && $request->store_type_id !== 'all') ? (int) $request->store_type_id : null;
 
                 $query = SalesInvoiceItem::query()
                     ->join('sales_invoices', 'sales_invoice_items.sales_invoice_id', '=', 'sales_invoices.id')
@@ -1960,11 +1953,11 @@ class WarehouseReportController extends Controller
                           ->orWhereRaw('LOWER(sales_invoices.einvoice_status) != ?', ['cancelled']);
                     })
                     ->whereNull('sales_invoices.cancellation_date')
-                    ->where(function ($q) use ($allowedStoreIds) {
-                        $q->whereIn('sales_invoices.store_id', $allowedStoreIds)
-                          ->orWhereNull('sales_invoices.store_id');
-                    })
                     ->whereBetween('sales_invoices.inv_date', [$fromDate, $toDate]);
+
+                if ($storeTypeIdFilter) {
+                    $query->whereRaw('COALESCE(stock_entry_items.store_type_id, sales_invoices.store_id) = ?', [$storeTypeIdFilter]);
+                }
 
                 if ($request->brand_id) {
                     $query->where('brands.id', $request->brand_id);
