@@ -315,98 +315,105 @@ class ProductionReportController extends Controller
                     ]);
 
                 case 'performance-report':
-                    $perfQuery = TaskAssignEmployee::with([
-                        'task.jobCard',
-                        'task.stage.operationStage',
-                        'task.operationStage',
-                        'employee',
-                        'service'
-                    ]);
+                    $perfQuery = DB::table('task_assign_employees as tae')
+                        ->leftJoin('tasks as t', function ($join) {
+                            $join->on('tae.task_id', '=', 't.id')
+                                ->whereNull('t.deleted_at');
+                        })
+                        ->leftJoin('job_card_entries as jc', function ($join) {
+                            $join->on('t.job_card_entry_id', '=', 'jc.id')
+                                ->whereNull('jc.deleted_at');
+                        })
+                        ->leftJoin('process_schedules as ps', 't.stage_id', '=', 'ps.id')
+                        ->leftJoin('operation_stages as os', function ($join) {
+                            $join->on('ps.operation_stage_id', '=', 'os.id')
+                                ->whereNull('os.deleted_at');
+                        })
+                        ->leftJoin('users as u', function ($join) {
+                            $join->on('tae.issued_to', '=', 'u.id')
+                                ->whereNull('u.deleted_at');
+                        })
+                        ->leftJoin('production_services as srv', function ($join) {
+                            $join->on('tae.service_id', '=', 'srv.id')
+                                ->whereNull('srv.deleted_at');
+                        })
+                        ->whereNull('tae.deleted_at');
 
                     if ($fromDate) {
-                        $perfQuery->where('issue_date', '>=', $fromDate);
+                        $perfQuery->where('tae.issue_date', '>=', $fromDate);
                     }
                     if ($toDate) {
-                        $perfQuery->where('issue_date', '<=', $toDate);
+                        $perfQuery->where('tae.issue_date', '<=', $toDate);
                     }
                     if ($unitId) {
-                        $perfQuery->whereHas('task.jobCard', function ($q) use ($unitId) {
-                            $q->where('service_provider_id', $unitId);
+                        $perfQuery->where('jc.service_provider_id', $unitId);
+                    }
+
+                    $totalRecords = (clone $perfQuery)->count();
+
+                    if ($search !== '') {
+                        $likeSearch = '%' . $search . '%';
+                        $perfQuery->where(function ($q) use ($likeSearch) {
+                            $q->where('t.job_card_no', 'like', $likeSearch)
+                                ->orWhere('jc.job_card_no', 'like', $likeSearch)
+                                ->orWhere('srv.service_name', 'like', $likeSearch)
+                                ->orWhere('u.name', 'like', $likeSearch)
+                                ->orWhere('os.operation_stage_name', 'like', $likeSearch);
                         });
                     }
-                    $assignments = $perfQuery->orderBy('id', 'desc')->get();
-                    $rows = [];
 
-                    foreach ($assignments as $assign) {
-                        $assigned = (float) $assign->issue_qty;
+                    $summary = (clone $perfQuery)->selectRaw('
+                        COUNT(*) as cnt,
+                        COALESCE(SUM(COALESCE(tae.issue_qty, 0)), 0) as tot_assigned,
+                        COALESCE(SUM(COALESCE(tae.completed_qty, 0)), 0) as tot_completed,
+                        COALESCE(SUM(GREATEST(0, COALESCE(tae.issue_qty, 0) - (COALESCE(tae.completed_qty, 0) + COALESCE(tae.wastage_qty, 0)))), 0) as tot_pending
+                    ')->first();
+
+                    $recordsFiltered = (int) ($summary->cnt ?? 0);
+                    $totAssigned = (float) ($summary->tot_assigned ?? 0);
+                    $totCompleted = (float) ($summary->tot_completed ?? 0);
+                    $totPending = (float) ($summary->tot_pending ?? 0);
+                    $overallEfficiency = ($totAssigned > 0) ? round(($totCompleted / $totAssigned) * 100, 1) : 0;
+
+                    $perfQuery->select(
+                        DB::raw("COALESCE(NULLIF(t.job_card_no, ''), jc.job_card_no, 'N/A') as jc_no"),
+                        DB::raw("COALESCE(srv.service_name, 'N/A') as serv_name"),
+                        DB::raw("COALESCE(u.name, 'N/A') as emp_name"),
+                        DB::raw("COALESCE(os.operation_stage_name, 'N/A') as stage_name"),
+                        DB::raw('COALESCE(tae.issue_qty, 0) as assigned_qty'),
+                        DB::raw('COALESCE(tae.completed_qty, 0) as completed_qty'),
+                        DB::raw('COALESCE(tae.wastage_qty, 0) as wastage_qty')
+                    )->orderBy('tae.id', 'desc');
+
+                    if (!$isExport) {
+                        $perfQuery->offset($start)->limit($length);
+                    }
+
+                    $pageData = [];
+                    foreach ($perfQuery->get() as $assign) {
+                        $assigned = (float) $assign->assigned_qty;
                         $completed = (float) $assign->completed_qty;
                         $pending = max(0, $assigned - ($completed + (float) $assign->wastage_qty));
                         $efficiency = ($assigned > 0) ? round(($completed / $assigned) * 100, 2) : 0;
 
-                        $stageName = 'N/A';
-                        if ($assign->task) {
-                            if ($assign->task->stage && $assign->task->stage->operationStage) {
-                                $stageName = $assign->task->stage->operationStage->operation_stage_name;
-                            } elseif ($assign->task->operationStage) {
-                                $stageName = $assign->task->operationStage->operation_stage_name;
-                            }
+                        $badgeClass = 'bg-label-danger';
+                        if ($efficiency >= 90) {
+                            $badgeClass = 'bg-label-success';
+                        } elseif ($efficiency >= 70) {
+                            $badgeClass = 'bg-label-warning';
                         }
 
-                        $badgeClass = 'bg-label-danger';
-                        if ($efficiency >= 90)
-                            $badgeClass = 'bg-label-success';
-                        elseif ($efficiency >= 70)
-                            $badgeClass = 'bg-label-warning';
-
-                        $jcNo = $assign->task->job_card_no ?? ($assign->task->jobCard->job_card_no ?? 'N/A');
-                        $servName = $assign->service->service_name ?? 'N/A';
-                        $empName = $assign->employee->name ?? 'N/A';
-
-                        $rows[] = [
-                            'job_card_no' => '<strong>' . htmlspecialchars($jcNo) . '</strong>',
-                            'service' => htmlspecialchars($servName),
-                            'employee' => htmlspecialchars($empName),
-                            'stage' => htmlspecialchars($stageName),
+                        $pageData[] = [
+                            'job_card_no' => '<strong>' . htmlspecialchars($assign->jc_no) . '</strong>',
+                            'service' => htmlspecialchars($assign->serv_name),
+                            'employee' => htmlspecialchars($assign->emp_name),
+                            'stage' => htmlspecialchars($assign->stage_name),
                             'assigned_qty' => number_format($assigned),
                             'completed_qty' => '<span class="text-success">' . number_format($completed) . '</span>',
                             'pending_qty' => '<span class="text-danger">' . number_format($pending) . '</span>',
                             'efficiency' => '<span class="badge ' . $badgeClass . ' rounded-pill">' . $efficiency . '%</span>',
-                            '_raw_assigned' => $assigned,
-                            '_raw_completed' => $completed,
-                            '_raw_pending' => $pending,
-                            '_search_text' => strtolower(implode(' ', [
-                                $jcNo,
-                                $servName,
-                                $empName,
-                                $stageName,
-                                $assigned,
-                                number_format($assigned),
-                                $completed,
-                                number_format($completed),
-                                $pending,
-                                number_format($pending),
-                                $efficiency,
-                                $efficiency . '%'
-                            ]))
                         ];
                     }
-
-                    $totalRecords = count($rows);
-                    if ($search !== '') {
-                        $lowerSearch = strtolower($search);
-                        $filteredRows = array_values(array_filter($rows, function ($r) use ($lowerSearch) {
-                            return strpos($r['_search_text'], $lowerSearch) !== false;
-                        }));
-                    } else {
-                        $filteredRows = $rows;
-                    }
-                    $recordsFiltered = count($filteredRows);
-                    $pageData = $isExport ? $filteredRows : array_slice($filteredRows, $start, $length);
-
-                    $totAssigned = array_sum(array_column($filteredRows, '_raw_assigned'));
-                    $totCompleted = array_sum(array_column($filteredRows, '_raw_completed'));
-                    $totPending = array_sum(array_column($filteredRows, '_raw_pending'));
-                    $overallEfficiency = ($totAssigned > 0) ? round(($totCompleted / $totAssigned) * 100, 1) : 0;
 
                     return response()->json([
                         'draw' => $draw,
@@ -422,89 +429,103 @@ class ProductionReportController extends Controller
                     ]);
 
                 case 'process-wise':
-                    $sectionQuery = TaskAssignEmployee::with(['task.jobCard', 'task.operationStage', 'task.stage.operationStage', 'service']);
+                    $sectionQuery = DB::table('task_assign_employees as tae')
+                        ->leftJoin('tasks as t', function ($join) {
+                            $join->on('tae.task_id', '=', 't.id')
+                                ->whereNull('t.deleted_at');
+                        })
+                        ->leftJoin('job_card_entries as jc', function ($join) {
+                            $join->on('t.job_card_entry_id', '=', 'jc.id')
+                                ->whereNull('jc.deleted_at');
+                        })
+                        ->leftJoin('process_schedules as ps', 't.stage_id', '=', 'ps.id')
+                        ->leftJoin('operation_stages as os', function ($join) {
+                            $join->on('ps.operation_stage_id', '=', 'os.id')
+                                ->whereNull('os.deleted_at');
+                        })
+                        ->leftJoin('production_services as srv', function ($join) {
+                            $join->on('tae.service_id', '=', 'srv.id')
+                                ->whereNull('srv.deleted_at');
+                        })
+                        ->whereNull('tae.deleted_at');
 
                     if ($unitId) {
-                        $sectionQuery->whereHas('task.jobCard', function ($q) use ($unitId) {
-                            $q->where('service_provider_id', $unitId);
-                        });
+                        $sectionQuery->where('jc.service_provider_id', $unitId);
+                    }
+                    if ($brandId) {
+                        $sectionQuery->where('jc.brand_id', $brandId);
                     }
                     if ($fromDate) {
-                        $sectionQuery->where('issue_date', '>=', $fromDate);
+                        $sectionQuery->where('tae.issue_date', '>=', $fromDate);
                     }
                     if ($toDate) {
-                        $sectionQuery->where('issue_date', '<=', $toDate);
+                        $sectionQuery->where('tae.issue_date', '<=', $toDate);
                     }
 
-                    $groups = $sectionQuery->get()->groupBy(function ($item) {
-                        return ($item->task->job_card_entry_id ?? 0) . '-' . ($item->task->stage_id ?? 0) . '-' . ($item->service_id ?? 0);
-                    });
+                    $groupedQuery = $sectionQuery
+                        ->groupBy(
+                            DB::raw('COALESCE(t.job_card_entry_id, 0)'),
+                            DB::raw('COALESCE(t.stage_id, 0)'),
+                            DB::raw('COALESCE(tae.service_id, 0)')
+                        )
+                        ->select(
+                            DB::raw("COALESCE(NULLIF(MAX(t.job_card_no), ''), MAX(jc.job_card_no), 'N/A') as jc_no"),
+                            DB::raw("COALESCE(MAX(srv.service_name), 'N/A') as serv_name"),
+                            DB::raw("COALESCE(MAX(os.operation_stage_name), 'N/A') as stage_name"),
+                            DB::raw('SUM(COALESCE(tae.issue_qty, 0)) as plan_qty'),
+                            DB::raw('SUM(COALESCE(tae.inprogress_qty, 0)) as inproc_qty'),
+                            DB::raw('SUM(COALESCE(tae.completed_qty, 0)) as comp_qty'),
+                            DB::raw("SUM(CASE WHEN t.status = 'Hold' THEN COALESCE(tae.issue_qty, 0) ELSE 0 END) as hold_qty")
+                        );
 
-                    $rows = [];
-                    foreach ($groups as $group) {
-                        $first = $group->first();
+                    $outerQuery = DB::query()->fromSub($groupedQuery, 'pw');
 
-                        $stageName = 'N/A';
-                        if ($first->task) {
-                            if ($first->task->stage && $first->task->stage->operationStage) {
-                                $stageName = $first->task->stage->operationStage->operation_stage_name;
-                            } elseif ($first->task->operationStage) {
-                                $stageName = $first->task->operationStage->operation_stage_name;
-                            }
-                        }
+                    $totalRecords = (clone $outerQuery)->count();
 
-                        $jcNo = $first->task->job_card_no ?? ($first->task->jobCard->job_card_no ?? 'N/A');
-                        $servName = $first->service->service_name ?? 'N/A';
+                    if ($search !== '') {
+                        $likeSearch = '%' . $search . '%';
+                        $outerQuery->where(function ($q) use ($likeSearch) {
+                            $q->where('jc_no', 'like', $likeSearch)
+                                ->orWhere('serv_name', 'like', $likeSearch)
+                                ->orWhere('stage_name', 'like', $likeSearch);
+                        });
+                    }
 
-                        $planQty = (float) $group->sum('issue_qty');
-                        $inprocQty = (float) $group->sum('inprogress_qty');
-                        $compQty = (float) $group->sum('completed_qty');
-                        $holdQty = (float) (($first->task && $first->task->status == 'Hold') ? $group->sum('issue_qty') : 0);
+                    $summary = (clone $outerQuery)->selectRaw('
+                        COUNT(*) as cnt,
+                        COALESCE(SUM(plan_qty), 0) as tot_plan,
+                        COALESCE(SUM(inproc_qty), 0) as tot_inproc,
+                        COALESCE(SUM(comp_qty), 0) as tot_comp,
+                        COALESCE(SUM(hold_qty), 0) as tot_hold
+                    ')->first();
 
-                        $rows[] = [
-                            'job_card_no' => '<strong>' . htmlspecialchars($jcNo) . '</strong>',
-                            'service_name' => $servName,
-                            'process_name' => $stageName,
+                    $recordsFiltered = (int) ($summary->cnt ?? 0);
+                    $totPlan = (float) ($summary->tot_plan ?? 0);
+                    $totInprocess = (float) ($summary->tot_inproc ?? 0);
+                    $totCompleted = (float) ($summary->tot_comp ?? 0);
+                    $totHold = (float) ($summary->tot_hold ?? 0);
+
+                    if (!$isExport) {
+                        $outerQuery->offset($start)->limit($length);
+                    }
+
+                    $pageData = [];
+                    foreach ($outerQuery->get() as $row) {
+                        $planQty = (float) $row->plan_qty;
+                        $inprocQty = (float) $row->inproc_qty;
+                        $compQty = (float) $row->comp_qty;
+                        $holdQty = (float) $row->hold_qty;
+
+                        $pageData[] = [
+                            'job_card_no' => '<strong>' . htmlspecialchars($row->jc_no) . '</strong>',
+                            'service_name' => $row->serv_name,
+                            'process_name' => $row->stage_name,
                             'task_plan' => '<span class="text-primary">' . number_format($planQty) . '</span>',
                             'inprocess' => '<span class="text-warning">' . number_format($inprocQty) . '</span>',
                             'completed' => '<span class="text-success">' . number_format($compQty) . '</span>',
                             'hold' => '<span class="text-danger">' . number_format($holdQty) . '</span>',
-                            '_raw_plan' => $planQty,
-                            '_raw_inprocess' => $inprocQty,
-                            '_raw_completed' => $compQty,
-                            '_raw_hold' => $holdQty,
-                            '_search_text' => strtolower(implode(' ', [
-                                $jcNo,
-                                $servName,
-                                $stageName,
-                                $planQty,
-                                number_format($planQty),
-                                $inprocQty,
-                                number_format($inprocQty),
-                                $compQty,
-                                number_format($compQty),
-                                $holdQty,
-                                number_format($holdQty)
-                            ]))
                         ];
                     }
-
-                    $totalRecords = count($rows);
-                    if ($search !== '') {
-                        $lowerSearch = strtolower($search);
-                        $filteredRows = array_values(array_filter($rows, function ($r) use ($lowerSearch) {
-                            return strpos($r['_search_text'], $lowerSearch) !== false;
-                        }));
-                    } else {
-                        $filteredRows = $rows;
-                    }
-                    $recordsFiltered = count($filteredRows);
-                    $pageData = $isExport ? $filteredRows : array_slice($filteredRows, $start, $length);
-
-                    $totPlan = array_sum(array_column($filteredRows, '_raw_plan'));
-                    $totInprocess = array_sum(array_column($filteredRows, '_raw_inprocess'));
-                    $totCompleted = array_sum(array_column($filteredRows, '_raw_completed'));
-                    $totHold = array_sum(array_column($filteredRows, '_raw_hold'));
 
                     return response()->json([
                         'draw' => $draw,
@@ -520,9 +541,13 @@ class ProductionReportController extends Controller
                     ]);
 
                 case 'completion-report':
+                    $statusFilter = trim((string) $request->get('jc_status', ''));
                     $compQuery = JobCardEntry::with(['serviceProvider'])->where('grand_total_qty', '>', 0);
                     if ($unitId) {
                         $compQuery->where('service_provider_id', $unitId);
+                    }
+                    if ($brandId) {
+                        $compQuery->where('brand_id', $brandId);
                     }
                     if ($fromDate) {
                         $compQuery->where('job_card_date', '>=', $fromDate);
@@ -547,6 +572,20 @@ class ProductionReportController extends Controller
                             ->max('receipt_date');
 
                         $isCompleted = ($jc->grand_total_qty > 0) && ($totalReceived >= $jc->grand_total_qty);
+
+                        $completionState = ($isCompleted && $lastReceiptDate)
+                            ? 'Completed'
+                            : ($totalReceived > 0 ? 'In Progress' : 'Pending');
+
+                        if ($statusFilter !== '') {
+                            if (in_array(strtolower($statusFilter), ['completed', 'in progress', 'pending'], true)) {
+                                if (strcasecmp($completionState, $statusFilter) !== 0) {
+                                    continue;
+                                }
+                            } elseif (strcasecmp((string) ($jc->status ?? ''), $statusFilter) !== 0) {
+                                continue;
+                            }
+                        }
 
                         $statusLabel = 'Pending';
                         $statusClass = 'warning';
@@ -580,6 +619,7 @@ class ProductionReportController extends Controller
                         $jcNo = $jc->job_card_no ?? '';
                         $uName = $jc->serviceProvider->name ?? 'N/A';
                         $qtyVal = (float) ($jc->grand_total_qty ?? 0);
+                        $issueDt = $jc->job_card_date ? date('d-M-Y', strtotime($jc->job_card_date)) : 'N/A';
                         $targetDt = $jc->delivery_date ? date('d-M-Y', strtotime($jc->delivery_date)) : 'N/A';
                         $compDt = ($isCompleted && $lastReceiptDate) ? date('d-M-Y', strtotime($lastReceiptDate)) : '-';
 
@@ -587,6 +627,7 @@ class ProductionReportController extends Controller
                             'job_card_no' => '<strong>' . htmlspecialchars($jcNo) . '</strong>',
                             'unit' => htmlspecialchars($uName),
                             'quantity' => number_format($qtyVal),
+                            'issue_date' => $issueDt,
                             'target_date' => $targetDt,
                             'completed_date' => $compDt,
                             'days_taken' => '<span class="badge bg-label-' . $statusClass . ' rounded-pill">' . $statusLabel . '</span>',
@@ -596,6 +637,7 @@ class ProductionReportController extends Controller
                                 $uName,
                                 $qtyVal,
                                 number_format($qtyVal),
+                                $issueDt,
                                 $targetDt,
                                 $compDt,
                                 $statusLabel
@@ -628,16 +670,22 @@ class ProductionReportController extends Controller
                     ]);
 
                 case 'brand-production':
+                    $brandId = $request->brand_id;
                     $receiptItemsQuery = ProductionReceiptItem::with([
                         'productionReceipt.jobCard.brand',
                         'productionReceipt.jobCard.item.style',
                         'productionReceipt.jobCard.serviceProvider',
                         'productionReceipt.jobCard.fabricDetails'
                     ])
-                        ->whereHas('productionReceipt', function ($q) use ($unitId, $fromDate, $toDate) {
-                            if ($unitId) {
-                                $q->whereHas('jobCard', function ($jcQuery) use ($unitId) {
-                                    $jcQuery->where('service_provider_id', $unitId);
+                        ->whereHas('productionReceipt', function ($q) use ($unitId, $brandId, $fromDate, $toDate) {
+                            if ($unitId || $brandId) {
+                                $q->whereHas('jobCard', function ($jcQuery) use ($unitId, $brandId) {
+                                    if ($unitId) {
+                                        $jcQuery->where('service_provider_id', $unitId);
+                                    }
+                                    if ($brandId) {
+                                        $jcQuery->where('brand_id', $brandId);
+                                    }
                                 });
                             }
                             if ($fromDate) {
@@ -649,17 +697,56 @@ class ProductionReportController extends Controller
                             $q->where('status', 'Posted');
                         });
 
-                    $groups = $receiptItemsQuery->get()->groupBy(function ($item) {
+                    $resolveSleeve = function ($item) {
+                        $jc = $item->productionReceipt->jobCard ?? null;
+                        $brandName = strtoupper(trim((string) ($jc->brand->brand_name ?? '')));
+                        if (
+                            str_contains($brandName, 'ACCESSORIES') ||
+                            in_array($brandName, ['DHOTIS', 'MAINTANCE'], true)
+                        ) {
+                            return '-';
+                        }
+
+                        $variant = strtoupper(trim((string) ($item->size_variant ?? '')));
+                        if (str_contains($variant, 'F/S') || str_contains($variant, 'FULL')) {
+                            return 'Full Sleeve';
+                        }
+                        if (str_contains($variant, 'H/S') || str_contains($variant, 'HALF')) {
+                            return 'Half Sleeve';
+                        }
+                        if ($variant !== '') {
+                            return '-';
+                        }
+
+                        if ($jc && (float) $jc->total_qty_fs > 0) {
+                            return 'Full Sleeve';
+                        }
+                        if ($jc && (float) $jc->total_qty_hs > 0) {
+                            return 'Half Sleeve';
+                        }
+                        return '-';
+                    };
+
+                    $groups = $receiptItemsQuery->get()->groupBy(function ($item) use ($resolveSleeve) {
                         $jc = $item->productionReceipt->jobCard;
-                        return ($jc->brand_id ?? 0) . '-' . ($jc->item_id ?? 0) . '-' . ($jc->service_provider_id ?? 0);
+                        $sleeve = $resolveSleeve($item);
+                        return ($jc->brand_id ?? 0) . '-' . ($jc->item_id ?? 0) . '-' . ($jc->service_provider_id ?? 0) . '-' . $sleeve;
                     });
 
                     $rows = [];
                     foreach ($groups as $group) {
                         $first = $group->first();
                         $jc = $first->productionReceipt->jobCard;
+                        $sleeve = $resolveSleeve($first);
+                        $qty = (float) $group->sum('qty_to_receive');
+                        if ($qty <= 0) {
+                            continue;
+                        }
 
-                        $styleName = 'N/A';
+                        $brandName = $jc->brand->brand_name ?? 'N/A';
+                        $isAccessoryBrand = str_contains(strtoupper(trim((string) $brandName)), 'ACCESSORIES');
+
+                        $styleName = $isAccessoryBrand ? '-' : 'N/A';
                         if ($jc && $jc->item && $jc->item->style) {
                             $styleName = $jc->item->style->style_name ?? $jc->item->name;
                         } elseif ($jc && $jc->fabricDetails && $jc->fabricDetails->first()) {
@@ -671,56 +758,32 @@ class ProductionReportController extends Controller
                                     ->first();
                                 if ($stockItem && $stockItem->style) {
                                     $styleName = $stockItem->style->style_name;
-                                } else {
+                                } elseif (!$isAccessoryBrand) {
                                     $styleName = $firstFabric->art_no;
                                 }
                             }
                         }
 
-                        $brandName = $jc->brand->brand_name ?? 'N/A';
                         $unitName = $jc->serviceProvider->name ?? 'N/A';
+                        $sleeveShort = $sleeve === 'Full Sleeve' ? 'FS' : ($sleeve === 'Half Sleeve' ? 'HS' : $sleeve);
 
-                        if ($jc && $jc->total_qty_fs > 0) {
-                            $qtyFs = (float) $group->where('productionReceipt.jobCard.total_qty_fs', '>', 0)->sum('qty_to_receive');
-                            $rows[] = [
-                                'brand' => '<strong>' . htmlspecialchars($brandName) . '</strong>',
-                                'style' => htmlspecialchars($styleName),
-                                'sleeve' => 'Full Sleeve',
-                                'qty' => number_format($qtyFs),
-                                'unit' => htmlspecialchars($unitName),
-                                '_raw_qty' => $qtyFs,
-                                '_search_text' => strtolower(implode(' ', [
-                                    $brandName,
-                                    $styleName,
-                                    'Full Sleeve',
-                                    'FS',
-                                    $unitName,
-                                    $qtyFs,
-                                    number_format($qtyFs)
-                                ]))
-                            ];
-                        }
-
-                        if ($jc && $jc->total_qty_hs > 0) {
-                            $qtyHs = (float) $group->where('productionReceipt.jobCard.total_qty_hs', '>', 0)->sum('qty_to_receive');
-                            $rows[] = [
-                                'brand' => '<strong>' . htmlspecialchars($brandName) . '</strong>',
-                                'style' => htmlspecialchars($styleName),
-                                'sleeve' => 'Half Sleeve',
-                                'qty' => number_format($qtyHs),
-                                'unit' => htmlspecialchars($unitName),
-                                '_raw_qty' => $qtyHs,
-                                '_search_text' => strtolower(implode(' ', [
-                                    $brandName,
-                                    $styleName,
-                                    'Half Sleeve',
-                                    'HS',
-                                    $unitName,
-                                    $qtyHs,
-                                    number_format($qtyHs)
-                                ]))
-                            ];
-                        }
+                        $rows[] = [
+                            'brand' => '<strong>' . htmlspecialchars($brandName) . '</strong>',
+                            'style' => htmlspecialchars($styleName),
+                            'sleeve' => $sleeve,
+                            'qty' => number_format($qty),
+                            'unit' => htmlspecialchars($unitName),
+                            '_raw_qty' => $qty,
+                            '_search_text' => strtolower(implode(' ', [
+                                $brandName,
+                                $styleName,
+                                $sleeve,
+                                $sleeveShort,
+                                $unitName,
+                                $qty,
+                                number_format($qty)
+                            ]))
+                        ];
                     }
 
                     $totalRecords = count($rows);
@@ -1443,71 +1506,76 @@ class ProductionReportController extends Controller
                     ]);
 
                 case 'employee-efficiency':
-                    $query = TaskAssignEmployee::with([
-                        'employee',
-                        'service',
-                        'task.jobCard.serviceProvider',
-                        'task.stage.operationStage',
-                        'task.operationStage'
-                    ])->whereNotNull('issued_to');
+                    $empEffQuery = DB::table('task_assign_employees as tae')
+                        ->join('users as u', function ($join) {
+                            $join->on('tae.issued_to', '=', 'u.id')
+                                ->whereNull('u.deleted_at');
+                        })
+                        ->leftJoin('tasks as t', function ($join) {
+                            $join->on('tae.task_id', '=', 't.id')
+                                ->whereNull('t.deleted_at');
+                        })
+                        ->leftJoin('job_card_entries as jc', function ($join) {
+                            $join->on('t.job_card_entry_id', '=', 'jc.id')
+                                ->whereNull('jc.deleted_at');
+                        })
+                        ->leftJoin('process_schedules as ps', 't.stage_id', '=', 'ps.id')
+                        ->leftJoin('operation_stages as os', function ($join) {
+                            $join->on('ps.operation_stage_id', '=', 'os.id')
+                                ->whereNull('os.deleted_at');
+                        })
+                        ->whereNull('tae.deleted_at')
+                        ->whereNotNull('tae.issued_to');
 
                     if ($fromDate) {
-                        $query->where(function ($q) use ($fromDate) {
-                            $q->where('issue_date', '>=', $fromDate)
+                        $empEffQuery->where(function ($q) use ($fromDate) {
+                            $q->where('tae.issue_date', '>=', $fromDate)
                                 ->orWhere(function ($sub) use ($fromDate) {
-                                    $sub->whereNull('issue_date')->whereDate('created_at', '>=', $fromDate);
+                                    $sub->whereNull('tae.issue_date')->whereDate('tae.created_at', '>=', $fromDate);
                                 });
                         });
                     }
                     if ($toDate) {
-                        $query->where(function ($q) use ($toDate) {
-                            $q->where('issue_date', '<=', $toDate)
+                        $empEffQuery->where(function ($q) use ($toDate) {
+                            $q->where('tae.issue_date', '<=', $toDate)
                                 ->orWhere(function ($sub) use ($toDate) {
-                                    $sub->whereNull('issue_date')->whereDate('created_at', '<=', $toDate);
+                                    $sub->whereNull('tae.issue_date')->whereDate('tae.created_at', '<=', $toDate);
                                 });
                         });
                     }
                     if ($unitId) {
-                        $query->where(function ($q) use ($unitId) {
-                            $q->whereHas('task.jobCard', function ($jcQ) use ($unitId) {
-                                $jcQ->where('service_provider_id', $unitId);
-                            })->orWhereHas('employee', function ($empQ) use ($unitId) {
-                                $empQ->where('service_provider_id', $unitId);
-                            });
+                        $empEffQuery->where(function ($q) use ($unitId) {
+                            $q->where('jc.service_provider_id', $unitId)
+                                ->orWhere('u.service_provider_id', $unitId);
                         });
                     }
 
-                    $allAssignments = $query->get();
-                    $grouped = $allAssignments->groupBy('issued_to');
+                    $groupedRows = $empEffQuery
+                        ->groupBy('u.id', 'u.emp_id', 'u.name', 'u.operation_stage_id')
+                        ->select(
+                            'u.id as user_id',
+                            'u.emp_id as user_emp_id',
+                            'u.name as user_name',
+                            'u.operation_stage_id',
+                            DB::raw('SUM(COALESCE(tae.total_hrs, 0)) as total_hours'),
+                            DB::raw('SUM(COALESCE(tae.issue_qty, 0)) as target_qty'),
+                            DB::raw("SUM(CASE WHEN COALESCE(tae.completed_qty, 0) > 0 THEN tae.completed_qty WHEN tae.status = 'Completed' THEN COALESCE(tae.issue_qty, 0) ELSE 0 END) as completed_qty"),
+                            DB::raw("GROUP_CONCAT(DISTINCT NULLIF(TRIM(tae.remarks), '') SEPARATOR ', ') as remarks_str"),
+                            DB::raw("GROUP_CONCAT(DISTINCT os.operation_stage_name SEPARATOR ', ') as fallback_stages")
+                        )
+                        ->get();
+
+                    $stageNameMap = OperationStage::pluck('operation_stage_name', 'id')->toArray();
 
                     $rows = [];
                     $summaryTotalHours = 0;
                     $summaryTotalTarget = 0;
                     $summaryTotalCompleted = 0;
 
-                    foreach ($grouped as $empId => $assignments) {
-                        $emp = $assignments->first()->employee;
-                        if (!$emp)
-                            continue;
-
-                        $tasksDone = $assignments->map(function ($a) {
-                            return $a->service ? $a->service->service_name : ($a->task && $a->task->task_no ? $a->task->task_no : null);
-                        })->filter()->unique()->values();
-
-                        $tasksStr = $tasksDone->implode(' + ');
-
-                        $totalHours = (float) $assignments->sum(function ($a) {
-                            return (float) ($a->total_hrs ?? 0);
-                        });
-
-                        $targetQty = (float) $assignments->sum(function ($a) {
-                            return (float) ($a->issue_qty ?? 0);
-                        });
-
-                        $completedQty = (float) $assignments->sum(function ($a) {
-                            return (float) ($a->completed_qty > 0 ? $a->completed_qty : ($a->status === 'Completed' ? $a->issue_qty : 0));
-                        });
-
+                    foreach ($groupedRows as $grp) {
+                        $totalHours = (float) $grp->total_hours;
+                        $targetQty = (float) $grp->target_qty;
+                        $completedQty = (float) $grp->completed_qty;
                         $pendingQty = max(0, $targetQty - $completedQty);
                         $efficiency = ($targetQty > 0) ? round(($completedQty / $targetQty) * 100, 1) : 0;
 
@@ -1515,45 +1583,48 @@ class ProductionReportController extends Controller
                         $summaryTotalTarget += $targetQty;
                         $summaryTotalCompleted += $completedQty;
 
-                        $remarksList = $assignments->pluck('remarks')->filter(function ($r) {
-                            return !empty(trim($r));
-                        })->unique()->values();
-                        $remarksStr = $remarksList->isNotEmpty() ? $remarksList->implode(', ') : '-';
+                        $remarksStr = !empty($grp->remarks_str) ? $grp->remarks_str : '-';
 
-                        $designation = $emp->operation_stages_names ?: '-';
-                        if ($designation === '-') {
-                            $stageNames = $assignments->map(function ($a) {
-                                if ($a->task && $a->task->stage && $a->task->stage->operationStage) {
-                                    return $a->task->stage->operationStage->operation_stage_name;
-                                } elseif ($a->task && $a->task->operationStage) {
-                                    return $a->task->operationStage->operation_stage_name;
-                                }
-                                return null;
-                            })->filter()->unique()->values();
-                            if ($stageNames->isNotEmpty()) {
-                                $designation = $stageNames->implode(', ');
+                        $designation = '-';
+                        if (!empty($grp->operation_stage_id)) {
+                            $stageIds = is_string($grp->operation_stage_id) ? json_decode($grp->operation_stage_id, true) : $grp->operation_stage_id;
+                            if (is_numeric($stageIds)) {
+                                $stageIds = [(int) $stageIds];
                             }
+                            if (is_array($stageIds) && !empty($stageIds)) {
+                                $names = array_values(array_filter(array_map(function ($sid) use ($stageNameMap) {
+                                    return $stageNameMap[$sid] ?? null;
+                                }, $stageIds)));
+                                if (!empty($names)) {
+                                    $designation = implode(', ', $names);
+                                }
+                            }
+                        }
+                        if ($designation === '-' && !empty($grp->fallback_stages)) {
+                            $designation = $grp->fallback_stages;
                         }
 
                         $effBadge = 'bg-label-danger';
-                        if ($efficiency >= 95)
+                        if ($efficiency >= 95) {
                             $effBadge = 'bg-label-success';
-                        elseif ($efficiency >= 75)
+                        } elseif ($efficiency >= 75) {
                             $effBadge = 'bg-label-warning';
+                        }
 
-                        $empCode = $emp->emp_id ?: 'EMP' . $emp->id;
+                        $empCode = $grp->user_emp_id ?: 'EMP' . $grp->user_id;
 
-                        $empNameHtml = '<a href="javascript:void(0)" class="fw-bold text-primary view-emp-tasks text-decoration-none" data-emp-id="' . $emp->id . '" data-emp-name="' . htmlspecialchars($emp->name) . '" data-emp-code="' . htmlspecialchars($empCode) . '" data-designation="' . htmlspecialchars($designation) . '" title="Click to view task-wise breakdown">' . htmlspecialchars($emp->name) . ' <i class="ri ri-external-link-line small opacity-75 ms-1"></i></a>';
+                        $empNameHtml = '<a href="javascript:void(0)" class="fw-bold text-primary view-emp-tasks text-decoration-none" data-emp-id="' . $grp->user_id . '" data-emp-name="' . htmlspecialchars($grp->user_name) . '" data-emp-code="' . htmlspecialchars($empCode) . '" data-designation="' . htmlspecialchars($designation) . '" title="Click to view task-wise breakdown">' . htmlspecialchars($grp->user_name) . ' <i class="ri ri-external-link-line small opacity-75 ms-1"></i></a>';
 
-                        $targetQtyHtml = '<a href="javascript:void(0)" class="fw-bold text-primary view-emp-jobs text-decoration-none" data-emp-id="' . $emp->id . '" data-emp-name="' . htmlspecialchars($emp->name) . '" data-emp-code="' . htmlspecialchars($empCode) . '" data-designation="' . htmlspecialchars($designation) . '" title="Click to view job card summary">' . number_format($targetQty) . ' Pcs <i class="ri ri-file-list-line small opacity-75 ms-1"></i></a>';
+                        $targetQtyHtml = '<a href="javascript:void(0)" class="fw-bold text-primary view-emp-jobs text-decoration-none" data-emp-id="' . $grp->user_id . '" data-emp-name="' . htmlspecialchars($grp->user_name) . '" data-emp-code="' . htmlspecialchars($empCode) . '" data-designation="' . htmlspecialchars($designation) . '" title="Click to view job card summary">' . number_format($targetQty) . ' Pcs <i class="ri ri-file-list-line small opacity-75 ms-1"></i></a>';
+
+                        $hoursFormatted = fmod($totalHours, 1) !== 0.0 ? number_format($totalHours, 1) : number_format($totalHours, 0);
 
                         $rows[] = [
                             'emp_id_raw' => $empCode,
                             'emp_id' => '<span class="badge bg-label-secondary font-monospace">' . htmlspecialchars($empCode) . '</span>',
                             'employee_name' => $empNameHtml,
                             'designation' => htmlspecialchars($designation),
-                            'task' => '<span class="fw-semibold text-dark">' . htmlspecialchars($tasksStr ?: '-') . '</span>',
-                            'hours_working' => '<span class="fw-bold">' . (fmod($totalHours, 1) !== 0.0 ? number_format($totalHours, 1) : number_format($totalHours, 0)) . '</span>',
+                            'hours_working' => '<span class="fw-bold">' . $hoursFormatted . '</span>',
                             'target_qty' => $targetQtyHtml,
                             'completed' => '<span class="text-success fw-bold">' . number_format($completedQty) . ' Pcs</span>',
                             'pending' => '<span class="text-danger fw-semibold">' . number_format($pendingQty) . ' Pcs</span>',
@@ -1561,12 +1632,11 @@ class ProductionReportController extends Controller
                             'remark' => htmlspecialchars($remarksStr),
                             '_search_text' => strtolower(implode(' ', [
                                 $empCode,
-                                $emp->name,
+                                $grp->user_name,
                                 $designation,
-                                $tasksStr,
                                 $remarksStr,
                                 $totalHours,
-                                (fmod($totalHours, 1) !== 0.0 ? number_format($totalHours, 1) : number_format($totalHours, 0)),
+                                $hoursFormatted,
                                 $targetQty,
                                 number_format($targetQty),
                                 $completedQty,

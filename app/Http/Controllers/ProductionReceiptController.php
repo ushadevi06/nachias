@@ -323,7 +323,7 @@ class ProductionReceiptController extends Controller
 
         if ($id) {
             $currentReceipt = ProductionReceipt::find($id);
-            $jobCards = JobCardEntry::with(['serviceProvider', 'fabricDetails', 'tasks'])
+            $jobCards = JobCardEntry::with(['brand', 'serviceProvider', 'fabricDetails', 'tasks', 'issueItems.rawMaterial', 'issueItems.stockEntryItem.rawMaterial', 'issueItems.stockEntryItem.brand', 'issueItems.fabricDetail'])
                 ->where(function ($query) use ($currentReceipt, $fullyReceivedJobCardIds) {
                     $query->where(function ($sub) use ($fullyReceivedJobCardIds) {
                         $sub->whereNotIn('id', $fullyReceivedJobCardIds)
@@ -332,12 +332,20 @@ class ProductionReceiptController extends Controller
                     if ($currentReceipt && $currentReceipt->job_card_id) {
                         $query->orWhere('id', $currentReceipt->job_card_id);
                     }
-                })->orderBy('id', 'desc')->get();
+                })->orderBy('id', 'desc')->get()
+                ->filter(function ($jc) use ($currentReceipt) {
+                    if ($currentReceipt && $currentReceipt->job_card_id == $jc->id) {
+                        return true;
+                    }
+                    return $this->isJobCardFullyIssued($jc);
+                })->values();
         } else {
-            $jobCards = JobCardEntry::with(['serviceProvider', 'fabricDetails', 'tasks'])
+            $jobCards = JobCardEntry::with(['brand', 'serviceProvider', 'fabricDetails', 'tasks', 'issueItems.rawMaterial', 'issueItems.stockEntryItem.rawMaterial', 'issueItems.stockEntryItem.brand', 'issueItems.fabricDetail'])
                 ->whereNotIn('id', $fullyReceivedJobCardIds)
                 ->whereHas('tasks')
-                ->orderBy('id', 'desc')->get();
+                ->orderBy('id', 'desc')->get()
+                ->filter(fn($jc) => $this->isJobCardFullyIssued($jc))
+                ->values();
         }
 
         $jobCardReceipts = ProductionReceipt::with('items')->whereIn('job_card_id', $jobCards->pluck('id'))->when($id, fn($q) => $q->where('id', '!=', $id))->get();
@@ -774,6 +782,10 @@ class ProductionReceiptController extends Controller
 
     private function resolveItemStyleId($jobCard, array $itemData): ?int
     {
+        if ($jobCard && !empty($jobCard->style_id)) {
+            return (int) $jobCard->style_id;
+        }
+
         $artNo = trim((string) ($itemData['art_no'] ?? ''));
         $size = trim((string) ($itemData['size'] ?? ''));
         $sizeVariant = trim((string) ($itemData['size_variant'] ?? ''));
@@ -1282,6 +1294,7 @@ class ProductionReceiptController extends Controller
         $jobCard = JobCardEntry::with([
             'serviceProvider',
             'brand',
+            'style',
             'purchaseOrder.supplier',
             'purchaseOrder.items.style',
             'item',
@@ -1299,10 +1312,10 @@ class ProductionReceiptController extends Controller
         }
 
         $issueItemsCount = \App\Models\JobCardIssueItem::where('job_card_entry_id', $jobCard->id)->count();
-        if ($issueItemsCount == 0) {
+        if ($issueItemsCount == 0 || !$this->isJobCardFullyIssued($jobCard)) {
             return response()->json([
                 'success' => false,
-                'message' => 'The selected Job Card has not been issued yet. Please issue the Job Card before creating a Production Receipt.'
+                'message' => 'The selected Job Card has not been fully issued yet (Fabric, Accessories, and Dhoti if applicable). Please issue all items before creating a Production Receipt.'
             ]);
         }
 
@@ -1643,62 +1656,72 @@ class ProductionReceiptController extends Controller
                             ->first();
                     }
 
-                    $styleCode = $fallbackStyleCode;
-                    $styleName = $fallbackStyleName;
-                    
-                    if (!$styleCode && isset($stockStyle) && $stockStyle) {
-                        $styleCode = $stockStyle->style_code;
-                        $styleName = $stockStyle->style_name;
-                    }
+                    $sleeveCode = str_replace('/', '', $sleeve);
 
-                    $styleId = ($barcodeMaster && $barcodeMaster->style_id) ? $barcodeMaster->style_id : null;
-                    if (!$styleId) {
-                        $anyBm = \App\Models\BarcodeMaster::where('job_card_entry_id', $jobCard->id)->whereNotNull('style_id')->first();
-                        if ($anyBm) {
-                            $styleId = $anyBm->style_id;
-                        } elseif (!empty($normalizedArtNo)) {
-                            $anyBm = \App\Models\BarcodeMaster::where('art_no', $normalizedArtNo)->whereNotNull('style_id')->first();
+                    if ($jobCard->style) {
+                        $styleId = $jobCard->style->id;
+                        $styleCode = $jobCard->style->code;
+                        $styleName = $jobCard->style->style_name;
+                        $fallbackCode = implode('-', array_filter([trim($brandCode), trim($styleCode), $sleeveCode], function($v) { return $v !== ''; }));
+                        $itemCode = str_replace('/', '', $fallbackCode);
+                        $itemName = trim($brandName . ' ' . $styleName . ($sleeve ? ' ' . $sleeve : ''));
+                    } else {
+                        $styleCode = $fallbackStyleCode;
+                        $styleName = $fallbackStyleName;
+                        
+                        if (!$styleCode && isset($stockStyle) && $stockStyle) {
+                            $styleCode = $stockStyle->style_code;
+                            $styleName = $stockStyle->style_name;
+                        }
+
+                        $styleId = ($barcodeMaster && $barcodeMaster->style_id) ? $barcodeMaster->style_id : null;
+                        if (!$styleId) {
+                            $anyBm = \App\Models\BarcodeMaster::where('job_card_entry_id', $jobCard->id)->whereNotNull('style_id')->first();
                             if ($anyBm) {
                                 $styleId = $anyBm->style_id;
+                            } elseif (!empty($normalizedArtNo)) {
+                                $anyBm = \App\Models\BarcodeMaster::where('art_no', $normalizedArtNo)->whereNotNull('style_id')->first();
+                                if ($anyBm) {
+                                    $styleId = $anyBm->style_id;
+                                }
                             }
                         }
-                    }
 
-                    if ($styleId) {
-                        if ($styleId == 4) {
-                            $styleId = 3;
-                        }
-                        $style = \App\Models\Style::find($styleId);
-                        if ($style && (strtoupper(trim($style->code ?? '')) === 'STD' || stripos($style->style_name ?? '', 'STRIPED') !== false)) {
-                            $checkedStyle = \App\Models\Style::where('code', 'CKD')->orWhere('style_name', 'CHECKED')->first();
-                            if ($checkedStyle) {
-                                $style = $checkedStyle;
-                                $styleId = $checkedStyle->id;
+                        if ($styleId) {
+                            if ($styleId == 4) {
+                                $styleId = 3;
+                            }
+                            $style = \App\Models\Style::find($styleId);
+                            if ($style && (strtoupper(trim($style->code ?? '')) === 'STD' || stripos($style->style_name ?? '', 'STRIPED') !== false)) {
+                                $checkedStyle = \App\Models\Style::where('code', 'CKD')->orWhere('style_name', 'CHECKED')->first();
+                                if ($checkedStyle) {
+                                    $style = $checkedStyle;
+                                    $styleId = $checkedStyle->id;
+                                }
+                            }
+                            if ($style) {
+                                $styleCode = $style->code;
+                                $styleName = $style->style_name;
                             }
                         }
-                        if ($style) {
-                            $styleCode = $style->code;
-                            $styleName = $style->style_name;
+                        $fallbackCode = implode('-', array_filter([trim($brandCode), trim($styleCode), $sleeveCode], function($v) { return $v !== ''; }));
+                        $useBmCode = $barcodeMaster && $barcodeMaster->item_code && ($barcodeMaster->style_id || empty($styleCode));
+                        $itemCode = str_replace('/', '', $useBmCode ? $barcodeMaster->item_code : $fallbackCode);
+                        $itemName = ($useBmCode && $barcodeMaster->item_name) ? $barcodeMaster->item_name : null;
+                        if (!$itemName && isset($anyBm) && $anyBm && !empty($anyBm->item_name)) {
+                            $baseName = trim(preg_replace('/\b(F\/S|H\/S|Full|Half)\b/i', '', $anyBm->item_name));
+                            $itemName = trim($baseName . ($sleeve ? ' ' . $sleeve : ''));
                         }
-                    }
-                    $sleeveCode = str_replace('/', '', $sleeve);
-                    $fallbackCode = implode('-', array_filter([trim($brandCode), trim($styleCode), $sleeveCode], function($v) { return $v !== ''; }));
-                    $useBmCode = $barcodeMaster && $barcodeMaster->item_code && ($barcodeMaster->style_id || empty($styleCode));
-                    $itemCode = str_replace('/', '', $useBmCode ? $barcodeMaster->item_code : $fallbackCode);
-                    $itemName = ($useBmCode && $barcodeMaster->item_name) ? $barcodeMaster->item_name : null;
-                    if (!$itemName && isset($anyBm) && $anyBm && !empty($anyBm->item_name)) {
-                        $baseName = trim(preg_replace('/\b(F\/S|H\/S|Full|Half)\b/i', '', $anyBm->item_name));
-                        $itemName = trim($baseName . ($sleeve ? ' ' . $sleeve : ''));
-                    }
-                    if (!$itemName) {
-                        $itemName = trim($brandName . ' ' . $styleName . ($sleeve ? ' ' . $sleeve : ''));
-                    }
+                        if (!$itemName) {
+                            $itemName = trim($brandName . ' ' . $styleName . ($sleeve ? ' ' . $sleeve : ''));
+                        }
 
-                    if (!empty($fgArtNo) && empty($styleName)) {
-                        $styleCode = trim($fgArtNo);
-                        $styleName = trim($fgArtNo);
-                        $itemCode = str_replace('/', '', trim($fgArtNo));
-                        $itemName = $brandName ? ($brandName . ' ' . trim($fgArtNo) . ($sleeve ? ' ' . $sleeve : '')) : trim($fgArtNo);
+                        if (!empty($fgArtNo) && empty($styleName)) {
+                            $styleCode = trim($fgArtNo);
+                            $styleName = trim($fgArtNo);
+                            $itemCode = str_replace('/', '', trim($fgArtNo));
+                            $itemName = $brandName ? ($brandName . ' ' . trim($fgArtNo) . ($sleeve ? ' ' . $sleeve : '')) : trim($fgArtNo);
+                        }
                     }
 
                     if ($isCanvas) {
@@ -1726,23 +1749,45 @@ class ProductionReceiptController extends Controller
                         $itemName = $matchedRm ? $matchedRm->name : (!empty($size) && $cleanBaseName !== '' ? ($cleanBaseName . ' ' . $size . ' SIZE') : $displayArtNo);
                     }
 
-                    $itemPrice = \App\Models\ItemPrice::where('status', 'Active')
-                        ->where(function($q) use ($itemCode, $normalizedArtNo, $fgArtNo, $displayArtNo) {
-                            $q->where('finished_item_code', $itemCode)
-                              ->orWhere('art_no', $normalizedArtNo)
-                              ->orWhere('art_no', $displayArtNo);
-                            if (!empty($fgArtNo)) {
-                                $q->orWhere('art_no', trim($fgArtNo))
-                                  ->orWhere('finished_item_code', trim($fgArtNo));
-                            }
-                        })
-                        ->where(function($q) use ($size) {
-                            $q->where('size', $size)->orWhereNull('size')->orWhere('size', '');
-                        })
-                        ->whereDate('effective_from', '<=', now())
-                        ->orderBy('effective_from', 'desc')
-                        ->orderBy('id', 'desc')
-                        ->first();
+                    if ($jobCard->style && !$isCanvas) {
+                        $itemPrice = \App\Models\ItemPrice::where('status', 'Active')
+                            ->where('finished_item_code', $itemCode)
+                            ->where(function($q) use ($normalizedArtNo, $fgArtNo, $displayArtNo) {
+                                $q->where('art_no', $normalizedArtNo)
+                                  ->orWhere('art_no', $displayArtNo)
+                                  ->orWhereNull('art_no')
+                                  ->orWhere('art_no', '');
+                                if (!empty($fgArtNo)) {
+                                    $q->orWhere('art_no', trim($fgArtNo));
+                                }
+                            })
+                            ->where(function($q) use ($size) {
+                                $q->where('size', $size)->orWhereNull('size')->orWhere('size', '');
+                            })
+                            ->whereDate('effective_from', '<=', now())
+                            ->orderByRaw('CASE WHEN art_no IS NOT NULL AND art_no != "" THEN 0 ELSE 1 END ASC')
+                            ->orderBy('effective_from', 'desc')
+                            ->orderBy('id', 'desc')
+                            ->first();
+                    } else {
+                        $itemPrice = \App\Models\ItemPrice::where('status', 'Active')
+                            ->where(function($q) use ($itemCode, $normalizedArtNo, $fgArtNo, $displayArtNo) {
+                                $q->where('finished_item_code', $itemCode)
+                                  ->orWhere('art_no', $normalizedArtNo)
+                                  ->orWhere('art_no', $displayArtNo);
+                                if (!empty($fgArtNo)) {
+                                    $q->orWhere('art_no', trim($fgArtNo))
+                                      ->orWhere('finished_item_code', trim($fgArtNo));
+                                }
+                            })
+                            ->where(function($q) use ($size) {
+                                $q->where('size', $size)->orWhereNull('size')->orWhere('size', '');
+                            })
+                            ->whereDate('effective_from', '<=', now())
+                            ->orderBy('effective_from', 'desc')
+                            ->orderBy('id', 'desc')
+                            ->first();
+                    }
 
                     if (!$itemPrice) {
                         $missingPriceArtNos[$displayArtNo] = $displayArtNo;
@@ -1785,13 +1830,13 @@ class ProductionReceiptController extends Controller
 
                     $tempGrouped[$key] = [
                         'item_id' => $jobCard->item_id ?? null,
-                        'item_code' => $isCanvas ? $itemName : ($barcodeMaster && $barcodeMaster->item_code ? str_replace('/', '', $barcodeMaster->item_code) : $itemCode),
+                        'item_code' => $isCanvas ? $itemName : ($jobCard->style ? $itemCode : ($barcodeMaster && $barcodeMaster->item_code ? str_replace('/', '', $barcodeMaster->item_code) : $itemCode)),
                         'service_name' => $serviceName,
                         'sleeve' => $sleeve,
                         'size' => $size,
                         'item_name' => $itemName,
                         'art_no' => $isCanvas ? '' : ($displayArtNo ?: null),
-                        'description' => $isCanvas ? '' : trim($barcodeMaster && $barcodeMaster->item_name ? $barcodeMaster->item_name : $itemName),
+                        'description' => $isCanvas ? '' : trim($jobCard->style ? $itemName : ($barcodeMaster && $barcodeMaster->item_name ? $barcodeMaster->item_name : $itemName)),
                         'size_variant' => $sizeVariant,
                         'unit_price' => floatval($unitPrice),
                         'mrp' => floatval($mrp),
@@ -2411,5 +2456,72 @@ class ProductionReceiptController extends Controller
             'balance_unallocated' => max(0, round($pendingQty - $sumReasonQty, 2)),
             'saved_count' => count($cleanReasons),
         ]);
+    }
+
+    /**
+     * Check whether all non-additional Job Card items (including Accessories and Dhoti when applicable) are issued.
+     */
+    private function isJobCardFullyIssued(JobCardEntry $jobCard): bool
+    {
+        $jobCard->loadMissing([
+            'brand',
+            'fabricDetails',
+            'issueItems.rawMaterial',
+            'issueItems.stockEntryItem.rawMaterial',
+            'issueItems.stockEntryItem.brand',
+            'issueItems.fabricDetail',
+        ]);
+
+        $issueItems = $jobCard->issueItems;
+        if ($issueItems->isEmpty()) {
+            return false;
+        }
+
+        $issuedByMatrixId = $issueItems->keyBy('job_card_article_matrix_id');
+        foreach ($jobCard->fabricDetails as $fd) {
+            if (!empty($fd->is_additional)) {
+                continue;
+            }
+            $issued = $issuedByMatrixId->get($fd->id);
+            if (!$issued || floatval($issued->qty_used ?? 0) <= 0) {
+                return false;
+            }
+        }
+
+        $hasAccessory = false;
+        $hasDhoti = false;
+        foreach ($issueItems as $ii) {
+            if (floatval($ii->qty_used ?? 0) <= 0) {
+                continue;
+            }
+            $catId = (int) ($ii->rawMaterial->store_category_id
+                ?? ($ii->stockEntryItem->store_category_id
+                    ?? ($ii->stockEntryItem->rawMaterial->store_category_id ?? 0)));
+            if ($catId === 0 && $ii->fabricDetail && !empty($ii->fabricDetail->art_no)) {
+                $artNo = trim((string) $ii->fabricDetail->art_no);
+                $catId = (int) (StockEntryItem::where('art_no', $artNo)->whereNotNull('store_category_id')->orderByDesc('id')->value('store_category_id')
+                    ?? RawMaterial::where('code', $artNo)->orWhere('name', $artNo)->value('store_category_id')
+                    ?? 1);
+            }
+            $brandNameUpper = strtoupper(trim((string) ($ii->stockEntryItem->brand->brand_name ?? '')));
+            if ($catId === 7 || in_array($brandNameUpper, ['DHOTIS', 'DHOTI'], true)) {
+                $hasDhoti = true;
+            } elseif ($catId !== 1 && $catId !== 0) {
+                $hasAccessory = true;
+            }
+        }
+
+        $jcBrandName = strtoupper(trim((string) ($jobCard->brand->brand_name ?? '')));
+        $isCanvas = in_array($jcBrandName, ['CANVAS ACCESSORIES', 'CANVAS ACCESSORIES (CAS)'], true);
+        $isDhotiBrand = strpos($jcBrandName, 'DHOTI') !== false;
+
+        if (!$isCanvas && !$hasAccessory) {
+            return false;
+        }
+        if ($isDhotiBrand && !$hasDhoti) {
+            return false;
+        }
+
+        return true;
     }
 }
