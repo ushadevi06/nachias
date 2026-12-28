@@ -523,24 +523,7 @@ $.extend(true, $.fn.dataTable.defaults, {
 
 $(document).ready(function() {
     function syncReportUrl(activeTabId) {
-        const url = new URL(window.location.href);
-        const params = new URLSearchParams();
-
-        $('#warehouseReportForm').serializeArray().forEach(function(field) {
-            if (field.name !== 'warehouse_id' && field.name !== 'report_type') {
-                params.set(field.name, field.value || '');
-            }
-        });
-
-        params.set('report_type', activeTabId);
-        params.set('active_tab', activeTabId);
-
-        const warehouseId = activeTabId === 'warehouse-summary'
-            ? ($('#top_warehouse_select').val() || 'all')
-            : ($('#filter_warehouse_id').val() || 'all');
-        params.set('warehouse_id', warehouseId);
-
-        window.history.replaceState({}, '', url.pathname + '?' + params.toString());
+        // Keep the URL clean (/warehouse_reports) without appending form query parameters
     }
 
     function syncReportFilterVisibility() {

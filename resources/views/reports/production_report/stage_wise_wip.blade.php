@@ -85,17 +85,6 @@
 #stageWipMatrixTable th, #stageWipMatrixTable td {
     padding: 6px 12px !important;
 }
-div.dataTables_processing {
-    position: absolute !important;
-    top: 50% !important;
-    left: 50% !important;
-    transform: translate(-50%, -50%) !important;
-    margin: 0 !important;
-    padding: 0 !important;
-    background: transparent !important;
-    border: none !important;
-    z-index: 1100 !important;
-}
 </style>
 
 <script>
@@ -282,11 +271,10 @@ function initStageWipDataTable(services, stageId) {
         pageLength: 10,
         lengthMenu: [10, 25, 50, 100],
         language: {
-            processing: '<div class="d-flex align-items-center justify-content-center p-3 bg-white border border-primary rounded shadow text-primary fw-bold" style="min-width: 250px;"><div class="spinner-border spinner-border-sm me-2 text-primary" role="status"></div> Loading Stage WIP records...</div>',
             emptyTable: '<div class="text-center py-4 text-muted"><i class="ri-inbox-line ri-2x mb-2 d-block text-secondary"></i>No records found</div>',
             zeroRecords: '<div class="text-center py-3 text-muted">No matching records found</div>'
         },
-        dom: '<"row"<"col-sm-12 col-md-6"l><"col-sm-12 col-md-6 d-flex justify-content-center justify-content-md-end"f>>t<"row"<"col-sm-12 col-md-6"i><"col-sm-12 col-md-6"p>>',
+        dom: '<"row"<"col-sm-12 col-md-6"l><"col-sm-12 col-md-6 d-flex justify-content-center justify-content-md-end"f>>rt<"row"<"col-sm-12 col-md-6"i><"col-sm-12 col-md-6"p>>',
         buttons: [
             {
                 extend: 'excel',

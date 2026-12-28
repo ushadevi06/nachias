@@ -759,6 +759,7 @@ Route::middleware(['auth.admin', 'auth.session', 'role.active', 'employee.active
     Route::post('job_card_entries/issue-items/{id}', [JobCardEntryController::class, 'issue_items'])->name('job_card_entries.issue_items');
     Route::get('job_card_entries/fabric-consumption-pdf/{id}', [JobCardEntryController::class, 'fabricConsumptionPdf'])->name('job_card_entries.fabric_consumption_pdf');
     Route::get('job_card_entries/accessories-consumption-pdf/{id}', [JobCardEntryController::class, 'accessoriesConsumptionPdf'])->name('job_card_entries.accessories_consumption_pdf');
+    Route::get('job_card_entries/dhoti-consumption-pdf/{id}', [JobCardEntryController::class, 'dhotiConsumptionPdf'])->name('job_card_entries.dhoti_consumption_pdf');
     Route::get('job_card_entries/work-order-pdf/{id}', [JobCardEntryController::class, 'workOrderPdf'])->name('job_card_entries.work_order_pdf');
     Route::get('job_card_entries/view-details-pdf/{id}', [JobCardEntryController::class, 'viewDetailsPdf'])->name('job_card_entries.view_details_pdf');
     Route::get('job_card_entries/print/{id}', [JobCardEntryController::class, 'print_details'])->name('job_card_entries.print');

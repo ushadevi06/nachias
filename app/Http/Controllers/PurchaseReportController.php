@@ -4636,12 +4636,6 @@ class PurchaseReportController extends Controller
         if ($toDate) {
             $query->where('sei.created_at', '<=', $toDate);
         }
-        if ((int) $storeCategoryId === 7) {
-            $mappedBrandIds = $this->getMappedStoreBrandIds(7);
-            if (!empty($mappedBrandIds)) {
-                $query->whereIn('sei.brand_id', $mappedBrandIds);
-            }
-        }
         if ($brandId) {
             $query->where('sei.brand_id', $brandId);
         }

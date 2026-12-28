@@ -4922,6 +4922,15 @@
                 }
             });
 
+            const currentManualDates = {};
+            $wrapper.find('.item-stock-date').each(function() {
+                const art = $(this).data('art');
+                const val = ($(this).val() || '').trim();
+                if (art && val) {
+                    currentManualDates[art] = val;
+                }
+            });
+
             $fabricTbody.empty();
             $accTbody.empty();
             $dhotiTbody.empty();
@@ -4951,10 +4960,36 @@
                 const categoryId = item.store_category_id || 2; 
 
                 let oldVal = '';
+                let oldDateVal = '';
                 if (oldFabrics && oldFabrics.length > 0) {
                     const oldF = Object.values(oldFabrics).find(f => String(f.art_no).replace(/\s+/g, '').split('|')[0] == String(artNo).replace(/\s+/g, '').split('|')[0]);
                     if (oldF && oldF.mtr !== undefined && oldF.mtr !== '') {
                         oldVal = oldF.mtr;
+                    }
+                    if (oldF && oldF.stock_date) {
+                        oldDateVal = String(oldF.stock_date);
+                    }
+                }
+
+                const isDhoti = !!item.is_dhoti || categoryId == 7;
+                const isFabric = !isDhoti && (categoryId == 1);
+
+                let stockDateStr = '';
+                if (isDhoti || !isFabric) {
+                    stockDateStr = currentManualDates[artNo] || oldDateVal || (isEditMode && item.saved_stock_date ? item.saved_stock_date : '') || '{{ date('d-m-Y') }}';
+                }
+
+                if ((isDhoti || !isFabric) && Array.isArray(item.stock_batches) && item.stock_batches.length > 0 && !(isEditMode && item.saved_stock_total_qty)) {
+                    const dateParts = stockDateStr.split('-');
+                    if (dateParts.length === 3) {
+                        const targetYmd = `${dateParts[2]}-${dateParts[1]}-${dateParts[0]}`;
+                        let batchAvail = 0;
+                        item.stock_batches.forEach(b => {
+                            if (!b.stock_date || b.stock_date <= targetYmd) {
+                                batchAvail += (parseFloat(b.available) || 0);
+                            }
+                        });
+                        totalQty = batchAvail + (parseFloat(item.already_issued) || 0);
                     }
                 }
 
@@ -4987,9 +5022,6 @@
                 $(`.used-qty-hidden[data-art="${artNo}"]`).val(used.toFixed(2));
                 $(`.remaining-qty-hidden[data-art="${artNo}"]`).val(remaining.toFixed(2));
 
-                const isDhoti = !!item.is_dhoti || categoryId == 7;
-                const isFabric = !isDhoti && (categoryId == 1);
-
                 if (item.fs_cons != null || item.hs_cons != null) {
                     const fsCons = parseFloat(item.fs_cons) || 0;
                     const hsCons = parseFloat(item.hs_cons) || 0;
@@ -5008,9 +5040,11 @@
                     }
                 }
                 const sNo = isDhoti ? ++dhotiIndex : (isFabric ? ++fabricIndex : ++accIndex);
+                const batchesJson = JSON.stringify(item.stock_batches || []).replace(/'/g, '&#39;');
+                const alreadyIssuedVal = parseFloat(item.already_issued) || 0;
 
                 const row = `
-                    <tr data-art="${artNo}">
+                    <tr data-art="${artNo}" data-batches='${batchesJson}' data-already-issued="${alreadyIssuedVal}">
                         <td class="text-center">${sNo}</td>
                         <td class="fw-bold">
                             ${item.art_name || ''} <br> 
@@ -5030,8 +5064,11 @@
                             ${validationErrors[`fabrics.${index}.mtr`] ? `<div class="text-danger small mt-1" style="font-size: 11px;">${validationErrors[`fabrics.${index}.mtr`][0]}</div>` : ''}
                         </td>
                         <td class="text-center item-remaining-qty fw-bold ${remaining < -0.001 ? 'text-danger' : 'text-success'}">${remaining.toFixed(2)}</td>
-                        ${isDhoti ? `<td class="text-center fw-semibold text-nowrap">{{ date('d-m-Y') }}</td>` : ''}
-                        ${(!isDhoti && !isFabric) ? `<td class="text-center fw-semibold text-nowrap">{{ date('d-m-Y') }}</td>` : ''}
+                        ${(isDhoti || !isFabric) ? `
+                        <td class="text-center">
+                            <input type="text" class="form-control form-control-sm text-center fw-semibold item-stock-date" name="fabrics[${index}][stock_date]" data-art="${artNo}" value="${stockDateStr}" placeholder="DD-MM-YYYY" style="min-width: 105px;">
+                            ${validationErrors[`fabrics.${index}.stock_date`] ? `<div class="text-danger small mt-1" style="font-size: 11px;">${validationErrors[`fabrics.${index}.stock_date`][0]}</div>` : ''}
+                        </td>` : ''}
                     </tr>
                 `;
 
@@ -5053,7 +5090,39 @@
             if (dhotiIndex === 0) {
                 $dhotiTbody.append(`<tr><td colspan="6" class="text-center text-muted">No Dhoti Items</td></tr>`);
             }
+
+            if (typeof flatpickr !== 'undefined') {
+                const accDateConfig = typeof flatpickrConfig !== 'undefined' ? flatpickrConfig : { dateFormat: 'd-m-Y', allowInput: true };
+                $('#item-details-wrapper .item-stock-date').flatpickr(accDateConfig);
+            }
         }
+
+        $(document).on('change', '.item-stock-date', function() {
+            const $input = $(this);
+            const $row = $input.closest('tr');
+            const artNo = $input.data('art');
+            const dateStr = ($input.val() || '').trim();
+            const parts = dateStr.split('-');
+            if (parts.length !== 3) return;
+
+            const targetYmd = `${parts[2]}-${parts[1]}-${parts[0]}`;
+            const batches = $row.data('batches') || [];
+            const alreadyIssued = parseFloat($row.data('already-issued')) || 0;
+
+            if (Array.isArray(batches) && batches.length > 0) {
+                let batchAvail = 0;
+                batches.forEach(b => {
+                    if (!b.stock_date || b.stock_date <= targetYmd) {
+                        batchAvail += (parseFloat(b.available) || 0);
+                    }
+                });
+                const newTotal = batchAvail + alreadyIssued;
+                $row.find('.item-total-qty').text(newTotal.toFixed(2));
+                $row.find('.stock-total-qty-hidden').val(newTotal.toFixed(2));
+                $(`.total-qty-hidden[data-art="${artNo}"]`).val(newTotal.toFixed(2));
+                $row.find('.item-used-input').trigger('input');
+            }
+        });
 
         $(document).on('input', '.item-used-input', function() {
             const $input = $(this);

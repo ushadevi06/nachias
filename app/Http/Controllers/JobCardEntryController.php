@@ -458,6 +458,7 @@ class JobCardEntryController extends Controller
                 'production_stages.*.deadline_date' => $isCanvas ? 'nullable|date_format:d-m-Y' : 'required|date_format:d-m-Y',
                 'production_stages.*.rate' => $isCanvas ? 'nullable|numeric|min:0' : 'required|numeric|min:0',
                 'fabrics.*.mtr' => 'nullable|numeric|min:0.01',
+                'fabrics.*.stock_date' => 'nullable|date_format:d-m-Y',
                 'fabrics.*.lay_marks.*.sizes' => 'required|array|min:1',
                 'fabrics.*.lay_marks.*.sleeve' => 'required|string',
                 'fabrics.*.lay_marks.*.meter' => 'required|numeric|gt:0',
@@ -874,9 +875,19 @@ class JobCardEntryController extends Controller
                             $fgArtNo = !empty($artNo) ? trim($artNo) : null;
                         }
 
+                        $parsedStockDate = null;
+                        if (!empty($fabric['stock_date'])) {
+                            try {
+                                $parsedStockDate = Carbon::createFromFormat('d-m-Y', trim((string) $fabric['stock_date']))->format('Y-m-d');
+                            } catch (\Exception $e) {
+                                $parsedStockDate = null;
+                            }
+                        }
+
                         $fdMatch = ['art_no' => $artNo, 'stock_entry_id' => $seId, 'is_additional' => 0];
                         $fdVal = [
                             'is_additional' => 0,
+                            'stock_date' => $parsedStockDate,
                             'fg_art_no' => !empty($fgArtNo) ? trim($fgArtNo) : null,
                             'width' => $fabric['width'] ?? null,
                             'mtr' => $fabric['mtr'] ?? null,
@@ -1608,7 +1619,20 @@ class JobCardEntryController extends Controller
             }
         }
 
-        return view('job_card_entry/view_jc_item', compact('jobCard', 'artMaterialMap', 'artLocationMap', 'artUomMap', 'artPriceMap', 'issueItemMap', 'artCategoryMap', 'artRawMaterialIdMap', 'standardConsumptions', 'sizeSleeveOptions'));
+        $maps = $this->getJobCardMaps($jobCard);
+        $artDhotiMap = $maps['artDhotiMap'] ?? [];
+        foreach ($maps['artCategoryMap'] ?? [] as $k => $v) {
+            if (!isset($artCategoryMap[$k])) {
+                $artCategoryMap[$k] = $v;
+            }
+        }
+        foreach ($maps['artMaterialMap'] ?? [] as $k => $v) {
+            if (!isset($artMaterialMap[$k])) {
+                $artMaterialMap[$k] = $v;
+            }
+        }
+
+        return view('job_card_entry/view_jc_item', compact('jobCard', 'artMaterialMap', 'artLocationMap', 'artUomMap', 'artPriceMap', 'issueItemMap', 'artCategoryMap', 'artRawMaterialIdMap', 'standardConsumptions', 'sizeSleeveOptions', 'artDhotiMap'));
     }
 
     public function issue_items(Request $request, $id)
@@ -2045,6 +2069,7 @@ class JobCardEntryController extends Controller
 
         $jobCard = JobCardEntry::with([
             'brand',
+            'style',
             'item',
             'serviceProvider',
             'sizeRatio',
@@ -2294,6 +2319,7 @@ class JobCardEntryController extends Controller
 
         $jobCard = JobCardEntry::with([
             'brand',
+            'style',
             'item',
             'serviceProvider',
             'sizeRatio',
@@ -2324,6 +2350,7 @@ class JobCardEntryController extends Controller
 
         $jobCard = JobCardEntry::with([
             'brand',
+            'style',
             'item',
             'serviceProvider',
             'sizeRatio',
@@ -3574,18 +3601,35 @@ class JobCardEntryController extends Controller
             $weightedCost = 0;
             $remainingToDeduct = $qtyIssued;
 
+            $rawStockDate = $fabric['stock_date'] ?? ($fabricDetail->stock_date ?? null);
+            $targetDate = null;
+            if (!empty($rawStockDate)) {
+                try {
+                    $targetDate = preg_match('/^\d{2}-\d{2}-\d{4}$/', trim((string) $rawStockDate))
+                        ? Carbon::createFromFormat('d-m-Y', trim((string) $rawStockDate))->format('Y-m-d')
+                        : Carbon::parse($rawStockDate)->format('Y-m-d');
+                } catch (\Exception $e) {
+                    $targetDate = null;
+                }
+            }
+
             $targetSeId = $fabricDetail->stock_entry_id ?? null;
             $candQuery = StockEntryItem::where('stock_type', 'raw_material')
                 ->whereRaw('(qty_in - COALESCE(qty_out, 0)) > 0');
 
             $isMergedMultiSe = $targetSeId && count($seIds) > 1 && (($artNoCounts[trim((string) $artNo)] ?? 1) === 1);
             if ($isMergedMultiSe) {
-                $candQuery->whereIn('stock_entry_id', $seIds)
-                    ->orderByRaw('CASE WHEN stock_entry_id = ? THEN 0 ELSE 1 END', [(int) $targetSeId]);
+                $candQuery->whereIn('stock_entry_id', $seIds);
             } elseif ($targetSeId) {
                 $candQuery->where('stock_entry_id', $targetSeId);
             } elseif (!empty($seIds)) {
                 $candQuery->whereIn('stock_entry_id', $seIds);
+            }
+
+            if ($targetDate) {
+                $candQuery->whereHas('stockEntry', function ($q) use ($targetDate) {
+                    $q->whereDate('stock_date', '<=', $targetDate);
+                });
             }
 
             $candQuery->where(function ($q) use ($artNo) {
@@ -3600,6 +3644,18 @@ class JobCardEntryController extends Controller
                         $q2->where('art_no', $artNo);
                     });
             });
+
+            if ($targetDate) {
+                $candQuery->orderByRaw(
+                    "CASE WHEN DATE((SELECT stock_date FROM stock_entries WHERE stock_entries.id = stock_entry_items.stock_entry_id)) = ? THEN 0 ELSE 1 END ASC",
+                    [$targetDate]
+                )->orderByRaw(
+                    "(SELECT stock_date FROM stock_entries WHERE stock_entries.id = stock_entry_items.stock_entry_id) ASC"
+                );
+            }
+            if ($isMergedMultiSe) {
+                $candQuery->orderByRaw('CASE WHEN stock_entry_id = ? THEN 0 ELSE 1 END', [(int) $targetSeId]);
+            }
 
             $stockCandidates = $candQuery->orderBy('id', 'asc')->get();
             $priorShortages = \App\Services\FabricStockAdjustmentService::getPriorShortagesByStockItemIds($stockCandidates->pluck('id')->all());
@@ -3846,6 +3902,19 @@ class JobCardEntryController extends Controller
             $savedDetail = $savedFabricDetails->get($artNo);
             $savedStockTotalQty = $savedDetail ? $savedDetail->stock_total_qty : null;
             $savedMtr = $savedDetail ? $savedDetail->mtr : null;
+            $savedStockDate = ($savedDetail && $savedDetail->stock_date) ? Carbon::parse($savedDetail->stock_date)->format('d-m-Y') : null;
+
+            $stockBatches = $items->map(function ($item) use ($priorShortages) {
+                $shortage = (float) ($priorShortages[$item->id] ?? 0.0);
+                $avail = max(0, (float) ($item->qty_in ?? 0) - (float) ($item->qty_out ?? 0) - $shortage);
+                $seDate = ($item->stockEntry && $item->stockEntry->stock_date)
+                    ? Carbon::parse($item->stockEntry->stock_date)->format('Y-m-d')
+                    : null;
+                return [
+                    'stock_date' => $seDate,
+                    'available' => $avail,
+                ];
+            })->values();
 
             $seNos = $items->map(function($item) {
                 return $item->stockEntry ? $item->stockEntry->stock_entry_no : null;
@@ -3867,6 +3936,8 @@ class JobCardEntryController extends Controller
                 'total_available' => $netQty + $alreadyIssued,
                 'saved_stock_total_qty' => $savedStockTotalQty,
                 'saved_mtr' => $savedMtr,
+                'saved_stock_date' => $savedStockDate,
+                'stock_batches' => $stockBatches,
                 'uom_code' => $uomCode,
                 'store_category_id' => $rawMaterial ? $rawMaterial->store_category_id : 1,
                 'is_dhoti' => $isDhoti,
@@ -4101,13 +4172,14 @@ class JobCardEntryController extends Controller
 
         $maps = $this->getJobCardMaps($jobCard);
         $artCategoryMap = $maps['artCategoryMap'];
+        $artDhotiMap = $maps['artDhotiMap'] ?? [];
 
         $artTotalMap = [];
         $artMtrMap = [];
         foreach ($jobCard->fabricDetails as $detail) {
             $trimmedArtNo = trim($detail->art_no ?? '');
 
-            if (($artCategoryMap[$trimmedArtNo] ?? 1) != 1) {
+            if (($artCategoryMap[$trimmedArtNo] ?? 1) != 1 || !empty($artDhotiMap[$trimmedArtNo])) {
                 continue;
             }
 
@@ -4120,9 +4192,12 @@ class JobCardEntryController extends Controller
             $artMtrMap[$trimmedArtNo] += floatval($detail->mtr);
         }
 
-        $filteredIssueItems = $jobCard->issueItems->filter(function ($item) use ($artCategoryMap) {
+        $filteredIssueItems = $jobCard->issueItems->filter(function ($item) use ($artCategoryMap, $artDhotiMap) {
             $artNo = trim($item->fabricDetail->art_no ?? ($item->rawMaterial?->code ?? ''));
             if ($item->rawMaterial && $item->rawMaterial->store_category_id != 1) {
+                return false;
+            }
+            if (!empty($artDhotiMap[$artNo])) {
                 return false;
             }
             return (($artCategoryMap[$artNo] ?? 1) == 1);
@@ -4253,12 +4328,14 @@ class JobCardEntryController extends Controller
 
         $maps = $this->getJobCardMaps($jobCard);
         $artCategoryMap = $maps['artCategoryMap'];
+        $artDhotiMap = $maps['artDhotiMap'] ?? [];
 
         $artTotalMap = [];
         foreach ($jobCard->fabricDetails as $detail) {
             $trimmedArtNo = trim($detail->art_no ?? '');
 
-            if (($artCategoryMap[$trimmedArtNo] ?? 1) == 1) {
+            $catId = (int) ($artCategoryMap[$trimmedArtNo] ?? 1);
+            if ($catId == 1 || $catId == 7 || !empty($artDhotiMap[$trimmedArtNo])) {
                 continue;
             }
 
@@ -4269,12 +4346,16 @@ class JobCardEntryController extends Controller
             $artTotalMap[$trimmedArtNo] += $total;
         }
 
-        $filteredIssueItems = $jobCard->issueItems->filter(function ($item) use ($artCategoryMap) {
+        $filteredIssueItems = $jobCard->issueItems->filter(function ($item) use ($artCategoryMap, $artDhotiMap) {
             $artNo = trim($item->fabricDetail->art_no ?? ($item->rawMaterial?->code ?? ''));
-            if ($item->rawMaterial && $item->rawMaterial->store_category_id == 1) {
+            if ($item->rawMaterial && in_array((int) $item->rawMaterial->store_category_id, [1, 7], true)) {
                 return false;
             }
-            return (($artCategoryMap[$artNo] ?? 2) != 1);
+            if (!empty($artDhotiMap[$artNo])) {
+                return false;
+            }
+            $catId = (int) ($artCategoryMap[$artNo] ?? 2);
+            return ($catId != 1 && $catId != 7);
         });
 
         $issueItemsGrouped = $filteredIssueItems->groupBy(function ($item) {
@@ -4380,10 +4461,160 @@ class JobCardEntryController extends Controller
         return $pdf->stream($filename);
     }
 
+    public function dhotiConsumptionPdf($id)
+    {
+        $jobCard = JobCardEntry::with([
+            'brand',
+            'fabricDetails.quantities',
+            'purchaseOrder.items.rawMaterial.uom',
+            'purchaseOrder.supplier',
+            'purchaseOrder.items.uom',
+            'purchaseOrder.items.brand',
+            'issueItems.fabricDetail.quantities',
+            'issueItems.rawMaterial',
+            'issueItems.stockEntryItem.grnEntryItem.purchaseInvoiceItem.purchaseOrderItem.fabricWidth'
+        ])->findOrFail($id);
+
+        $maps = $this->getJobCardMaps($jobCard);
+        $artCategoryMap = $maps['artCategoryMap'];
+        $artDhotiMap = $maps['artDhotiMap'] ?? [];
+
+        $artTotalMap = [];
+        $artMtrMap = [];
+        foreach ($jobCard->fabricDetails as $detail) {
+            $trimmedArtNo = trim($detail->art_no ?? '');
+            $catId = (int) ($artCategoryMap[$trimmedArtNo] ?? 1);
+            $isDhoti = ($catId === 7) || !empty($artDhotiMap[$trimmedArtNo]);
+
+            if (!$isDhoti) {
+                continue;
+            }
+
+            $total = $detail->quantities->sum('total_qty');
+            if (!isset($artTotalMap[$trimmedArtNo])) {
+                $artTotalMap[$trimmedArtNo] = 0;
+                $artMtrMap[$trimmedArtNo] = 0;
+            }
+            $artTotalMap[$trimmedArtNo] += $total;
+            $artMtrMap[$trimmedArtNo] += floatval($detail->mtr);
+        }
+
+        $filteredIssueItems = $jobCard->issueItems->filter(function ($item) use ($artCategoryMap, $artDhotiMap) {
+            $artNo = trim($item->fabricDetail->art_no ?? ($item->rawMaterial?->code ?? ''));
+            $rmCatId = (int) ($item->rawMaterial->store_category_id ?? 0);
+            $catId = (int) ($artCategoryMap[$artNo] ?? 0);
+            return ($rmCatId === 7 || $catId === 7 || !empty($artDhotiMap[$artNo]));
+        });
+
+        $issueItemsGrouped = $filteredIssueItems->groupBy(function ($item) {
+            return trim($item->fabricDetail->art_no ?? ($item->rawMaterial?->code ?? 'N/A'));
+        });
+
+        $allDhotiArtNos = array_unique(array_merge(
+            array_keys($artTotalMap),
+            $issueItemsGrouped->keys()->toArray()
+        ));
+
+        $issueItems = collect($allDhotiArtNos)->map(function ($artNo) use ($issueItemsGrouped, $artTotalMap, $artMtrMap, $jobCard) {
+            $items = $issueItemsGrouped->get($artNo) ?? collect();
+
+            $stockUnitPrice = $items->map(function ($item) {
+                return $item->stockEntryItem->price ?? null;
+            })->filter(function ($price) {
+                return $price !== null && $price > 0;
+            })->avg();
+
+            $finalPrice = $stockUnitPrice > 0 ? $stockUnitPrice : $items->average('unit_price');
+            if ($finalPrice <= 0) {
+                $seIds = [];
+                if ($jobCard->stock_entry_ids) {
+                    $ids = is_array($jobCard->stock_entry_ids) ? $jobCard->stock_entry_ids : json_decode($jobCard->stock_entry_ids, true);
+                    if ($ids) {
+                        foreach ($ids as $idStr) {
+                            $seIds[] = strpos($idStr, '::') !== false ? explode('::', $idStr)[0] : $idStr;
+                        }
+                    }
+                }
+                if (!empty($seIds)) {
+                    $finalPrice = \App\Models\StockEntryItem::whereIn('stock_entry_id', $seIds)->where('art_no', $artNo)->where('price', '>', 0)->value('price') ?? 0;
+                }
+                if ($finalPrice <= 0 && $jobCard->purchase_order_id) {
+                    $invoiceIds = \App\Models\PurchaseInvoice::where('purchase_order_id', $jobCard->purchase_order_id)->pluck('id');
+                    $grnItem = \App\Models\GrnEntryItem::whereIn('grn_entry_id', function ($query) use ($invoiceIds) {
+                        $query->select('id')->from('grn_entries')->whereIn('purchase_invoice_id', $invoiceIds);
+                    })->where('art_no', $artNo)
+                      ->with('purchaseInvoiceItem')
+                      ->first();
+                    if ($grnItem) {
+                        $finalPrice = $grnItem->purchaseInvoiceItem->rate ?? ($grnItem->rate ?? 0);
+                    }
+                }
+            }
+
+            $producedQty = ($artTotalMap[trim($artNo)] ?? 0) > 0 ? $artTotalMap[trim($artNo)] : ($jobCard->grand_total_qty ?? $items->max('produced_qty'));
+            $allocatedMtr = $artMtrMap[trim($artNo)] ?? 0;
+            $qtyIssue = $items->isNotEmpty() ? max($items->sum('qty_issue'), $allocatedMtr) : $allocatedMtr;
+            $qtyUsed = $items->sum('qty_used');
+            $qtyWastage = $items->sum('qty_wastage');
+            $qtyAdjusted = $items->sum('qty_adjusted');
+            $balance = $items->isNotEmpty() ? $items->sum('balance') : (($qtyIssue + $qtyAdjusted) - $qtyUsed - $qtyWastage);
+
+            return (object) [
+                'art_no' => $artNo,
+                'raw_material_id' => $items->pluck('raw_material_id')->filter()->first(),
+                'produced_qty' => $producedQty,
+                'qty_issue' => $qtyIssue,
+                'qty_wastage' => $qtyWastage,
+                'qty_used' => $qtyUsed,
+                'qty_adjusted' => $qtyAdjusted,
+                'balance' => $balance,
+                'unit_price' => $finalPrice,
+            ];
+        })->values();
+
+        $invoiceIds = PurchaseInvoice::where('purchase_order_id', $jobCard->purchase_order_id)->pluck('id');
+        $grnItems = GrnEntryItem::whereIn('grn_entry_id', function ($query) use ($invoiceIds) {
+            $query->select('id')->from('grn_entries')->whereIn('purchase_invoice_id', $invoiceIds);
+        })->with(['purchaseInvoiceItem.rawMaterial.uom', 'purchaseInvoiceItem.uom', 'fabricType', 'storeLocation'])->get();
+
+        $artMaterialMap = $maps['artMaterialMap'] ?? [];
+        $artUomMap = [];
+        $artLocationMap = [];
+
+        foreach ($grnItems as $item) {
+            $trimmedArtNo = trim($item->art_no ?? '');
+            $name = $item->purchaseInvoiceItem->rawMaterial->name ?? ($item->fabricType->name ?? null);
+            if ($name && !isset($artMaterialMap[$trimmedArtNo])) {
+                $artMaterialMap[$trimmedArtNo] = $name;
+            }
+            if ($item->storeLocation && !isset($artLocationMap[$trimmedArtNo])) {
+                $artLocationMap[$trimmedArtNo] = $item->storeLocation->store_location;
+            }
+            $uom = $item->purchaseInvoiceItem->uom->uom_code ?? ($item->purchaseInvoiceItem->rawMaterial->uom->uom_code ?? null);
+            if ($uom && !isset($artUomMap[$trimmedArtNo])) {
+                $artUomMap[$trimmedArtNo] = $uom;
+            }
+        }
+
+        foreach ($jobCard->issueItems as $issueItem) {
+            $artNo = trim($issueItem->fabricDetail->art_no ?? ($issueItem->rawMaterial?->code ?? ''));
+            if ($artNo && !isset($artMaterialMap[$artNo]) && $issueItem->rawMaterial) {
+                $artMaterialMap[$artNo] = $issueItem->rawMaterial->name;
+            }
+        }
+
+        $pdf = Pdf::loadView('job_card_entry.dhoti_consumption_pdf', compact('jobCard', 'issueItems', 'artMaterialMap', 'artUomMap', 'artLocationMap'));
+        $pdf->setPaper('A4', 'landscape');
+
+        $filename = 'Dhoti_Consumption_' . str_replace(['/', '\\'], '_', $jobCard->job_card_no) . '.pdf';
+        return $pdf->stream($filename);
+    }
+
     public function workOrderPdf($id)
     {
         $jobCard = JobCardEntry::with([
             'brand',
+            'style',
             'item',
             'serviceProvider', 'receiptStore', 
             'fabricDetails.quantities',
@@ -5388,6 +5619,7 @@ class JobCardEntryController extends Controller
     {
         $jobCard = JobCardEntry::with([
             'brand',
+            'style',
             'item.style',
             'fabricDetails.quantities',
             'fabricDetails.rawMaterial',
@@ -5401,6 +5633,7 @@ class JobCardEntryController extends Controller
             $jobCard = $currentIssueItem->jobCard;
             $jobCard->loadMissing([
                 'brand',
+                'style',
                 'item.style',
                 'fabricDetails.quantities',
                 'fabricDetails.rawMaterial',
@@ -5441,23 +5674,25 @@ class JobCardEntryController extends Controller
         $brandName = $jobCard->brand->brand_name ?? '';
         $brandCode = $jobCard->brand->code ?? '';
 
-        $style = null;
-        if ($jobCard->item && $jobCard->item->style) {
-            $style = $jobCard->item->style;
-        }
+        $style = $jobCard->style;
         if (!$style) {
-            $allPOItems = $jobCard->purchaseOrder?->items;
-            $matchingPOItem = $allPOItems ? (
-                $allPOItems->where('store_category_id', 1)->whereNotNull('style_id')->first() 
-                ?: $allPOItems->whereNotNull('style_id')->first() 
-                ?: $allPOItems->first()
-            ) : null;
-            $style = $matchingPOItem->style ?? ($allPOItems?->whereNotNull('style_id')->first()?->style ?? null);
-        }
-        if ($style && (strtoupper(trim($style->code ?? '')) === 'STD' || stripos($style->style_name ?? '', 'STRIPED') !== false || ($style->id ?? 0) == 4)) {
-            $checkedStyle = Style::where('code', 'CKD')->orWhere('style_name', 'CHECKED')->first();
-            if ($checkedStyle) {
-                $style = $checkedStyle;
+            if ($jobCard->item && $jobCard->item->style) {
+                $style = $jobCard->item->style;
+            }
+            if (!$style) {
+                $allPOItems = $jobCard->purchaseOrder?->items;
+                $matchingPOItem = $allPOItems ? (
+                    $allPOItems->where('store_category_id', 1)->whereNotNull('style_id')->first() 
+                    ?: $allPOItems->whereNotNull('style_id')->first() 
+                    ?: $allPOItems->first()
+                ) : null;
+                $style = $matchingPOItem->style ?? ($allPOItems?->whereNotNull('style_id')->first()?->style ?? null);
+            }
+            if ($style && (strtoupper(trim($style->code ?? '')) === 'STD' || stripos($style->style_name ?? '', 'STRIPED') !== false || ($style->id ?? 0) == 4)) {
+                $checkedStyle = Style::where('code', 'CKD')->orWhere('style_name', 'CHECKED')->first();
+                if ($checkedStyle) {
+                    $style = $checkedStyle;
+                }
             }
         }
         $styleName = $style->style_name ?? '';
@@ -5628,21 +5863,7 @@ class JobCardEntryController extends Controller
                     }
                 }
 
-                $artPrices = $pricesByArt->get($normalizedArtKey);
-                $priceRecord = null;
-                if ($artPrices) {
-                    $priceRecord = $artPrices->first(function($p) use ($mq) {
-                        return $p->size == $mq->size;
-                    }) ?: $artPrices->first(function($p) {
-                        return empty($p->size);
-                    }) ?: $artPrices->first();
-                }
-
-                $mrpPrice = $priceRecord
-                    ? ($priceRecord->mrp > 0 ? $priceRecord->mrp : $priceRecord->selling_price)
-                    : ($jobCard->mrp > 0 ? $jobCard->mrp : ($matchedIssueItem?->unit_price ?? 0));
-
-                $rowStyle = $artStyleMap[$artNo] ?? $style;
+                $rowStyle = $jobCard->style ?: ($artStyleMap[$artNo] ?? $style);
                 if (!$rowStyle && $existingBm && $existingBm->style_id) {
                     $rowStyle = Style::find($existingBm->style_id);
                 }
@@ -5653,6 +5874,33 @@ class JobCardEntryController extends Controller
                 $customItemName = trim("$brandName $rowStyleName $slvType");
                 $sleeveCodeClean = str_replace('/', '', $slvType);
                 $customItemCode = implode('-', array_filter([$brandCode, $rowStyleCode, $sleeveCodeClean]));
+
+                $artPrices = $pricesByArt->get($normalizedArtKey);
+                $priceRecord = null;
+                if ($artPrices) {
+                    $filteredPrices = $artPrices->filter(function($p) use ($customItemCode) {
+                        return strcasecmp(trim((string) $p->finished_item_code), $customItemCode) === 0;
+                    });
+                    if ($filteredPrices->isEmpty()) {
+                        $filteredPrices = $artPrices->filter(function($p) use ($sleeveCodeClean) {
+                            $code = strtoupper(trim((string) $p->finished_item_code));
+                            return str_ends_with($code, '-' . $sleeveCodeClean) || str_ends_with($code, $sleeveCodeClean);
+                        });
+                    }
+                    if ($filteredPrices->isEmpty()) {
+                        $filteredPrices = $artPrices;
+                    }
+
+                    $priceRecord = $filteredPrices->first(function($p) use ($mq) {
+                        return $p->size == $mq->size;
+                    }) ?: $filteredPrices->first(function($p) {
+                        return empty($p->size);
+                    }) ?: $filteredPrices->first();
+                }
+
+                $mrpPrice = $priceRecord
+                    ? ($priceRecord->mrp > 0 ? $priceRecord->mrp : $priceRecord->selling_price)
+                    : ($jobCard->mrp > 0 ? $jobCard->mrp : ($matchedIssueItem?->unit_price ?? 0));
 
                 $labelData = [
                     'company_name' => $settings->company_name ?? 'NACHIAS',

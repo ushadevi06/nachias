@@ -401,6 +401,7 @@
                                         <th>Jobcard No</th>
                                         <th>Unit</th>
                                         <th class="text-center">Quantity</th>
+                                        <th>Issue Date</th>
                                         <th>Target Date</th>
                                         <th>Completed Date</th>
                                         <th class="text-center">Days Taken</th>
@@ -411,7 +412,7 @@
                                     <tr>
                                         <th colspan="2" class="text-end text-uppercase">Total:</th>
                                         <th class="text-center text-primary" id="comp_total_qty">0</th>
-                                        <th colspan="3"></th>
+                                        <th colspan="4"></th>
                                     </tr>
                                 </tfoot>
                             </table>
@@ -533,6 +534,14 @@
 
                         <!-- DETAIL VIEW: In-Page Department Breakdown (Replaces Modal as per Task 3) -->
                         <div id="deptEfficiencyDetailView" class="d-none">
+                            <!-- Breadcrumbs -->
+                            <div class="mb-3 d-flex align-items-center" id="deptEfficiencyBreadcrumbs">
+                                <button type="button" class="btn btn-sm btn-outline-secondary me-2" id="btnBackToDepartments">
+                                    <i class="ri ri-arrow-left-line"></i> Back to Departments
+                                </button>
+                                <span class="text-muted fw-bold" id="deptEfficiencyBreadcrumbText">All Departments</span>
+                            </div>
+
                             <!-- Top Action Bar with Back Button -->
                             <div class="d-flex flex-wrap align-items-center justify-content-between p-3 mb-4 bg-light rounded-3 border gap-3">
                                 <div class="d-flex align-items-center gap-3">
@@ -676,7 +685,6 @@
                                             <th>Emp ID</th>
                                             <th>Employee Name</th>
                                             <th>Designation</th>
-                                            <th>Task</th>
                                             <th class="text-center">Hours Working</th>
                                             <th class="text-center">Target Qty</th>
                                             <th class="text-center">Completed</th>
@@ -688,7 +696,7 @@
                                     <tbody></tbody>
                                     <tfoot class="bg-light fw-bold border-top">
                                         <tr>
-                                            <th colspan="4" class="text-end text-uppercase">Total:</th>
+                                            <th colspan="3" class="text-end text-uppercase">Total:</th>
                                             <th class="text-center text-dark" id="emp_foot_hours">0 Hrs</th>
                                             <th class="text-center text-primary" id="emp_foot_target">0 Pcs</th>
                                             <th class="text-center text-success" id="emp_foot_completed">0 Pcs</th>
@@ -703,6 +711,14 @@
 
                         <!-- DETAIL VIEW: In-Page Employee Task & Job Breakdown (Points 1 & 2) -->
                         <div id="employeeDetailView" class="d-none">
+                            <!-- Breadcrumbs -->
+                            <div class="mb-3 d-flex align-items-center" id="empEfficiencyBreadcrumbs">
+                                <button type="button" class="btn btn-sm btn-outline-secondary me-2" id="btnBackToEmployees">
+                                    <i class="ri ri-arrow-left-line"></i> Back to Employees
+                                </button>
+                                <span class="text-muted fw-bold" id="empEfficiencyBreadcrumbText">All Employees</span>
+                            </div>
+
                             <!-- Top Action Bar with Back Button & View Switcher -->
                             <div
                                 class="d-flex flex-wrap align-items-center justify-content-between p-3 mb-4 bg-light rounded-3 border gap-3">
@@ -806,6 +822,17 @@
                                                     </tr>
                                                 </thead>
                                                 <tbody></tbody>
+                                                <tfoot class="bg-light fw-bold border-top">
+                                                    <tr>
+                                                        <th colspan="4" class="text-end text-uppercase">Total:</th>
+                                                        <th class="text-center text-dark" id="emp_tasks_foot_hours">0 Hrs</th>
+                                                        <th class="text-center text-primary" id="emp_tasks_foot_target">0 Pcs</th>
+                                                        <th class="text-center text-success" id="emp_tasks_foot_completed">0 Pcs</th>
+                                                        <th class="text-center text-danger" id="emp_tasks_foot_pending">0 Pcs</th>
+                                                        <th class="text-center text-info" id="emp_tasks_foot_efficiency">0%</th>
+                                                        <th colspan="2"></th>
+                                                    </tr>
+                                                </tfoot>
                                             </table>
                                         </div>
                                     </div>
@@ -840,6 +867,16 @@
                                                     </tr>
                                                 </thead>
                                                 <tbody></tbody>
+                                                <tfoot class="bg-light fw-bold border-top">
+                                                    <tr>
+                                                        <th colspan="3" class="text-end text-uppercase">Total:</th>
+                                                        <th class="text-center text-primary" id="emp_jobs_foot_target">0 Pcs</th>
+                                                        <th class="text-center text-success" id="emp_jobs_foot_completed">0 Pcs</th>
+                                                        <th class="text-center text-danger" id="emp_jobs_foot_pending">0 Pcs</th>
+                                                        <th class="text-center text-info" id="emp_jobs_foot_efficiency">0%</th>
+                                                        <th colspan="2"></th>
+                                                    </tr>
+                                                </tfoot>
                                             </table>
                                         </div>
                                     </div>
@@ -973,6 +1010,21 @@
         #employeeEfficiencyTable tbody tr:hover {
             background-color: #f0f4ff !important;
         }
+
+        /* Processing Indicator Styling */
+        div.dataTables_processing {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            z-index: 1050;
+            background: rgba(255, 255, 255, 0.95);
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.12);
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+            padding: 12px 16px;
+            margin: 0;
+        }
     </style>
 @endsection
 
@@ -1073,6 +1125,7 @@
                         { data: 'job_card_no', name: 'job_card_no' },
                         { data: 'unit', name: 'unit' },
                         { data: 'quantity', name: 'quantity', className: 'text-center' },
+                        { data: 'issue_date', name: 'issue_date' },
                         { data: 'target_date', name: 'target_date' },
                         { data: 'completed_date', name: 'completed_date' },
                         { data: 'days_taken', name: 'days_taken', className: 'text-center' }
@@ -1110,7 +1163,6 @@
                         { data: 'emp_id', name: 'emp_id_raw' },
                         { data: 'employee_name', name: 'employee_name' },
                         { data: 'designation', name: 'designation' },
-                        { data: 'task', name: 'task' },
                         { data: 'hours_working', name: 'hours_working', className: 'text-center' },
                         { data: 'target_qty', name: 'target_qty', className: 'text-center' },
                         { data: 'completed', name: 'completed', className: 'text-center' },
@@ -1126,17 +1178,24 @@
             let activeDetailStageId = null;
             let activeDetailStageName = '';
 
-            function showReportLoading(isLoading) {
-                let loader = $('#report_loader');
+            function setExportButtonLoading(kind, isLoading) {
+                var btn = kind === 'excel' ? $('#btn-excel') : (kind === 'pdf' ? $('#btn-pdf') : null);
+                if (!btn || !btn.length) return;
+
                 if (isLoading) {
-                    if (!loader.length) {
-                        $('#active_report_title').append(' <div class="spinner-border spinner-border-sm text-primary ms-2" id="report_loader" role="status"></div>');
-                    }
-                    $('#reportTabsContent').css('opacity', '0.6');
+                    btn.prop('disabled', true);
+                    btn.html('<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span> ' + (kind === 'excel' ? 'Excel' : 'PDF'));
                 } else {
-                    $('#report_loader').remove();
-                    $('#reportTabsContent').css('opacity', '1');
+                    btn.prop('disabled', false);
+                    var iconClass = kind === 'excel' ? 'ri-file-excel-line' : 'ri-file-pdf-line';
+                    btn.html('<i class="ri ' + iconClass + ' me-1"></i> ' + (kind === 'excel' ? 'Excel' : 'PDF'));
                 }
+            }
+            window.setExportButtonLoading = setExportButtonLoading;
+
+            function showReportLoading(isLoading) {
+                $('#report_loader').remove();
+                $('#reportTabsContent').css('opacity', '1');
             }
             window.showReportLoading = showReportLoading;
 
@@ -1144,8 +1203,22 @@
             function serverSideExportAction(e, dt, button, config) {
                 var self = this;
                 var oldStart = dt.settings()[0]._iDisplayStart;
+                var btnType = config.extend || '';
+                var exportKind = (btnType === 'excel' || button.hasClass('buttons-excel') || button.hasClass('detail-buttons-excel') || button.hasClass('emp-detail-buttons-excel'))
+                    ? 'excel'
+                    : ((btnType === 'pdf' || button.hasClass('buttons-pdf') || button.hasClass('detail-buttons-pdf') || button.hasClass('emp-detail-buttons-pdf')) ? 'pdf' : null);
 
                 showReportLoading(true);
+                if (exportKind) {
+                    setExportButtonLoading(exportKind, true);
+                }
+
+                dt.one('error.dt', function () {
+                    showReportLoading(false);
+                    if (exportKind) {
+                        setExportButtonLoading(exportKind, false);
+                    }
+                });
 
                 dt.one('preXhr', function (e, s, data) {
                     // Load ALL data for export
@@ -1154,14 +1227,13 @@
                     data.export = 1;
 
                     dt.one('preDraw', function (e, settings) {
-                        var btnType = config.extend || '';
-                        if (btnType === 'excel' || button.hasClass('buttons-excel') || button.hasClass('detail-buttons-excel') || button.hasClass('emp-detail-buttons-excel')) {
+                        if (exportKind === 'excel') {
                             if ($.fn.dataTable.ext.buttons.excelHtml5 && $.fn.dataTable.ext.buttons.excelHtml5.available(dt, config)) {
                                 $.fn.dataTable.ext.buttons.excelHtml5.action.call(self, e, dt, button, config);
                             } else if ($.fn.dataTable.ext.buttons.excelFlash && $.fn.dataTable.ext.buttons.excelFlash.available(dt, config)) {
                                 $.fn.dataTable.ext.buttons.excelFlash.action.call(self, e, dt, button, config);
                             }
-                        } else if (btnType === 'pdf' || button.hasClass('buttons-pdf') || button.hasClass('detail-buttons-pdf') || button.hasClass('emp-detail-buttons-pdf')) {
+                        } else if (exportKind === 'pdf') {
                             if ($.fn.dataTable.ext.buttons.pdfHtml5 && $.fn.dataTable.ext.buttons.pdfHtml5.available(dt, config)) {
                                 $.fn.dataTable.ext.buttons.pdfHtml5.action.call(self, e, dt, button, config);
                             } else if ($.fn.dataTable.ext.buttons.pdfFlash && $.fn.dataTable.ext.buttons.pdfFlash.available(dt, config)) {
@@ -1183,6 +1255,9 @@
                         setTimeout(function () {
                             dt.ajax.reload(function () {
                                 showReportLoading(false);
+                                if (exportKind) {
+                                    setExportButtonLoading(exportKind, false);
+                                }
                             }, false);
                         }, 0);
 
@@ -1251,7 +1326,6 @@
                     autoWidth: false,
                     destroy: true,
                     language: {
-                        processing: '<div class="d-flex align-items-center justify-content-center py-4 text-primary fw-bold"><div class="spinner-border spinner-border-sm me-2" role="status"></div> Loading report data...</div>',
                         emptyTable: '<div class="text-center py-4 text-muted"><i class="ri ri-inbox-line ri-2x mb-2 d-block text-secondary"></i>No records found</div>'
                     },
                     ajax: {
@@ -1435,7 +1509,7 @@
                         }
                     },
                     columns: config.columns,
-                    dom: '<"row"<"col-sm-12 col-md-6"l><"col-sm-12 col-md-6 d-flex justify-content-center justify-content-md-end"f>>t<"row"<"col-sm-12 col-md-6"i><"col-sm-12 col-md-6"p>>',
+                    dom: '<"row"<"col-sm-12 col-md-6"l><"col-sm-12 col-md-6 d-flex justify-content-center justify-content-md-end"f>>rt<"row"<"col-sm-12 col-md-6"i><"col-sm-12 col-md-6"p>>',
                     buttons: [
                         {
                             extend: 'excel',
@@ -1751,7 +1825,6 @@
                     pageLength: 10,
                     lengthMenu: [10, 25, 50, 100],
                     language: {
-                        processing: '<div class="d-flex align-items-center justify-content-center py-4 text-primary fw-bold"><div class="spinner-border spinner-border-sm me-2" role="status"></div> Loading task & delay details...</div>',
                         emptyTable: '<div class="text-center py-4 text-muted"><i class="ri ri-inbox-line ri-2x mb-2 d-block text-secondary"></i>No tasks found for this department with the selected filters.</div>',
                         zeroRecords: '<div class="text-center py-3 text-muted">No matching records found</div>'
                     },
@@ -1883,7 +1956,7 @@
                             }
                         }
                     ],
-                    dom: '<"row"<"col-sm-12 col-md-6"l><"col-sm-12 col-md-6 d-flex justify-content-center justify-content-md-end"f>>t<"row"<"col-sm-12 col-md-6"i><"col-sm-12 col-md-6"p>>',
+                    dom: '<"row"<"col-sm-12 col-md-6"l><"col-sm-12 col-md-6 d-flex justify-content-center justify-content-md-end"f>>rt<"row"<"col-sm-12 col-md-6"i><"col-sm-12 col-md-6"p>>',
                     buttons: [
                         {
                             extend: 'excel',
@@ -1960,6 +2033,10 @@
                 });
             }
 
+            $(document).on('click', '#btnBackToDepartments, #deptBreadcrumbAllLink', function () {
+                returnToDeptMainView();
+            });
+
             // In-Page Department Detail View Switcher
             function openDeptDetailView(stageId, stageName, pushHistory) {
                 activeDetailStageId = stageId;
@@ -1969,6 +2046,9 @@
                 $('#detailStageName').html('<i class="ri ri-building-line me-2"></i> ' + activeDetailStageName + ' Breakdown');
                 $('#detailStageSubheading').text('Tasks, Job Cards & Delay Reasons for ' + activeDetailStageName);
                 $('#active_report_title').html('<span class="text-muted">Department Efficiency &gt;</span> ' + activeDetailStageName);
+                $('#deptEfficiencyBreadcrumbText').html(
+                    '<a href="javascript:void(0)" class="text-muted text-decoration-none" id="deptBreadcrumbAllLink">All Departments</a> &nbsp; <i class="ri ri-arrow-right-s-line"></i> &nbsp; <span class="text-primary">' + $('<div>').text(activeDetailStageName).html() + '</span>'
+                );
 
                 // Filter Labels
                 const fromDateVal = $('.start_date').val() || '';
@@ -2064,7 +2144,6 @@
                     pageLength: 10,
                     lengthMenu: [10, 25, 50, 100],
                     language: {
-                        processing: '<div class="d-flex align-items-center justify-content-center py-4 text-primary fw-bold"><div class="spinner-border spinner-border-sm me-2" role="status"></div> Loading task details...</div>',
                         emptyTable: '<div class="text-center py-4 text-muted"><i class="ri ri-inbox-line ri-2x mb-2 d-block text-secondary"></i>No tasks found for this employee with the selected filters.</div>',
                         zeroRecords: '<div class="text-center py-3 text-muted">No matching records found</div>'
                     },
@@ -2085,6 +2164,12 @@
                                 $('#empDetailTotalCompleted').text(json.summary.total_completed || '0 Pcs');
                                 $('#empDetailTotalPending').text(json.summary.total_pending || '0 Pcs');
                                 $('#empDetailEfficiency').text(json.summary.efficiency || '0%');
+
+                                $('#emp_tasks_foot_hours').text(json.summary.total_hours || '0 Hrs');
+                                $('#emp_tasks_foot_target').text(json.summary.total_target || '0 Pcs');
+                                $('#emp_tasks_foot_completed').text(json.summary.total_completed || '0 Pcs');
+                                $('#emp_tasks_foot_pending').text(json.summary.total_pending || '0 Pcs');
+                                $('#emp_tasks_foot_efficiency').text(json.summary.efficiency || '0%');
                             }
                             if (json && json.employee) {
                                 if (json.employee.designation && json.employee.designation !== '-') {
@@ -2108,7 +2193,7 @@
                         { data: 'status', name: 'status', className: 'text-center' },
                         { data: 'remarks', name: 'remarks' }
                     ],
-                    dom: '<"row"<"col-sm-12 col-md-6"l><"col-sm-12 col-md-6 d-flex justify-content-center justify-content-md-end"f>>t<"row"<"col-sm-12 col-md-6"i><"col-sm-12 col-md-6"p>>',
+                    dom: '<"row"<"col-sm-12 col-md-6"l><"col-sm-12 col-md-6 d-flex justify-content-center justify-content-md-end"f>>rt<"row"<"col-sm-12 col-md-6"i><"col-sm-12 col-md-6"p>>',
                     buttons: [
                         {
                             extend: 'excel',
@@ -2250,7 +2335,6 @@
                     pageLength: 10,
                     lengthMenu: [10, 25, 50, 100],
                     language: {
-                        processing: '<div class="d-flex align-items-center justify-content-center py-4 text-primary fw-bold"><div class="spinner-border spinner-border-sm me-2" role="status"></div> Loading job card summary...</div>',
                         emptyTable: '<div class="text-center py-4 text-muted"><i class="ri ri-inbox-line ri-2x mb-2 d-block text-secondary"></i>No job cards found for this employee with the selected filters.</div>',
                         zeroRecords: '<div class="text-center py-3 text-muted">No matching records found</div>'
                     },
@@ -2270,6 +2354,11 @@
                                 $('#empDetailTotalCompleted').text(json.summary.total_completed || '0 Pcs');
                                 $('#empDetailTotalPending').text(json.summary.total_pending || '0 Pcs');
                                 $('#empDetailEfficiency').text(json.summary.efficiency || '0%');
+
+                                $('#emp_jobs_foot_target').text(json.summary.total_target || '0 Pcs');
+                                $('#emp_jobs_foot_completed').text(json.summary.total_completed || '0 Pcs');
+                                $('#emp_jobs_foot_pending').text(json.summary.total_pending || '0 Pcs');
+                                $('#emp_jobs_foot_efficiency').text(json.summary.efficiency || '0%');
                             }
                             if (json && json.employee) {
                                 if (json.employee.designation && json.employee.designation !== '-') {
@@ -2291,7 +2380,7 @@
                         { data: 'status', name: 'status', className: 'text-center' },
                         { data: 'remarks', name: 'remarks' }
                     ],
-                    dom: '<"row"<"col-sm-12 col-md-6"l><"col-sm-12 col-md-6 d-flex justify-content-center justify-content-md-end"f>>t<"row"<"col-sm-12 col-md-6"i><"col-sm-12 col-md-6"p>>',
+                    dom: '<"row"<"col-sm-12 col-md-6"l><"col-sm-12 col-md-6 d-flex justify-content-center justify-content-md-end"f>>rt<"row"<"col-sm-12 col-md-6"i><"col-sm-12 col-md-6"p>>',
                     buttons: [
                         {
                             extend: 'excel',
@@ -2447,6 +2536,9 @@
                 $('#empDetailTitle').html('<i class="ri ri-user-line me-2"></i> ' + activeEmpName);
                 $('#empDetailSubtitle').text('Emp ID: ' + (activeEmpCode || '-') + ' | Designation: ' + (activeEmpDesignation || '-'));
                 $('#active_report_title').html('<span class="text-muted">Employee Wise Efficiency &gt;</span> ' + activeEmpName);
+                $('#empEfficiencyBreadcrumbText').html(
+                    '<a href="javascript:void(0)" class="text-muted text-decoration-none" id="empBreadcrumbAllLink">All Employees</a> &nbsp; <i class="ri ri-arrow-right-s-line"></i> &nbsp; <span class="text-primary">' + $('<div>').text(activeEmpName).html() + '</span>'
+                );
 
                 const fromDateVal = $('.start_date').val() || '';
                 const toDateVal = $('.end_date').val() || '';
@@ -2502,6 +2594,10 @@
                 const empCode = $(this).data('emp-code') || '';
                 const designation = $(this).data('designation') || '-';
                 openEmpDetailView(empId, empName, empCode, designation, 'tasks', true);
+            });
+
+            $(document).on('click', '#btnBackToEmployees, #empBreadcrumbAllLink', function () {
+                returnToEmpMainView();
             });
 
             $(document).on('click', '#employeeEfficiencyTable tbody tr', function (e) {
@@ -2562,8 +2658,28 @@
                 }
             });
 
+            const casinoStatusOptions = @json($jcStatuses ?? ['Production In Progress', 'Production Completed', 'Production Hold']);
+            const completionStatusOptions = ['Completed', 'In Progress', 'Pending'];
+            let lastStatusFilterMode = null;
+
             function toggleCasinoStatusFilter(reportType) {
-                if (reportType === 'casino-cutting-wip') {
+                if (reportType === 'casino-cutting-wip' || reportType === 'completion-report') {
+                    const mode = reportType === 'completion-report' ? 'completion' : 'casino';
+                    if (lastStatusFilterMode !== mode) {
+                        const options = mode === 'completion' ? completionStatusOptions : casinoStatusOptions;
+                        const currentVal = $('#status_filter').val();
+                        let html = '<option value=""></option>';
+                        options.forEach(function (opt) {
+                            const selected = currentVal === opt ? ' selected' : '';
+                            html += '<option value="' + $('<div>').text(opt).html() + '"' + selected + '>' + $('<div>').text(opt).html() + '</option>';
+                        });
+                        $('#status_filter').html(html);
+                        if (!options.includes(currentVal)) {
+                            $('#status_filter').val('').trigger('change');
+                        }
+                        lastStatusFilterMode = mode;
+                    }
+
                     $('#status_filter_col').show();
                     $('#date_range_col').removeClass('col-md-3').addClass('col-md-2');
                     if (!$('#status_filter').hasClass('select2-hidden-accessible')) {
@@ -2745,6 +2861,7 @@
                     }
                 }
                 if ($('#report_type_select').val() === 'cutting-section-average') {
+                    setExportButtonLoading('excel', true);
                     let fromDate = $('.start_date').val() || '';
                     let toDate = $('.end_date').val() || '';
                     let unitId = $('select[name="unit_id"]').val() || '';
@@ -2753,6 +2870,7 @@
                         + "&to_date=" + encodeURIComponent(toDate)
                         + "&unit_id=" + encodeURIComponent(unitId);
                     window.location.href = exportUrl;
+                    setTimeout(function () { setExportButtonLoading('excel', false); }, 2000);
                     return;
                 }
                 var activeTable = $('.tab-pane.active .datatables-products');
@@ -2801,6 +2919,7 @@
                     }
                 }
                 if ($('#report_type_select').val() === 'cutting-section-average') {
+                    setExportButtonLoading('pdf', true);
                     let fromDate = $('.start_date').val() || '';
                     let toDate = $('.end_date').val() || '';
                     let unitId = $('select[name="unit_id"]').val() || '';
@@ -2809,6 +2928,7 @@
                         + "&to_date=" + encodeURIComponent(toDate)
                         + "&unit_id=" + encodeURIComponent(unitId);
                     window.open(exportUrl, '_blank');
+                    setTimeout(function () { setExportButtonLoading('pdf', false); }, 2000);
                     return;
                 }
                 var activeTable = $('.tab-pane.active .datatables-products');

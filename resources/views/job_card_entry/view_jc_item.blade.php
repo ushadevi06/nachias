@@ -33,6 +33,13 @@
                             </a>
                         </li>
                         @endif
+                        @if(auth()->id() == 1 || auth()->user()->can('dhoti-consumption-pdf job-card') || auth()->user()->can('accessories-consumption-pdf job-card') || auth()->user()->can('fabric-consumption-pdf job-card'))
+                        <li>
+                            <a class="dropdown-item py-2" href="{{ route('job_card_entries.dhoti_consumption_pdf', $jobCard->id) }}" target="_blank">
+                                <i class="ri ri-shirt-line me-2 text-primary"></i> Dhoti Consumption
+                            </a>
+                        </li>
+                        @endif
                         
                         @if(auth()->id() == 1 || auth()->user()->can('work-order-pdf job-card'))
                         <li>
@@ -168,6 +175,11 @@
                                 <i class="ri ri-ink-bottle-line me-1"></i> Accessories
                             </button>
                         </li>
+                        <li class="nav-item" role="presentation">
+                            <button class="nav-link" id="dhoti-tab" data-bs-toggle="tab" data-bs-target="#dhoti-content" type="button" role="tab">
+                                <i class="ri ri-shirt-line me-1"></i> Dhoti
+                            </button>
+                        </li>
                     </ul>
 
                     <div class="tab-content" id="issueTabsContent">
@@ -179,11 +191,19 @@
                         @endphp --}}
                         {{-- F/S Tab --}}
                         @php
+                            $artDhotiMap = $artDhotiMap ?? [];
                             $mainItemGroups = [];
                             $accItems = [];
+                            $dhotiItems = [];
                             foreach($jobCard->fabricDetails as $item) {
-                                $catId = $artCategoryMap[$item->art_no] ?? 1;
-                                if($catId == 1) {
+                                $trimmedArt = trim($item->art_no ?? '');
+                                $catId = $artCategoryMap[$item->art_no] ?? ($artCategoryMap[$trimmedArt] ?? 1);
+                                $isDhoti = ((int) $catId === 7) || !empty($artDhotiMap[$trimmedArt]) || !empty($artDhotiMap[$item->art_no]);
+                                if ($isDhoti) {
+                                    if (empty($item->is_additional)) {
+                                        $dhotiItems[] = $item;
+                                    }
+                                } elseif ($catId == 1) {
                                     $artKey = trim($item->art_no);
                                     if (!isset($mainItemGroups[$artKey])) {
                                         $mainItemGroups[$artKey] = [
@@ -554,6 +574,126 @@
                                 </table>
                             </div>
                         </div>
+
+                        <div class="tab-pane fade" id="dhoti-content" role="tabpanel">
+                            <div class="table-responsive">
+                                <table class="table table-hover table-bordered table-sm align-middle text-nowrap" id="dhoti-items-table">
+                                    <thead class="bg-primary">
+                                        <tr>
+                                            <th>Action</th>
+                                            <th>Line#</th>
+                                            <th>Store</th>
+                                            <th>Location</th>
+                                            <th>Item</th>
+                                            <th>FG Art No</th>
+                                            <th>Qty/UOM</th>
+                                            <th>UOM</th>
+                                            <th>Qty to Issue</th>
+                                            <th style="display:none;">Qty Wastage</th>
+                                            <th>Qty Used</th>
+                                            <th>Qty Adjusted</th>
+                                            <th>Produced Qty</th>
+                                            <th>Remaining Qty</th>
+                                            <th>Unit Price</th>
+                                            <th>Status</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @php $lineNumDhoti = 1; @endphp
+                                        @if(count($dhotiItems) > 0)
+                                            @foreach($dhotiItems as $item)
+                                            @php
+                                                $rmId = $artRawMaterialIdMap[$item->art_no] ?? null;
+                                                $std = $rmId ? ($standardConsumptions[$rmId] ?? null) : null;
+                                                $fsCons = $std ? (float)$std->fs_qty : 0;
+                                                $hsCons = $std ? (float)$std->hs_qty : 0;
+                                                $calcQty = ($fsCons * $jobCard->total_qty_fs) + ($hsCons * $jobCard->total_qty_hs);
+
+                                                $materialName = $artMaterialMap[$item->art_no] ?? ($artMaterialMap[trim($item->art_no ?? '')] ?? $item->art_no);
+                                                $locationName = $artLocationMap[$item->art_no] ?? '-';
+                                                $poItem = $jobCard->purchaseOrder?->items?->where('art_no', $item->art_no)->first();
+                                                $uomName = ($poItem && $poItem->uom) ? $poItem->uom->uom_code : (($poItem && $poItem->rawMaterial && $poItem->rawMaterial->uom) ? $poItem->rawMaterial->uom->uom_code : ($artUomMap[$item->art_no] ?? '-'));
+                                                $savedItem = $issueItemMap[$item->id] ?? null;
+                                                $unitPrice = (isset($savedItem->unit_price) && $savedItem->unit_price > 0) ? $savedItem->unit_price : ($artPriceMap[$item->art_no] ?? 0);
+
+                                                $displayFgArtNoDhoti = $item->art_no;
+                                                if (!empty($item->fg_art_no)) {
+                                                    if (str_starts_with(trim($item->fg_art_no), '{')) {
+                                                        $decodedFg = json_decode($item->fg_art_no, true);
+                                                        $sampleFg = is_array($decodedFg) ? reset($decodedFg) : null;
+                                                        $displayFgArtNoDhoti = $sampleFg ? trim(preg_replace('/\s*\b\d+(\s*SIZE)?\b/i', '', $sampleFg)) : $item->art_no;
+                                                    } else {
+                                                        $displayFgArtNoDhoti = $item->fg_art_no;
+                                                    }
+                                                }
+                                                $defaultQtyDhoti = $savedItem->qty_issue ?? ($savedItem ? $savedItem->qty_used : (($item->mtr > 0) ? $item->mtr : $calcQty));
+                                                $issueDhoti = $defaultQtyDhoti;
+                                                $usedDhoti = $savedItem->qty_used ?? $defaultQtyDhoti;
+                                                $wastageDhoti = $savedItem->qty_wastage ?? 0;
+                                                $adjustedDhoti = $savedItem->qty_adjusted ?? 0;
+                                                $remainingDhoti = ($issueDhoti + $adjustedDhoti) - $usedDhoti - $wastageDhoti;
+                                            @endphp
+                                            <tr data-line="{{ $lineNumDhoti }}">
+                                                <td>
+                                                    <button type="button" class="btn btn-sm btn-icon edit-item-btn text-primary" data-bs-toggle="modal" data-bs-target="#editItemModal"
+                                                        data-store="Dhoti Store"
+                                                        data-item="{{ $materialName }}"
+                                                        data-art="{{ $displayFgArtNoDhoti }}"
+                                                        data-uom="{{ $uomName }}"
+                                                        data-qty-issue="{{ $defaultQtyDhoti }}"
+                                                        data-matrix-id="{{ $item->id }}"
+                                                        data-qty-adjusted="{{ $savedItem->qty_adjusted ?? '0.00' }}"
+                                                        data-qty-wastage="{{ $savedItem->qty_wastage ?? '0.00' }}"
+                                                        data-qty-used="{{ $savedItem->qty_used ?? $defaultQtyDhoti }}"
+                                                        data-produced-qty="{{ $jobCard->grand_total_qty }}"
+                                                        data-unit-price="{{ number_format($unitPrice, 2, '.', '') }}"
+                                                        data-std-fs="{{ $fsCons }}"
+                                                        data-std-hs="{{ $hsCons }}"
+                                                        data-calc-qty="{{ $calcQty }}"
+                                                        data-category="dhoti"
+                                                        title="Edit">
+                                                        <i class="ri ri-edit-line"></i>
+                                                    </button>
+                                                </td>
+                                                <td>{{ $lineNumDhoti++ }}</td>
+                                                <td>Dhoti Store</td>
+                                                <td>{{ $locationName }}</td>
+                                                <td>
+                                                    <div class="fw-bold text-dark">{{ $materialName }}</div>
+                                                    @if($fsCons > 0 || $hsCons > 0)
+                                                        <div class="small text-muted mt-1" style="font-size: 10px;">
+                                                            <span class="badge bg-primary-subtle text-primary border-primary border px-1" style="font-size: 9px;">FS: {{ number_format($fsCons, 2) }}</span>
+                                                            <span class="badge bg-success-subtle text-success border-success border px-1" style="font-size: 9px;">HS: {{ number_format($hsCons, 2) }}</span>
+                                                        </div>
+                                                    @endif
+                                                </td>
+                                                <td class="fw-bold">
+                                                    {{ $displayFgArtNoDhoti }}
+                                                    @if($item->stockEntry)
+                                                        <br><small class="text-info">{{ $item->stockEntry->stock_entry_no }}</small>
+                                                    @endif
+                                                </td>
+                                                <td class="text-center text-primary fw-bold">{{ $item->mtr > 0 ? number_format($item->mtr, 2) : ($calcQty > 0 ? number_format($calcQty, 2) : '-') }}</td>
+                                                <td>{{ $uomName }}</td>
+                                                <td class="text-end col-qty-issue">{{ number_format($defaultQtyDhoti, 2) }}</td>
+                                                <td class="text-end col-qty-wastage" style="display:none;">{{ number_format($wastageDhoti, 2) }}</td>
+                                                <td class="text-center fw-bold col-qty-used">{{ $usedDhoti }}</td>
+                                                <td class="text-end col-qty-adjusted">{{ number_format($adjustedDhoti, 2) }}</td>
+                                                <td class="text-end col-produced-qty">{{ number_format($jobCard->grand_total_qty, 2) }}</td>
+                                                <td class="text-end col-qty-remaining text-success fw-bold">{{ number_format($remainingDhoti, 2, '.', '') }}</td>
+                                                <td class="text-end col-unit-price">{{ number_format($unitPrice, 2) }}</td>
+                                                <td><span class="badge {{ ($savedItem && $savedItem->qty_used > 0) ? 'bg-label-success' : 'bg-label-info' }} status-badge">{{ ($savedItem && $savedItem->qty_used > 0) ? 'COMPLETED' : 'OPEN' }}</span></td>
+                                            </tr>
+                                            @endforeach
+                                        @else
+                                            <tr>
+                                                <td colspan="16" class="text-center text-muted py-4 fw-medium">No items found</td>
+                                            </tr>
+                                        @endif
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -696,7 +836,7 @@ $(document).ready(function() {
         $('#modal_row_index').val(matrixId); 
         
         const category = button.attr('data-category') || 'fabric';
-        if (category === 'accessory') {
+        if (category === 'accessory' || category === 'dhoti') {
             $('#modal_wastage_wrapper').hide();
             $('#modal_qty_wastage').val('0.00');
         } else {
@@ -815,7 +955,7 @@ $(document).ready(function() {
             const isSampleJobCard = {{ $isSample ? 'true' : 'false' }};
             const $btnRef = $('.edit-item-btn').filter(function() { return $(this).attr('data-matrix-id') == matrixId; });
             const itemCategory = $btnRef.attr('data-category') || 'fabric';
-            if (!isSampleJobCard && itemCategory !== 'accessory' && $('#modal_wastage_wrapper').is(':visible')) {
+            if (!isSampleJobCard && itemCategory !== 'accessory' && itemCategory !== 'dhoti' && $('#modal_wastage_wrapper').is(':visible')) {
                 if (was === null || was === undefined || was.trim() === '' || isNaN(parseFloat(was)) || parseFloat(was) <= 0) {
                     $('#modal_qty_wastage').addClass('is-invalid');
                     $('#modal_qty_wastage').after(`<div id="qty-wastage-required-warning" class="invalid-feedback d-block" style="font-size: 10px; font-weight: bold;">This field is required</div>`);
