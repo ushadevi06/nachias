@@ -66,6 +66,8 @@ class ProductionServiceController extends Controller
                     'process_group' => $row->processGroups->isNotEmpty() ? $row->processGroups->pluck('name')->implode(', ') : '-',
                     'applies_to'   => $row->applies_to,
                     'cost' => $row->cost !== null ? number_format($row->cost, 2) : '-',
+                    'timing' => $row->timing !== null && $row->timing !== '' ? e($row->timing) : '-',
+                    'pcs' => $row->pcs !== null ? $row->pcs : '-',
                     'status'       => $status,
                     'action'       => $action,
                 ];
@@ -112,6 +114,8 @@ class ProductionServiceController extends Controller
                 'process_group_ids' => 'required|array',
                 'process_group_ids.*' => 'exists:process_groups,id',
                 'cost' => 'nullable|numeric|min:0',
+                'timing' => 'nullable|string|max:50',
+                'pcs' => 'nullable|integer|min:1',
                 'status'       => 'required|in:Active,Inactive',
                 'applies_to'   => 'required|in:ALL,Full Sleeve,Half Sleeve,Both',
                 'base_quantity_source' => 'required|in:Total Qty,FS Qty,HS Qty',
@@ -134,18 +138,33 @@ class ProductionServiceController extends Controller
                 'service_code.not_regex' => 'This field is an invalid format.',
                 'cost.numeric' => 'Cost must be a valid number.',
                 'cost.min' => 'Cost must be 0 or greater.',
+                'timing.max' => 'Timing must not exceed 50 characters.',
+                'pcs.integer' => 'Pcs must be a whole number.',
+                'pcs.min' => 'Pcs must be at least 1.',
                 'sequence.unique' => 'This sequence already exists for selected production stage.',
             ];
             $request->validate($rules, $messages);
 
             $data = $request->only([
                 'service_name', 'service_code', 'operation_stage_id',
-                'sequence', 'status', 'cost',
+                'sequence', 'status', 'cost', 'timing', 'pcs',
                 'applies_to', 'base_quantity_source'
             ]);
             $data['process_group_id'] = $request->process_group_ids[0] ?? null;
             if ($data['cost'] === null || $data['cost'] === '') {
                 $data['cost'] = null;
+            }
+            if (!isset($data['timing']) || trim((string) $data['timing']) === '') {
+                $data['timing'] = null;
+            } else {
+                $timingVal = trim((string) $data['timing']);
+                if (!preg_match('/\bhours?\b/i', $timingVal)) {
+                    $timingVal .= ' hours';
+                }
+                $data['timing'] = $timingVal;
+            }
+            if (!isset($data['pcs']) || $data['pcs'] === '') {
+                $data['pcs'] = null;
             }
 
             if ($id) {

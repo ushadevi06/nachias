@@ -46,6 +46,8 @@
                                     <th>Production Stage</th>
                                     <th>Applies To</th>
                                     <th>Cost</th>
+                                    <th>Timing</th>
+                                    <th>Pcs</th>
                                     <th>Status</th>
                                     <th>Actions</th>
                                 </tr>
@@ -92,6 +94,8 @@
                         return '&#8377; ' + parseFloat(data).toFixed(2);
                     }
                 },
+                { data: 'timing' },
+                { data: 'pcs' },
                 {
                     data: 'status',
                     orderable: false,

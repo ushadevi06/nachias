@@ -22,6 +22,8 @@ class ProductionService extends Model
         'applies_to',
         'base_quantity_source',
         'cost',
+        'timing',
+        'pcs',
         'created_by',
         'updated_by',
     ];

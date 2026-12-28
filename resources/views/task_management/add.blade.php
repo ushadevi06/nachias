@@ -163,7 +163,7 @@
                                                 @endphp
                                                 @if($selectedStage)
                                                     <input type="text" class="form-control" value="{{ $selectedStage->operationStage->operation_stage_name ?? ($selectedStage->stage ?? 'No Name') }}" readonly>
-                                                     <input type="hidden" name="stage_id" id="stage_select" value="{{ $selectedStage->id }}" data-start-date="{{ $selectedStage->start_date ? \Carbon\Carbon::parse($selectedStage->start_date)->format('Y-m-d') : '' }}" data-qty="{{ isset($stageRemainingPending) ? $stageRemainingPending : ($selectedStage->planned_qty ?? 0) }}" data-total-planned-qty="{{ $selectedStage->planned_qty ?? 0 }}" data-already-assigned-qty="{{ $stageAlreadyAssigned ?? 0 }}" data-service-provider-id="{{ $selectedStage->scheduled_to ?? '' }}" data-job-card-service-provider-id="{{ $jobCard->service_provider_id ?? '' }}" data-due-date="{{ $selectedStage->due_date ? \Carbon\Carbon::parse($selectedStage->due_date)->format('Y-m-d') : '' }}" data-operation-stage-id="{{ $selectedStage->operation_stage_id }}" data-services='@json($services)'>
+                                                     <input type="hidden" name="stage_id" id="stage_select" value="{{ $selectedStage->id }}" data-stage-name="{{ strtoupper(trim($selectedStage->operationStage->operation_stage_name ?? ($selectedStage->stage ?? ''))) }}" data-start-date="{{ $selectedStage->start_date ? \Carbon\Carbon::parse($selectedStage->start_date)->format('Y-m-d') : '' }}" data-qty="{{ isset($stageRemainingPending) ? $stageRemainingPending : ($selectedStage->planned_qty ?? 0) }}" data-total-planned-qty="{{ $selectedStage->planned_qty ?? 0 }}" data-already-assigned-qty="{{ $stageAlreadyAssigned ?? 0 }}" data-service-provider-id="{{ $selectedStage->scheduled_to ?? '' }}" data-job-card-service-provider-id="{{ $jobCard->service_provider_id ?? '' }}" data-due-date="{{ $selectedStage->due_date ? \Carbon\Carbon::parse($selectedStage->due_date)->format('Y-m-d') : '' }}" data-operation-stage-id="{{ $selectedStage->operation_stage_id }}" data-services='@json($services)'>
                                                 @else
                                                     <input type="text" class="form-control" value="No Stage Selected" readonly>
                                                 @endif
@@ -252,6 +252,7 @@
                                                     </thead>
                                                     <tbody id="assignment-cards-container">
                                                         @php 
+                                                            $isCuttingStage = isset($selectedStage) && strtoupper(trim($selectedStage->operationStage->operation_stage_name ?? ($selectedStage->stage ?? ''))) === 'CUTTING';
                                                             $assignmentsArr = [];
                                                             if (old('assignments')) {
                                                                 $assignmentsArr = old('assignments');
@@ -260,17 +261,20 @@
                                                             } elseif (!isset($task) && isset($services) && count($services) > 0) {
                                                                 $isStitchingAssemble = ($selectedStage->operationStage->operation_stage_name ?? '') === 'STITCHING ASSEMBLE';
                                                                 $multiplier = $isStitchingAssemble ? 2 : 1;
+                                                                $svcCounter = 0;
                                                                 foreach ($services as $svc) {
                                                                     if ((float)($svc['qty'] ?? 0) <= 0) {
                                                                         continue;
                                                                     }
+                                                                    $isManualCuttingQty = $isCuttingStage && $svcCounter < 2;
                                                                     for ($i = 0; $i < $multiplier; $i++) {
                                                                         $assignmentsArr[] = [
                                                                             'service_id' => $svc['id'],
-                                                                            'issue_qty' => $i === 0 ? $svc['qty'] : '',
+                                                                            'issue_qty' => $isManualCuttingQty ? '' : ($i === 0 ? $svc['qty'] : ''),
                                                                             'status' => 'Open'
                                                                         ];
                                                                     }
+                                                                    $svcCounter++;
                                                                 }
                                                                 if (empty($assignmentsArr)) {
                                                                     $assignmentsArr = [[]];
@@ -374,7 +378,10 @@
                                                                     <input type="number" step="0.01" min="0" class="form-control form-control-sm text-center total-hrs" name="assignments[{{ $index }}][total_hrs]" value="{{ $assign->total_hrs ?? '' }}" placeholder="0.00">
                                                                 </td>
                                                                 <td>
-                                                                    <input type="number" step="1" min="0" class="form-control form-control-sm text-center qty-input" name="assignments[{{ $index }}][issue_qty]" value="{{ $assign->issue_qty ?? '' }}" placeholder="Qty">
+                                                                    @php
+                                                                        $isCuttingManualQty = $isCuttingStage && $index < 2;
+                                                                    @endphp
+                                                                    <input type="number" step="1" min="{{ $isCuttingManualQty ? '1' : '0' }}" class="form-control form-control-sm text-center qty-input" name="assignments[{{ $index }}][issue_qty]" value="{{ $assign->issue_qty ?? '' }}" placeholder="Qty" {{ $isCuttingManualQty ? 'required data-manual-qty=1' : '' }}>
                                                                     @error("assignments.$index.issue_qty") <div class="text-danger extra-small mt-1">{{ $message }}</div> @enderror
                                                                 </td>
                                                                 <td>
@@ -1069,6 +1076,8 @@
                 var $currentRow = $(this).closest('.assignment-row');
                 var serviceId = $currentRow.find('.services-select').val();
                 
+                var stageName = ($('#stage_select').attr('data-stage-name') || '').toUpperCase().trim();
+                var isCuttingStage = stageName === 'CUTTING';
                 if (serviceId) {
                     var $allRows = $('#assignment-cards-container .assignment-row').filter(function() {
                         return $(this).find('.services-select').val() == serviceId;
@@ -1076,7 +1085,8 @@
                     
                     if ($allRows.length > 1) {
                         var $lastRow = $allRows.last();
-                        if (!$currentRow.is($lastRow)) {
+                        var lastRowIdx = $('#assignment-cards-container .assignment-row').index($lastRow);
+                        if (!$currentRow.is($lastRow) && !(isCuttingStage && lastRowIdx < 2)) {
                             var $selectedOption = $currentRow.find('.services-select option:selected');
                             var maxQty = parseFloat($selectedOption.data('qty')) || 0;
                             if (!maxQty) {
@@ -1105,6 +1115,15 @@
                 updateRowServiceBadge($row);
                 if (isInit) return; 
                 var serviceId = $(this).val();
+                var stageName = ($('#stage_select').attr('data-stage-name') || '').toUpperCase().trim();
+                var isCuttingStage = stageName === 'CUTTING';
+                var rowIdx = $('#assignment-cards-container .assignment-row').index($row);
+
+                if (isCuttingStage && rowIdx < 2) {
+                    $row.find('input[name*="[issue_qty]"]').val('').prop('required', true).attr('min', '1').attr('data-manual-qty', '1');
+                    validateTotalQty();
+                    return;
+                }
                 
                 if (serviceId) {
                     var $selectedOption = $(this).find('option:selected');

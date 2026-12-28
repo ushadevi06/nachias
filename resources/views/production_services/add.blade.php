@@ -131,6 +131,42 @@
                                     <label for="base_quantity_source">Base Quantity Source <span class="text-danger">*</span></label>
                                 </div>
                             </div>
+
+                            <!-- Production Target -->
+                            <div class="col-12 mt-4">
+                                <h5 class="mb-2 text-primary border-bottom pb-1">Production Target</h5>
+                            </div>
+                            <div class="col-md-3">
+                                <div class="form-floating form-floating-outline">
+                                    <input type="text"
+                                        class="form-control @error('timing') is-invalid @enderror"
+                                        id="timing" name="timing"
+                                        maxlength="50"
+                                        placeholder="e.g. 2"
+                                        value="{{ old('timing', $service->timing ?? '') }}">
+                                    <label for="timing">Timing (Hours)</label>
+                                </div>
+                                @error('timing')
+                                <div class="text-danger mt-1">{{ $message }}</div>
+                                @enderror
+                            </div>
+                            <div class="col-md-3">
+                                <div class="form-floating form-floating-outline">
+                                    <input type="number"
+                                        class="form-control @error('pcs') is-invalid @enderror"
+                                        id="pcs" name="pcs"
+                                        min="1" step="1"
+                                        placeholder="Enter Target Pcs"
+                                        value="{{ old('pcs', $service->pcs ?? '') }}">
+                                    <label for="pcs">Pcs</label>
+                                </div>
+                                @error('pcs')
+                                <div class="text-danger mt-1">{{ $message }}</div>
+                                @enderror
+                            </div>
+                            <div class="col-md-6 d-flex align-items-center">
+                                
+                            </div>
                             <div class="col-lg-12 text-end mt-4">
                                 <button type="submit" class="btn btn-primary">Submit</button>
                                 <a href="{{ url('production_services') }}" class="btn btn-secondary">Cancel</a>
@@ -160,6 +196,18 @@ $(document).ready(function() {
             }
         });
     });
+
+    function formatTimingHours() {
+        let $timing = $('#timing');
+        let val = $.trim($timing.val());
+        if (!val) return;
+        if (!/\bhours?\b/i.test(val)) {
+            $timing.val(val + ' hours');
+        }
+    }
+
+    $('#timing').on('blur', formatTimingHours);
+    $('form.common-form').on('submit', formatTimingHours);
 });
 </script>
 @endsection
