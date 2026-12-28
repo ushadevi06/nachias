@@ -1303,7 +1303,7 @@ class ProductionReportController extends Controller
                         $deliveryDateStr = $jc->delivery_date ? date('d-M-Y', strtotime($jc->delivery_date)) : '-';
                         $ageDays = ($jc->no_of_days !== null && $jc->no_of_days !== '') ? intval($jc->no_of_days) : ($jc->job_card_date ? Carbon::parse($jc->job_card_date)->diffInDays(Carbon::now()) : 0);
                         $brandName = $jc->brand->brand_name ?? 'N/A';
-                        $seasonName = $jc->season->season_name ?? '-';
+                        $seasonName = $jc->season->name ?? '-';
                         $patternNames = [];
                         $resolvedStyles = [];
 
