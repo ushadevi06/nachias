@@ -82,7 +82,7 @@
                         <label class="form-label small fw-bold text-muted">Status</label>
                         <select class="form-select select2" name="jc_status" id="status_filter" data-placeholder="Select Status">
                             <option value=""></option>
-                            @foreach($jcStatuses ?? ['Production In Progress', 'Production Completed', 'Production Hold'] as $st)
+                            @foreach($jcStatuses ?? ['Production In Progress', 'Production Completed'] as $st)
                                 <option value="{{ $st }}" {{ request('jc_status') == $st ? 'selected' : '' }}>
                                     {{ $st }}
                                 </option>
@@ -2658,7 +2658,7 @@
                 }
             });
 
-            const casinoStatusOptions = @json($jcStatuses ?? ['Production In Progress', 'Production Completed', 'Production Hold']);
+            const casinoStatusOptions = @json($jcStatuses ?? ['Production In Progress', 'Production Completed']);
             const completionStatusOptions = ['Completed', 'In Progress', 'Pending'];
             let lastStatusFilterMode = null;
 

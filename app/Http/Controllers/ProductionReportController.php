@@ -50,7 +50,7 @@ class ProductionReportController extends Controller
             })
             ->groupBy('operation_stage_id');
 
-        $jcStatuses = DB::table('job_card_entries')->whereNotNull('status')->where('status', '!=', '')->distinct()->pluck('status')->filter()->values();
+        $jcStatuses = ['Production In Progress', 'Production Completed'];
 
         return view('reports/production_report', compact('units', 'cuttingEmployees', 'cuttingPlants', 'operationStages', 'brands', 'allStageServices', 'jcStatuses'));
     }
@@ -58,15 +58,9 @@ class ProductionReportController extends Controller
     public function getCuttingEmployees()
     {
         $cuttingRoleIds = DB::table('roles')->where('name', 'like', 'CUTTING%')->pluck('id')->toArray();
-        $service16UserIds = TaskAssignEmployee::where('service_id', 16)->pluck('issued_to')->filter()->unique()->toArray();
 
         return \App\Models\User::where('status', 'Active')
-            ->where(function ($q) use ($cuttingRoleIds, $service16UserIds) {
-                $q->whereIn('role_id', $cuttingRoleIds)
-                    ->orWhereIn('id', $service16UserIds)
-                    ->orWhereJsonContains('operation_stage_id', 1)
-                    ->orWhereJsonContains('operation_stage_id', '1');
-            })
+            ->whereIn('role_id', $cuttingRoleIds)
             ->orderBy('name', 'asc')
             ->get(['id', 'name', 'emp_id']);
     }
@@ -109,15 +103,19 @@ class ProductionReportController extends Controller
                     ])->where('grand_total_qty', '>', 0);
 
                     if ($unitId) {
-                        $wipQuery->where('service_provider_id', $unitId);
+                        $wipQuery->where(function ($q) use ($unitId) {
+                            $q->where('service_provider_id', $unitId)
+                                ->orWhereHas('operations', function ($oq) use ($unitId) {
+                                    $oq->where('service_provider_id', $unitId);
+                                })
+                                ->orWhereHas('tasks.stage', function ($sq) use ($unitId) {
+                                    $sq->where('service_provider_id', $unitId);
+                                });
+                        });
                     }
 
                     if ($brandId) {
                         $wipQuery->where('brand_id', $brandId);
-                    }
-
-                    if ($fromDate) {
-                        $wipQuery->where('job_card_date', '>=', $fromDate);
                     }
 
                     if ($toDate) {
@@ -156,9 +154,10 @@ class ProductionReportController extends Controller
                             $periodOutward = $totalProduced->period_outward ?? 0;
 
                             $openingWip = max(0, $openingInward - $openingOutward);
-                            $currentWip = $openingWip + $periodInward - $periodOutward;
+                            $periodOutward = min($openingWip + $periodInward, $periodOutward);
+                            $currentWip = max(0, $openingWip + $periodInward - $periodOutward);
 
-                            if ($currentWip != 0 || $periodInward > 0 || $periodOutward > 0) {
+                            if ((!$unitId || $jc->service_provider_id == $unitId) && ($openingWip > 0 || $periodInward > 0 || $periodOutward > 0 || $currentWip > 0)) {
                                 $unitName = $jc->serviceProvider ? $jc->serviceProvider->name : 'N/A';
                                 $rows[] = [
                                     'job_card_no' => '<strong>' . htmlspecialchars($jc->job_card_no ?? '') . '</strong>',
@@ -209,36 +208,47 @@ class ProductionReportController extends Controller
                                     return strtolower(trim($t->status ?? '')) === 'completed';
                                 });
 
-                            if ($allStageTasksCompleted) {
-                                $openingOutward = $openingInward;
-                                $periodOutward = $periodInward;
-                            } else {
-                                $assignments = $stageTasks->flatMap->assignments;
+                            $assignments = $stageTasks->flatMap->assignments;
 
+                            if ($allStageTasksCompleted && $assignments->isEmpty()) {
+                                $latestTaskDate = $stageTasks->max('updated_at');
+                                if ($fromDate && $latestTaskDate && $latestTaskDate < $openingDate . ' 00:00:00') {
+                                    $openingOutward = $openingInward;
+                                    $periodOutward = 0;
+                                } else {
+                                    $openingOutward = 0;
+                                    $periodOutward = $openingInward + $periodInward;
+                                }
+                            } elseif ($assignments->isEmpty()) {
+                                $openingOutward = 0;
+                                $periodOutward = 0;
+                            } else {
                                 $serviceCompletions = $assignments->groupBy('service_id')->map(function ($group) use ($openingDate, $closingDate) {
                                     return [
-                                        'opening' => $group->where('updated_at', '<', $openingDate)->sum('completed_qty'),
+                                        'opening' => $group->where('updated_at', '<', $openingDate . ' 00:00:00')->sum('completed_qty'),
                                         'period' => $group->where('updated_at', '>=', $openingDate . ' 00:00:00')->where('updated_at', '<=', $closingDate . ' 23:59:59')->sum('completed_qty'),
                                     ];
                                 });
 
-                                if ($serviceCompletions->isEmpty()) {
-                                    $openingOutward = 0;
-                                    $periodOutward = 0;
-                                } else {
-                                    $openingOutward = min($openingInward, $serviceCompletions->min('opening'));
-                                    $periodOutward = min($periodInward + max(0, $openingInward - $openingOutward), $serviceCompletions->min('period'));
-                                }
+                                $openingOutward = min($openingInward, $serviceCompletions->min('opening'));
+                                $periodOutward = min($periodInward + max(0, $openingInward - $openingOutward), $serviceCompletions->min('period'));
                             }
 
                             $openingWip = max(0, $openingInward - $openingOutward);
+                            $periodOutward = min($openingWip + $periodInward, $periodOutward);
                             $currentWip = max(0, $openingWip + $periodInward - $periodOutward);
 
-                            if ($currentWip > 0) {
-                                $stageTaskWithUnit = $stageTasks->first(function ($t) {
-                                    return $t->stage && $t->stage->serviceProvider;
-                                });
-                                $stageOp = $jc->operations->firstWhere('operation_stage_id', $stageId);
+                            $stageTaskWithUnit = $stageTasks->first(function ($t) {
+                                return $t->stage && $t->stage->serviceProvider;
+                            });
+                            $stageOp = $jc->operations->firstWhere('operation_stage_id', $stageId);
+                            $unitIdForStage = ($stageTaskWithUnit && $stageTaskWithUnit->stage && $stageTaskWithUnit->stage->service_provider_id)
+                                ? $stageTaskWithUnit->stage->service_provider_id
+                                : (($stageOp && $stageOp->service_provider_id)
+                                    ? $stageOp->service_provider_id
+                                    : $jc->service_provider_id);
+
+                            if ((!$unitId || $unitIdForStage == $unitId) && ($openingWip > 0 || $periodInward > 0 || $periodOutward > 0 || $currentWip > 0)) {
                                 $unitName = ($stageTaskWithUnit && $stageTaskWithUnit->stage && $stageTaskWithUnit->stage->serviceProvider)
                                     ? $stageTaskWithUnit->stage->serviceProvider->name
                                     : (($stageOp && $stageOp->serviceProvider)

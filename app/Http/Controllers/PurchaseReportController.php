@@ -3723,13 +3723,17 @@ class PurchaseReportController extends Controller
         if (!empty($stockItemIds)) {
             $jcIssuesByStockItem = DB::table('job_card_issue_items as jcii')
                 ->join('job_card_entries as jce', 'jcii.job_card_entry_id', '=', 'jce.id')
+                ->leftJoin('job_card_fabric_details as jcfd', function ($join) {
+                    $join->on('jcii.job_card_article_matrix_id', '=', 'jcfd.id')
+                        ->whereNull('jcfd.deleted_at');
+                })
                 ->whereIn('jcii.stock_entry_item_id', $stockItemIds)
                 ->whereNull('jcii.deleted_at')
                 ->whereNull('jce.deleted_at')
                 ->select(
                     'jcii.stock_entry_item_id',
                     'jce.job_card_no',
-                    'jce.job_card_date',
+                    DB::raw('COALESCE(jcfd.stock_date, jce.job_card_date) as job_card_date'),
                     'jcii.qty_issue',
                     'jcii.unit_price',
                     'jcii.total_cost'
@@ -3998,13 +4002,17 @@ class PurchaseReportController extends Controller
         if (!empty($stockItemIds)) {
             $jcIssuesByStockItem = DB::table('job_card_issue_items as jcii')
                 ->join('job_card_entries as jce', 'jcii.job_card_entry_id', '=', 'jce.id')
+                ->leftJoin('job_card_fabric_details as jcfd', function ($join) {
+                    $join->on('jcii.job_card_article_matrix_id', '=', 'jcfd.id')
+                        ->whereNull('jcfd.deleted_at');
+                })
                 ->whereIn('jcii.stock_entry_item_id', $stockItemIds)
                 ->whereNull('jcii.deleted_at')
                 ->whereNull('jce.deleted_at')
                 ->select(
                     'jcii.stock_entry_item_id',
                     'jce.job_card_no',
-                    'jce.job_card_date',
+                    DB::raw('COALESCE(jcfd.stock_date, jce.job_card_date) as job_card_date'),
                     'jcii.qty_issue',
                     'jcii.unit_price',
                     'jcii.total_cost'
