@@ -114,7 +114,20 @@ class ProductionServiceController extends Controller
                 'process_group_ids' => 'required|array',
                 'process_group_ids.*' => 'exists:process_groups,id',
                 'cost' => 'nullable|numeric|min:0',
-                'timing' => 'nullable|string|max:50',
+                'timing' => [
+                    'nullable',
+                    'string',
+                    'max:50',
+                    'regex:/^\d+(\s+hours?)?$/i',
+                    function ($attribute, $value, $fail) {
+                        if ($value !== null && trim((string) $value) !== '') {
+                            $num = (int) trim(preg_replace('/\s+hours?$/i', '', trim((string) $value)));
+                            if ($num <= 0) {
+                                $fail('Timing must be at least 1 hour.');
+                            }
+                        }
+                    },
+                ],
                 'pcs' => 'nullable|integer|min:1',
                 'status'       => 'required|in:Active,Inactive',
                 'applies_to'   => 'required|in:ALL,Full Sleeve,Half Sleeve,Both',
@@ -139,6 +152,7 @@ class ProductionServiceController extends Controller
                 'cost.numeric' => 'Cost must be a valid number.',
                 'cost.min' => 'Cost must be 0 or greater.',
                 'timing.max' => 'Timing must not exceed 50 characters.',
+                'timing.regex' => 'Timing must be a whole number (e.g. 1 or 2).',
                 'pcs.integer' => 'Pcs must be a whole number.',
                 'pcs.min' => 'Pcs must be at least 1.',
                 'sequence.unique' => 'This sequence already exists for selected production stage.',
@@ -157,11 +171,8 @@ class ProductionServiceController extends Controller
             if (!isset($data['timing']) || trim((string) $data['timing']) === '') {
                 $data['timing'] = null;
             } else {
-                $timingVal = trim((string) $data['timing']);
-                if (!preg_match('/\bhours?\b/i', $timingVal)) {
-                    $timingVal .= ' hours';
-                }
-                $data['timing'] = $timingVal;
+                $numPart = (int) trim(preg_replace('/\s+hours?$/i', '', trim((string) $data['timing'])));
+                $data['timing'] = $numPart . ' hour';
             }
             if (!isset($data['pcs']) || $data['pcs'] === '') {
                 $data['pcs'] = null;

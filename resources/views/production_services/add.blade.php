@@ -139,13 +139,15 @@
                             <div class="col-md-3">
                                 <div class="form-floating form-floating-outline">
                                     <input type="text"
+                                        inputmode="numeric"
                                         class="form-control @error('timing') is-invalid @enderror"
                                         id="timing" name="timing"
                                         maxlength="50"
-                                        placeholder="e.g. 2"
+                                        placeholder="e.g. 1 or 2"
                                         value="{{ old('timing', $service->timing ?? '') }}">
                                     <label for="timing">Timing (Hours)</label>
                                 </div>
+                                <div class="text-danger mt-1" id="timing-client-error" style="display: none;"></div>
                                 @error('timing')
                                 <div class="text-danger mt-1">{{ $message }}</div>
                                 @enderror
@@ -197,17 +199,67 @@ $(document).ready(function() {
         });
     });
 
-    function formatTimingHours() {
-        let $timing = $('#timing');
-        let val = $.trim($timing.val());
-        if (!val) return;
-        if (!/\bhours?\b/i.test(val)) {
-            $timing.val(val + ' hours');
-        }
+    function stripHoursSuffix(val) {
+        return $.trim(String(val || '').replace(/\s+hours?$/i, ''));
     }
 
-    $('#timing').on('blur', formatTimingHours);
-    $('form.common-form').on('submit', formatTimingHours);
+    function validateAndFormatTiming(showError) {
+        let $timing = $('#timing');
+        let $err = $('#timing-client-error');
+        let raw = $.trim($timing.val());
+
+        if (!raw) {
+            $timing.removeClass('is-invalid');
+            $err.hide().text('');
+            return true;
+        }
+
+        let numPart = stripHoursSuffix(raw);
+        if (!/^\d+$/.test(numPart) || parseInt(numPart, 10) <= 0) {
+            $timing.addClass('is-invalid');
+            if (showError) {
+                $err.text('Timing must be a valid whole number (e.g. 1 or 2).').show();
+            }
+            return false;
+        }
+
+        $timing.removeClass('is-invalid');
+        $err.hide().text('');
+        $timing.val(parseInt(numPart, 10) + ' hour');
+        return true;
+    }
+
+    $('#timing').on('focus', function() {
+        let numPart = stripHoursSuffix($(this).val());
+        $(this).val(numPart);
+    });
+
+    $('#timing').on('input', function() {
+        let val = $(this).val();
+        // Allow only whole digits (no decimals or letters)
+        let cleaned = val.replace(/[^0-9]/g, '');
+        if (val !== cleaned) {
+            $(this).val(cleaned);
+        }
+        if (!cleaned) {
+            $(this).removeClass('is-invalid');
+            $('#timing-client-error').hide().text('');
+        } else if (/^\d+$/.test(cleaned) && parseInt(cleaned, 10) > 0) {
+            $(this).removeClass('is-invalid');
+            $('#timing-client-error').hide().text('');
+        }
+    });
+
+    $('#timing').on('blur', function() {
+        validateAndFormatTiming(true);
+    });
+
+    $('form.common-form').on('submit', function(e) {
+        if (!validateAndFormatTiming(true)) {
+            e.preventDefault();
+            $('#timing').focus();
+        }
+    });
 });
 </script>
 @endsection
