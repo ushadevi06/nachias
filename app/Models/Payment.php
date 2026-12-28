@@ -13,11 +13,15 @@ class Payment extends Model
     protected $fillable = [
         'payment_no',
         'payment_type',
+        'customer_id',
+        'supplier_id',
         'reference_type',
         'reference_id',
         'reference_no',
         'payment_mode',
         'amount',
+        'discount',
+        'other_deduction',
         'payment_date',
         'transaction_no',
         'bank_name',
@@ -33,7 +37,19 @@ class Payment extends Model
         'payment_date' => 'date',
         'cheque_date' => 'date',
         'amount' => 'decimal:2',
+        'discount' => 'decimal:2',
+        'other_deduction' => 'decimal:2',
     ];
+
+    public function customer()
+    {
+        return $this->belongsTo(Customer::class);
+    }
+
+    public function supplier()
+    {
+        return $this->belongsTo(Supplier::class);
+    }
 
     public function purchaseInvoice()
     {

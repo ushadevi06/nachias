@@ -50,6 +50,22 @@
                                     <label class="text-muted small d-block mb-1">Reference No</label>
                                     <p class="font-medium text-dark h6 mb-0 text-primary">{{ $payment->reference_no ?: 'N/A' }}</p>
                                 </div>
+                                @if($payment->customer || $payment->supplier)
+                                <div class="col-md-6">
+                                    <label class="text-muted small d-block mb-1">{{ $payment->customer ? 'Customer' : 'Supplier' }}</label>
+                                    <p class="font-medium text-dark h6 mb-0">{{ $payment->customer?->name ?? $payment->supplier?->name ?? '-' }}</p>
+                                </div>
+                                @endif
+                                @if(($payment->discount ?? 0) > 0 || ($payment->other_deduction ?? 0) > 0)
+                                <div class="col-md-3">
+                                    <label class="text-muted small d-block mb-1">Discount</label>
+                                    <p class="font-medium text-dark h6 mb-0">₹{{ number_format($payment->discount ?? 0, 2) }}</p>
+                                </div>
+                                <div class="col-md-3">
+                                    <label class="text-muted small d-block mb-1">Other Deduction by Customer</label>
+                                    <p class="font-medium text-dark h6 mb-0">₹{{ number_format($payment->other_deduction ?? 0, 2) }}</p>
+                                </div>
+                                @endif
                             </div>
                         </div>
                     </div>

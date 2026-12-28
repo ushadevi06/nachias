@@ -17,19 +17,53 @@
 
                         <div class="row g-4">
                             <div class="col-md-6">
-                                <div class="form-floating form-floating-outline">
-                                    <select class="select2 form-select @error('payment_type') is-invalid @enderror" id="payment_type" name="payment_type" data-placeholder="Select Payment Type">
-                                        <option value="">Select Payment Type</option>
-                                        <option value="Customer Collection" {{ old('payment_type') == 'Customer Collection' ? 'selected' : '' }}>Customer Collection</option>
-                                        <option value="Supplier Payment" {{ old('payment_type') == 'Supplier Payment' ? 'selected' : '' }}>Supplier Payment</option>
-                                        <option value="Agent Commission" {{ old('payment_type') == 'Agent Commission' ? 'selected' : '' }}>Agent Commission</option>
-                                    </select>
-                                    <label for="payment_type">Payment Type *</label>
+                                <label class="form-label fw-semibold d-block mb-2">Party Type *</label>
+                                <input type="hidden" id="payment_type" name="payment_type" value="{{ old('payment_type', 'Customer Collection') }}">
+                                <div class="d-flex gap-4 pt-1">
+                                    <div class="form-check">
+                                        <input class="form-check-input party-type-radio" type="radio" name="party_type_radio" id="party_customer" value="Customer Collection" {{ old('payment_type', 'Customer Collection') == 'Customer Collection' ? 'checked' : '' }}>
+                                        <label class="form-check-label fw-medium" for="party_customer">Customer</label>
+                                    </div>
+                                    <div class="form-check">
+                                        <input class="form-check-input party-type-radio" type="radio" name="party_type_radio" id="party_supplier" value="Supplier Payment" {{ old('payment_type') == 'Supplier Payment' ? 'checked' : '' }}>
+                                        <label class="form-check-label fw-medium" for="party_supplier">Supplier</label>
+                                    </div>
                                 </div>
                                 @error('payment_type')
                                 <div class="text-danger mt-1">{{ $message }}</div>
                                 @enderror
                             </div>
+
+                            <div class="col-md-6 {{ old('payment_type', 'Customer Collection') == 'Customer Collection' ? '' : 'd-none' }}" id="customer_select_div">
+                                <div class="form-floating form-floating-outline">
+                                    <select name="customer_id" id="customer_id" class="form-select select2 @error('customer_id') is-invalid @enderror" data-placeholder="Select Customer">
+                                        <option value="">Select Customer</option>
+                                        @foreach($customers ?? [] as $cust)
+                                            <option value="{{ $cust->id }}" {{ old('customer_id') == $cust->id ? 'selected' : '' }}>{{ $cust->name }}{{ $cust->code ? ' (' . $cust->code . ')' : '' }}</option>
+                                        @endforeach
+                                    </select>
+                                    <label for="customer_id">Customer *</label>
+                                </div>
+                                @error('customer_id')
+                                <div class="text-danger mt-1">{{ $message }}</div>
+                                @enderror
+                            </div>
+
+                            <div class="col-md-6 {{ old('payment_type') == 'Supplier Payment' ? '' : 'd-none' }}" id="supplier_select_div">
+                                <div class="form-floating form-floating-outline">
+                                    <select name="supplier_id" id="supplier_id" class="form-select select2 @error('supplier_id') is-invalid @enderror" data-placeholder="Select Supplier">
+                                        <option value="">Select Supplier</option>
+                                        @foreach($suppliers ?? [] as $sup)
+                                            <option value="{{ $sup->id }}" {{ old('supplier_id') == $sup->id ? 'selected' : '' }}>{{ $sup->name }}{{ $sup->code ? ' (' . $sup->code . ')' : '' }}</option>
+                                        @endforeach
+                                    </select>
+                                    <label for="supplier_id">Supplier *</label>
+                                </div>
+                                @error('supplier_id')
+                                <div class="text-danger mt-1">{{ $message }}</div>
+                                @enderror
+                            </div>
+
                             <div class="col-md-6">
                                 <div class="form-floating form-floating-outline">
                                     <select name="reference_document" id="reference_document" class="form-select select2 @error('reference_document') is-invalid @enderror" data-placeholder="Select Reference Document">
@@ -44,7 +78,7 @@
                             <div class="col-md-6">
                                 <div class="form-floating form-floating-outline">
                                     <select name="reference_no" id="reference_no" class="form-select select2 @error('reference_no') is-invalid @enderror" data-placeholder="Select Reference No">
-                                        <option value="">Select Reference</option>
+                                        <option value="">Select Reference No</option>
                                     </select>
                                     <label for="reference_no">Reference No *</label>
                                 </div>
@@ -135,6 +169,25 @@
 
                             <div class="col-md-6">
                                 <div class="form-floating form-floating-outline">
+                                    <input type="number" step="0.01" min="0" class="form-control @error('discount') is-invalid @enderror" id="discount" name="discount" placeholder="Enter Discount" value="{{ old('discount', '0') }}">
+                                    <label for="discount">Discount</label>
+                                </div>
+                                @error('discount')
+                                <div class="text-danger mt-1">{{ $message }}</div>
+                                @enderror
+                            </div>
+                            <div class="col-md-6">
+                                <div class="form-floating form-floating-outline">
+                                    <input type="number" step="0.01" min="0" class="form-control @error('other_deduction') is-invalid @enderror" id="other_deduction" name="other_deduction" placeholder="Enter Other Deduction by Customer" value="{{ old('other_deduction', '0') }}">
+                                    <label for="other_deduction">Other Deduction by Customer</label>
+                                </div>
+                                @error('other_deduction')
+                                <div class="text-danger mt-1">{{ $message }}</div>
+                                @enderror
+                            </div>
+
+                            <div class="col-md-6">
+                                <div class="form-floating form-floating-outline">
                                     <input type="text" class="form-control font-bold @error('amount_paid') is-invalid @enderror" id="amount_paid" name="amount_paid" placeholder="Enter Amount Paid" value="{{ old('amount_paid') }}">
                                     <label for="amount_paid">Amount Paid *</label>
                                 </div>
@@ -153,9 +206,12 @@
                             </div>
                             <div class="col-md-12">
                                 <div class="form-floating form-floating-outline">
-                                    <textarea name="remarks" id="remarks" class="form-control" style="height: 100px" placeholder="Enter Remarks">{{ old('remarks') }}</textarea>
+                                    <textarea name="remarks" id="remarks" class="form-control @error('remarks') is-invalid @enderror" style="height: 100px" placeholder="Enter Remarks">{{ old('remarks') }}</textarea>
                                     <label for="remarks">Remarks</label>
                                 </div>
+                                @error('remarks')
+                                <div class="text-danger mt-1">{{ $message }}</div>
+                                @enderror
                             </div>
                             <div class="col-md-12">
                                 <div class="form-floating form-floating-outline">
@@ -211,81 +267,121 @@
             dateFormat: "d-m-Y"
         });
 
-        $('#payment_type').on('change', function () {
-            var paymentType = $(this).val();
+        var baseOutstanding = 0;
+
+        function updateNetBalanceDisplay() {
+            var disc = parseFloat($('#discount').val()) || 0;
+            var ded = parseFloat($('#other_deduction').val()) || 0;
+            var netBal = Math.max(0, baseOutstanding - disc - ded);
+            $('#balance').val(netBal.toFixed(2));
+        }
+
+        function syncPartyType(paymentType) {
+            $('#payment_type').val(paymentType);
             var docSelect = $('#reference_document');
             var oldDoc = "{{ old('reference_document') }}";
-            
-            docSelect.html('<option value="">Select Reference Document</option>');
+
             if (paymentType === 'Customer Collection') {
-                docSelect.append('<option value="so-invoice" ' + (oldDoc == "so-invoice" ? "selected" : "") + '>SO Invoice</option><option value="credit-note" ' + (oldDoc == "credit-note" ? "selected" : "") + '>Credit Note</option>');
-            } else if (paymentType === 'Supplier Payment') {
-                docSelect.append('<option value="po-invoice" ' + (oldDoc == "po-invoice" ? "selected" : "") + '>PO Invoice</option><option value="debit-note" ' + (oldDoc == "debit-note" ? "selected" : "") + '>Debit Note</option>');
-            } else if (paymentType === 'Agent Commission') {
-                docSelect.append('<option value="po-invoice" ' + (oldDoc == "po-invoice" ? "selected" : "") + '>PO Invoice</option><option value="so-invoice" ' + (oldDoc == "so-invoice" ? "selected" : "") + '>SO Invoice</option>');
-            }
-            
-            if (paymentType === 'Agent Commission') {
-                $('#agent_info_div').removeClass('d-none');
+                $('#customer_select_div').removeClass('d-none');
+                $('#supplier_select_div').addClass('d-none');
+                docSelect.html('<option value="">Select Reference Document</option>');
+                docSelect.append('<option value="so-invoice" ' + ((!oldDoc || oldDoc == "so-invoice") ? "selected" : "") + '>SO Invoice</option><option value="credit-note" ' + (oldDoc == "credit-note" ? "selected" : "") + '>Credit Note</option><option value="on-account" ' + (oldDoc == "on-account" ? "selected" : "") + '>On Account</option>');
             } else {
-                $('#agent_info_div').addClass('d-none');
-                $('#agent_name, #commission_percent').val('');
+                $('#supplier_select_div').removeClass('d-none');
+                $('#customer_select_div').addClass('d-none');
+                docSelect.html('<option value="">Select Reference Document</option>');
+                docSelect.append('<option value="po-invoice" ' + ((!oldDoc || oldDoc == "po-invoice") ? "selected" : "") + '>PO Invoice</option><option value="debit-note" ' + (oldDoc == "debit-note" ? "selected" : "") + '>Debit Note</option><option value="on-account" ' + (oldDoc == "on-account" ? "selected" : "") + '>On Account</option>');
             }
-            
             docSelect.trigger('change');
-        });
+        }
 
-        $('#reference_document').change(function() {
-            var docType = $(this).val();
+        function loadFilteredReferences() {
+            var docType = $('#reference_document').val();
             var paymentType = $('#payment_type').val();
+            var customerId = paymentType === 'Customer Collection' ? $('#customer_id').val() : '';
+            var supplierId = paymentType === 'Supplier Payment' ? $('#supplier_id').val() : '';
             var refSelect = $('#reference_no');
-            var oldRef = "{{ old('reference_no') }}";
+            var oldRef = "{{ is_array(old('reference_no')) ? (old('reference_no')[0] ?? '') : old('reference_no', '') }}";
 
-            refSelect.html('<option value="">Select Reference</option>');
+            refSelect.html('<option value="">Select Reference No</option>');
+            baseOutstanding = 0;
             $('#invoice_amt, #paid_till_date, #balance').val('0.00');
 
-            if (docType && paymentType) {
+            if (docType === 'on-account') {
+                refSelect.val('').prop('disabled', true).trigger('change');
+                $('label[for="reference_no"]').text('Reference No');
+                $('label[for="remarks"]').text('Remarks *');
+                return;
+            }
+
+            refSelect.prop('disabled', false);
+            $('label[for="reference_no"]').text('Reference No *');
+            $('label[for="remarks"]').text('Remarks');
+
+            if (docType && paymentType && ((paymentType === 'Customer Collection' && customerId) || (paymentType === 'Supplier Payment' && supplierId))) {
                 $.ajax({
                     url: "{{ url('get_references') }}",
                     method: 'GET',
-                    data: { payment_type: paymentType, doc_type: docType },
+                    data: {
+                        payment_type: paymentType,
+                        doc_type: docType,
+                        customer_id: customerId,
+                        supplier_id: supplierId
+                    },
                     success: function(data) {
                         data.forEach(function(item) {
-                            var selected = (oldRef == item.id) ? "selected" : "";
-                            refSelect.append('<option value="' + item.id + '" ' + selected + '>' + item.text + '</option>');
+                            var isSel = (String(oldRef) !== '' && String(oldRef) === String(item.id));
+                            var opt = new Option(item.text, item.id, isSel, isSel);
+                            refSelect.append(opt);
                         });
                         refSelect.trigger('change');
                     }
                 });
+            } else {
+                refSelect.trigger('change');
             }
+        }
+
+        $(document).on('change', '.party-type-radio', function() {
+            syncPartyType($(this).val());
+        });
+
+        $('#customer_id, #supplier_id').on('change', function() {
+            loadFilteredReferences();
+        });
+
+        $('#reference_document').on('change', function() {
+            loadFilteredReferences();
         });
 
         $('#reference_no').on('change', function() {
-            var id = $(this).val();
+            var ids = $(this).val() || [];
+            if (!Array.isArray(ids)) {
+                ids = ids ? [ids] : [];
+            }
             var docType = $('#reference_document').val();
             var paymentType = $('#payment_type').val();
 
-            if (id && docType) {
+            if (ids.length > 0 && docType) {
                 $.ajax({
                     url: "{{ url('get_reference_details') }}",
                     method: 'GET',
-                    data: { id: id, doc_type: docType, payment_type: paymentType },
+                    data: { ids: ids, doc_type: docType, payment_type: paymentType },
                     success: function(data) {
-                        $('#invoice_amt').val(parseFloat(data.total).toFixed(2));
-                        $('#paid_till_date').val(parseFloat(data.paid).toFixed(2));
-                        $('#balance').val(parseFloat(data.outstanding).toFixed(2));
-
-                        if (paymentType === 'Agent Commission') {
-                            $('label[for="invoice_amt"]').text('Commission Amount');
-                            $('#agent_name').val(data.agent_name);
-                            $('#commission_percent').val(data.commission_percent);
-                            $('#amount_paid').val(parseFloat(data.outstanding).toFixed(2));
-                        } else {
-                            $('label[for="invoice_amt"]').text('Invoice Total');
-                        }
+                        $('#invoice_amt').val(parseFloat(data.total || 0).toFixed(2));
+                        $('#paid_till_date').val(parseFloat(data.paid || 0).toFixed(2));
+                        baseOutstanding = parseFloat(data.outstanding || 0);
+                        updateNetBalanceDisplay();
                     }
                 });
+            } else {
+                baseOutstanding = 0;
+                $('#invoice_amt, #paid_till_date, #balance').val('0.00');
             }
+        });
+
+        $('#discount, #other_deduction').on('input', function() {
+            updateNetBalanceDisplay();
         });
 
         $('#payment_mode').on('change', function() {
@@ -304,9 +400,7 @@
             }
         });
 
-        if ($('#payment_type').val()) {
-            $('#payment_type').trigger('change');
-        }
+        syncPartyType($('.party-type-radio:checked').val() || 'Customer Collection');
         if ($('#payment_mode').val()) {
             $('#payment_mode').trigger('change');
         }
