@@ -1,31 +1,61 @@
 @extends('layouts.common')
-@section('title', 'Add Payment - ' . env('WEBSITE_NAME'))
+@section('title', (isset($payment) ? 'Edit Payment' : 'Add Payment') . ' - ' . env('WEBSITE_NAME'))
 @section('content')
+@php
+    $isEdit = isset($payment) && $payment;
+    $curPaymentType = old('payment_type', $isEdit ? $payment->payment_type : 'Customer Collection');
+    $curCustomerId = old('customer_id', $isEdit ? $payment->customer_id : '');
+    $curSupplierId = old('supplier_id', $isEdit ? $payment->supplier_id : '');
+    $curPaymentMode = old('payment_mode', $isEdit ? $payment->payment_mode : '');
+    $curStatus = old('status', $isEdit ? ($payment->status ?: 'Pending') : 'Pending');
+    $curRefDoc = old('reference_document');
+    if (!$curRefDoc && $isEdit) {
+        $docMap = [
+            'Purchase Invoice' => 'po-invoice',
+            'Sales Invoice' => 'so-invoice',
+            'Debit Note' => 'debit-note',
+            'Credit Note' => 'credit-note',
+            'On Account' => 'on-account',
+        ];
+        $curRefDoc = $docMap[$payment->reference_type] ?? '';
+    }
+    $curRefs = old('reference_no');
+    if ($curRefs === null && $isEdit) {
+        if ($payment->references && $payment->references->isNotEmpty()) {
+            $curRefs = $payment->references->pluck('reference_id')->filter()->map(fn($v) => (string) $v)->values()->all();
+        } elseif ($payment->reference_id) {
+            $curRefs = [(string) $payment->reference_id];
+        } else {
+            $curRefs = [];
+        }
+    }
+    $curRefs = array_map('strval', (array) ($curRefs ?? []));
+@endphp
 <div class="container-xxl section-padding">
     <div class="row">
         <div class="col-lg-12">
             @include('flash_messages')
         </div>
         <div class="col-lg-12">
-            <form action="{{ url('payments/add') }}" method="POST" class="common-form" enctype="multipart/form-data" autocomplete="off">
+            <form action="{{ url('payments/add' . ($isEdit ? '/' . $payment->id : '')) }}" method="POST" class="common-form" enctype="multipart/form-data" autocomplete="off">
                 @csrf
                 <div class="card">
                     <div class="card-body">
                         <div class="card-header-box mb-4">
-                            <h4>Add Payment</h4>
+                            <h4>{{ $isEdit ? 'Edit Payment' : 'Add Payment' }}</h4>
                         </div>
 
                         <div class="row g-4">
                             <div class="col-md-6">
                                 <label class="form-label fw-semibold d-block mb-2">Party Type *</label>
-                                <input type="hidden" id="payment_type" name="payment_type" value="{{ old('payment_type', 'Customer Collection') }}">
+                                <input type="hidden" id="payment_type" name="payment_type" value="{{ $curPaymentType }}">
                                 <div class="d-flex gap-4 pt-1">
                                     <div class="form-check">
-                                        <input class="form-check-input party-type-radio" type="radio" name="party_type_radio" id="party_customer" value="Customer Collection" {{ old('payment_type', 'Customer Collection') == 'Customer Collection' ? 'checked' : '' }}>
+                                        <input class="form-check-input party-type-radio" type="radio" name="party_type_radio" id="party_customer" value="Customer Collection" {{ $curPaymentType == 'Customer Collection' ? 'checked' : '' }}>
                                         <label class="form-check-label fw-medium" for="party_customer">Customer</label>
                                     </div>
                                     <div class="form-check">
-                                        <input class="form-check-input party-type-radio" type="radio" name="party_type_radio" id="party_supplier" value="Supplier Payment" {{ old('payment_type') == 'Supplier Payment' ? 'checked' : '' }}>
+                                        <input class="form-check-input party-type-radio" type="radio" name="party_type_radio" id="party_supplier" value="Supplier Payment" {{ $curPaymentType == 'Supplier Payment' ? 'checked' : '' }}>
                                         <label class="form-check-label fw-medium" for="party_supplier">Supplier</label>
                                     </div>
                                 </div>
@@ -34,12 +64,12 @@
                                 @enderror
                             </div>
 
-                            <div class="col-md-6 {{ old('payment_type', 'Customer Collection') == 'Customer Collection' ? '' : 'd-none' }}" id="customer_select_div">
+                            <div class="col-md-6 {{ $curPaymentType == 'Customer Collection' ? '' : 'd-none' }}" id="customer_select_div">
                                 <div class="form-floating form-floating-outline">
                                     <select name="customer_id" id="customer_id" class="form-select select2 @error('customer_id') is-invalid @enderror" data-placeholder="Select Customer">
                                         <option value="">Select Customer</option>
                                         @foreach($customers ?? [] as $cust)
-                                            <option value="{{ $cust->id }}" {{ old('customer_id') == $cust->id ? 'selected' : '' }}>{{ $cust->name }}{{ $cust->code ? ' (' . $cust->code . ')' : '' }}</option>
+                                            <option value="{{ $cust->id }}" {{ $curCustomerId == $cust->id ? 'selected' : '' }}>{{ $cust->name }}{{ $cust->code ? ' (' . $cust->code . ')' : '' }}</option>
                                         @endforeach
                                     </select>
                                     <label for="customer_id">Customer *</label>
@@ -49,12 +79,12 @@
                                 @enderror
                             </div>
 
-                            <div class="col-md-6 {{ old('payment_type') == 'Supplier Payment' ? '' : 'd-none' }}" id="supplier_select_div">
+                            <div class="col-md-6 {{ $curPaymentType == 'Supplier Payment' ? '' : 'd-none' }}" id="supplier_select_div">
                                 <div class="form-floating form-floating-outline">
                                     <select name="supplier_id" id="supplier_id" class="form-select select2 @error('supplier_id') is-invalid @enderror" data-placeholder="Select Supplier">
                                         <option value="">Select Supplier</option>
                                         @foreach($suppliers ?? [] as $sup)
-                                            <option value="{{ $sup->id }}" {{ old('supplier_id') == $sup->id ? 'selected' : '' }}>{{ $sup->name }}{{ $sup->code ? ' (' . $sup->code . ')' : '' }}</option>
+                                            <option value="{{ $sup->id }}" {{ $curSupplierId == $sup->id ? 'selected' : '' }}>{{ $sup->name }}{{ $sup->code ? ' (' . $sup->code . ')' : '' }}</option>
                                         @endforeach
                                     </select>
                                     <label for="supplier_id">Supplier *</label>
@@ -99,10 +129,10 @@
                                 <div class="form-floating form-floating-outline">
                                     <select name="payment_mode" id="payment_mode" class="form-select select2 @error('payment_mode') is-invalid @enderror" data-placeholder="Select Payment Mode">
                                         <option value="">Select Payment Mode</option>
-                                        <option value="Cash" {{ old('payment_mode') == 'Cash' ? 'selected' : '' }}>Cash</option>
-                                        <option value="Bank (Cheque)" {{ old('payment_mode') == 'Bank (Cheque)' ? 'selected' : '' }}>Bank (Cheque)</option>
-                                        <option value="Online (UPI)" {{ old('payment_mode') == 'Online (UPI)' ? 'selected' : '' }}>Online (UPI)</option>
-                                        <option value="NEFT/RTGS" {{ old('payment_mode') == 'NEFT/RTGS' ? 'selected' : '' }}>NEFT/RTGS</option>
+                                        <option value="Cash" {{ $curPaymentMode == 'Cash' ? 'selected' : '' }}>Cash</option>
+                                        <option value="Bank (Cheque)" {{ $curPaymentMode == 'Bank (Cheque)' ? 'selected' : '' }}>Bank (Cheque)</option>
+                                        <option value="Online (UPI)" {{ $curPaymentMode == 'Online (UPI)' ? 'selected' : '' }}>Online (UPI)</option>
+                                        <option value="NEFT/RTGS" {{ $curPaymentMode == 'NEFT/RTGS' ? 'selected' : '' }}>NEFT/RTGS</option>
                                     </select>
                                     <label for="payment_mode">Payment Mode *</label>
                                 </div>
@@ -110,36 +140,36 @@
                                 <div class="text-danger mt-1">{{ $message }}</div>
                                 @enderror
                             </div>
-                            <div class="col-md-6 {{ old('payment_mode') && in_array(old('payment_mode'), ['Bank (Cheque)', 'Online (UPI)', 'NEFT/RTGS']) ? '' : 'd-none' }}" id="bank_div">
+                            <div class="col-md-6 {{ $curPaymentMode && in_array($curPaymentMode, ['Bank (Cheque)', 'Online (UPI)', 'NEFT/RTGS']) ? '' : 'd-none' }}" id="bank_div">
                                 <div class="form-floating form-floating-outline">
-                                    <input type="text" class="form-control @error('bank_name') is-invalid @enderror" id="bank_name" name="bank_name" placeholder="Enter Bank Name" value="{{ old('bank_name') }}">
+                                    <input type="text" class="form-control @error('bank_name') is-invalid @enderror" id="bank_name" name="bank_name" placeholder="Enter Bank Name" value="{{ old('bank_name', $isEdit ? $payment->bank_name : '') }}">
                                     <label for="bank_name">Bank Name</label>
                                 </div>
                                 @error('bank_name')
                                 <div class="text-danger mt-1">{{ $message }}</div>
                                 @enderror
                             </div>
-                            <div class="col-md-6 {{ old('payment_mode') == 'Bank (Cheque)' ? '' : 'd-none' }}" id="cheque_div">
+                            <div class="col-md-6 {{ $curPaymentMode == 'Bank (Cheque)' ? '' : 'd-none' }}" id="cheque_div">
                                 <div class="form-floating form-floating-outline">
-                                    <input type="text" class="form-control @error('cheque_no') is-invalid @enderror" id="cheque_no" name="cheque_no" placeholder="Enter Cheque No" value="{{ old('cheque_no') }}">
+                                    <input type="text" class="form-control @error('cheque_no') is-invalid @enderror" id="cheque_no" name="cheque_no" placeholder="Enter Cheque No" value="{{ old('cheque_no', $isEdit ? $payment->cheque_no : '') }}">
                                     <label for="cheque_no">Cheque No</label>
                                 </div>
                                 @error('cheque_no')
                                 <div class="text-danger mt-1">{{ $message }}</div>
                                 @enderror
                             </div>
-                            <div class="col-md-6 {{ old('payment_mode') == 'Bank (Cheque)' ? '' : 'd-none' }}" id="cheque_date_div">
+                            <div class="col-md-6 {{ $curPaymentMode == 'Bank (Cheque)' ? '' : 'd-none' }}" id="cheque_date_div">
                                 <div class="form-floating form-floating-outline">
-                                    <input type="text" class="form-control flatpickr @error('cheque_date') is-invalid @enderror" id="cheque_date" name="cheque_date" placeholder="Select Cheque Date" value="{{ old('cheque_date') }}">
+                                    <input type="text" class="form-control flatpickr @error('cheque_date') is-invalid @enderror" id="cheque_date" name="cheque_date" placeholder="Select Cheque Date" value="{{ old('cheque_date', ($isEdit && $payment->cheque_date) ? date('d-m-Y', strtotime($payment->cheque_date)) : '') }}">
                                     <label for="cheque_date">Cheque Date</label>
                                 </div>
                                 @error('cheque_date')
                                 <div class="text-danger mt-1">{{ $message }}</div>
                                 @enderror
                             </div>
-                            <div class="col-md-6 {{ old('payment_mode') && in_array(old('payment_mode'), ['Online (UPI)', 'NEFT/RTGS']) ? '' : 'd-none' }}" id="upi_div">
+                            <div class="col-md-6 {{ $curPaymentMode && in_array($curPaymentMode, ['Online (UPI)', 'NEFT/RTGS']) ? '' : 'd-none' }}" id="upi_div">
                                 <div class="form-floating form-floating-outline">
-                                    <input type="text" class="form-control @error('transaction_no') is-invalid @enderror" id="transaction_no" name="transaction_no" placeholder="Enter Transaction/UTR No" value="{{ old('transaction_no') }}">
+                                    <input type="text" class="form-control @error('transaction_no') is-invalid @enderror" id="transaction_no" name="transaction_no" placeholder="Enter Transaction/UTR No" value="{{ old('transaction_no', $isEdit ? $payment->transaction_no : '') }}">
                                     <label for="transaction_no">Transaction/UTR No</label>
                                 </div>
                                 @error('transaction_no')
@@ -168,7 +198,7 @@
 
                             <div class="col-md-6">
                                 <div class="form-floating form-floating-outline">
-                                    <input type="text" inputmode="decimal" class="form-control @error('discount') is-invalid @enderror" id="discount" name="discount" placeholder="Enter Discount" value="{{ old('discount', '0') }}">
+                                    <input type="text" inputmode="decimal" class="form-control @error('discount') is-invalid @enderror" id="discount" name="discount" placeholder="Enter Discount" value="{{ old('discount', $isEdit ? $payment->discount : '0') }}">
                                     <label for="discount">Discount</label>
                                 </div>
                                 @error('discount')
@@ -177,7 +207,7 @@
                             </div>
                             <div class="col-md-6">
                                 <div class="form-floating form-floating-outline">
-                                    <input type="text" inputmode="decimal" class="form-control @error('other_deduction') is-invalid @enderror" id="other_deduction" name="other_deduction" placeholder="Enter Other Deduction by Customer" value="{{ old('other_deduction', '0') }}">
+                                    <input type="text" inputmode="decimal" class="form-control @error('other_deduction') is-invalid @enderror" id="other_deduction" name="other_deduction" placeholder="Enter Other Deduction by Customer" value="{{ old('other_deduction', $isEdit ? $payment->other_deduction : '0') }}">
                                     <label for="other_deduction">Other Deduction by Customer</label>
                                 </div>
                                 @error('other_deduction')
@@ -185,27 +215,40 @@
                                 @enderror
                             </div>
 
-                            <div class="col-md-6">
+                            <div class="col-md-4">
                                 <div class="form-floating form-floating-outline">
-                                    <input type="text" class="form-control font-bold @error('amount_paid') is-invalid @enderror" id="amount_paid" name="amount_paid" placeholder="Enter Amount Paid" value="{{ old('amount_paid') }}">
+                                    <input type="text" class="form-control font-bold @error('amount_paid') is-invalid @enderror" id="amount_paid" name="amount_paid" placeholder="Enter Amount Paid" value="{{ old('amount_paid', $isEdit ? $payment->amount : '') }}">
                                     <label for="amount_paid">Amount Paid *</label>
                                 </div>
                                 @error('amount_paid')
                                 <div class="text-danger mt-1">{{ $message }}</div>
                                 @enderror
                             </div>
-                            <div class="col-md-6">
+                            <div class="col-md-4">
                                 <div class="form-floating form-floating-outline">
-                                    <input type="text" class="form-control flatpickr @error('payment_date') is-invalid @enderror" id="payment_date" name="payment_date" value="{{ old('payment_date', date('d-m-Y')) }}">
+                                    <input type="text" class="form-control flatpickr @error('payment_date') is-invalid @enderror" id="payment_date" name="payment_date" value="{{ old('payment_date', ($isEdit && $payment->payment_date) ? date('d-m-Y', strtotime($payment->payment_date)) : date('d-m-Y')) }}">
                                     <label for="payment_date">Payment Date *</label>
                                 </div>
                                 @error('payment_date')
                                 <div class="text-danger mt-1">{{ $message }}</div>
                                 @enderror
                             </div>
+                            <div class="col-md-4">
+                                <div class="form-floating form-floating-outline">
+                                    <select name="status" id="status" class="form-select select2 @error('status') is-invalid @enderror">
+                                        @foreach(['Draft', 'Pending', 'Approved', 'Cancelled'] as $stOpt)
+                                            <option value="{{ $stOpt }}" {{ $curStatus == $stOpt ? 'selected' : '' }}>{{ $stOpt }}</option>
+                                        @endforeach
+                                    </select>
+                                    <label for="status">Status *</label>
+                                </div>
+                                @error('status')
+                                <div class="text-danger mt-1">{{ $message }}</div>
+                                @enderror
+                            </div>
                             <div class="col-md-12">
                                 <div class="form-floating form-floating-outline">
-                                    <textarea name="remarks" id="remarks" class="form-control @error('remarks') is-invalid @enderror" style="height: 100px" placeholder="Enter Remarks">{{ old('remarks') }}</textarea>
+                                    <textarea name="remarks" id="remarks" class="form-control @error('remarks') is-invalid @enderror" style="height: 100px" placeholder="Enter Remarks">{{ old('remarks', $isEdit ? $payment->remarks : '') }}</textarea>
                                     <label for="remarks">Remarks</label>
                                 </div>
                                 @error('remarks')
@@ -278,7 +321,7 @@
         function syncPartyType(paymentType) {
             $('#payment_type').val(paymentType);
             var docSelect = $('#reference_document');
-            var oldDoc = "{{ old('reference_document') }}";
+            var oldDoc = "{{ $curRefDoc }}";
 
             if (paymentType === 'Customer Collection') {
                 $('#customer_select_div').removeClass('d-none');
@@ -300,7 +343,7 @@
             var customerId = paymentType === 'Customer Collection' ? $('#customer_id').val() : '';
             var supplierId = paymentType === 'Supplier Payment' ? $('#supplier_id').val() : '';
             var refSelect = $('#reference_no');
-            var oldRefs = @json(array_map('strval', (array) old('reference_no', [])));
+            var oldRefs = @json($curRefs);
 
             refSelect.empty();
             baseOutstanding = 0;
@@ -365,7 +408,7 @@
                 $.ajax({
                     url: "{{ url('get_reference_details') }}",
                     method: 'GET',
-                    data: { ids: ids, doc_type: docType, payment_type: paymentType },
+                    data: { ids: ids, doc_type: docType, payment_type: paymentType, exclude_payment_id: "{{ $isEdit ? $payment->id : '' }}" },
                     success: function(data) {
                         $('#invoice_amt').val(parseFloat(data.total || 0).toFixed(2));
                         $('#paid_till_date').val(parseFloat(data.paid || 0).toFixed(2));

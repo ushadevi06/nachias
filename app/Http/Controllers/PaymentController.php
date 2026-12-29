@@ -31,6 +31,10 @@ class PaymentController extends Controller
                 $query->where('payment_type', $request->payment_type);
             }
 
+            if ($request->filled('status')) {
+                $query->where('status', $request->status);
+            }
+
             if ($request->filled('from_date')) {
                 $fromDate = date('Y-m-d', strtotime(str_replace('/', '-', $request->from_date)));
                 $query->whereDate('payment_date', '>=', $fromDate);
@@ -50,7 +54,8 @@ class PaymentController extends Controller
                         ->orWhere('payment_type', 'like', "%{$search}%")
                         ->orWhere('reference_type', 'like', "%{$search}%")
                         ->orWhere('reference_no', 'like', "%{$search}%")
-                        ->orWhere('payment_mode', 'like', "%{$search}%");
+                        ->orWhere('payment_mode', 'like', "%{$search}%")
+                        ->orWhere('status', 'like', "%{$search}%");
                 });
             }
 
@@ -74,11 +79,31 @@ class PaymentController extends Controller
                 } else {
                     $payment_no = $row->payment_no;
                 }
+                $rowStatus = $row->status ?: 'Pending';
+                $statusOptions = ['Draft', 'Pending', 'Approved', 'Cancelled'];
+                $statusHtml = '<select class="form-select status-dropdown" data-id="' . $row->id . '">';
+                foreach ($statusOptions as $opt) {
+                    $sel = ($rowStatus === $opt) ? 'selected' : '';
+                    $dis = '';
+                    if ($rowStatus === 'Approved' && $opt !== 'Approved') {
+                        $dis = 'disabled';
+                    } elseif ($rowStatus === 'Cancelled' && $opt !== 'Cancelled') {
+                        $dis = 'disabled';
+                    } elseif ($rowStatus === 'Pending' && $opt === 'Draft') {
+                        $dis = 'disabled';
+                    }
+                    $statusHtml .= '<option value="' . $opt . '" ' . $sel . ' ' . $dis . '>' . $opt . '</option>';
+                }
+                $statusHtml .= '</select><div class="status_msg_' . $row->id . '"></div>';
+
                 $action = '<div class="button-box">';
-                if(auth()->id() == 1 || auth()->user()->can('view_details manage-payments')){
+                if (auth()->id() == 1 || auth()->user()->can('view_details manage-payments')) {
                     $action .= '<a href="' . url('payments/view/' . $row->id) . '" class="btn btn-view" title="View"><i class="icon-base ri ri-eye-line"></i></a> ';
                 }
-                if (auth()->id() == 1 || auth()->user()->can('delete manage-payments')) {
+                if (in_array($rowStatus, ['Draft', 'Pending']) && (auth()->id() == 1 || auth()->user()->can('edit manage-payments'))) {
+                    $action .= '<a href="' . url('payments/add/' . $row->id) . '" class="btn btn-edit" title="Edit"><i class="icon-base ri ri-edit-box-line"></i></a> ';
+                }
+                if ($rowStatus !== 'Approved' && (auth()->id() == 1 || auth()->user()->can('delete manage-payments'))) {
                     $action .= '<button type="button" class="btn btn-delete" onclick="delete_data(\'' . url('payments/delete/' . $row->id) . '\')" title="Delete"><i class="icon-base ri ri-delete-bin-line"></i></button>';
                 }
                 $action .= '</div>';
@@ -93,6 +118,7 @@ class PaymentController extends Controller
                     'payment_mode' => $row->payment_mode,
                     'amount' => '₹' . number_format($row->amount, 2),
                     'payment_date' => date('d-m-Y', strtotime($row->payment_date)),
+                    'status' => $statusHtml,
                     'action' => $action,
                 ];
             }
@@ -108,11 +134,23 @@ class PaymentController extends Controller
         return view('payments.view');
     }
 
-    public function add(Request $request)
+    public function add(Request $request, $id = null)
     {
-        if (auth()->id() != 1 && !auth()->user()->can('create manage-payments')) {
-            return unauthorizedRedirect();
+        if ($id) {
+            if (auth()->id() != 1 && !auth()->user()->can('edit manage-payments')) {
+                return unauthorizedRedirect();
+            }
+            $payment = Payment::with('references')->findOrFail($id);
+            if (!in_array($payment->status, ['Draft', 'Pending'])) {
+                return redirect('payments')->with('danger', 'Only Draft or Pending payments can be edited.');
+            }
+        } else {
+            if (auth()->id() != 1 && !auth()->user()->can('create manage-payments')) {
+                return unauthorizedRedirect();
+            }
+            $payment = null;
         }
+
         if ($request->isMethod('post')) {
             $rules = [
                 'payment_type' => 'required',
@@ -125,6 +163,7 @@ class PaymentController extends Controller
                 'discount' => 'nullable|numeric|min:0',
                 'other_deduction' => 'nullable|numeric|min:0',
                 'payment_date' => 'required',
+                'status' => 'required|in:Draft,Pending,Approved,Cancelled',
                 'payment_mode' => 'required',
                 'bank_name' => 'required_if:payment_mode,Bank (Cheque),Online (UPI),NEFT/RTGS|nullable|max:25',
                 'cheque_no' => ['required_if:payment_mode,Bank (Cheque)', 'nullable', 'regex:/^\d{6}$/'],
@@ -189,10 +228,11 @@ class PaymentController extends Controller
 
                 $entryOutstanding = 0.0;
                 $entryNo = null;
+                $excludePaymentId = $id ? (int) $id : null;
                 if ($request->reference_document == 'po-invoice') {
                     $inv = PurchaseInvoice::with('purchaseOrder')->find($refId);
                     if ($inv) {
-                        $paidRow = $this->getSettledAmountForReference($request->payment_type, 'Purchase Invoice', (int) $inv->id);
+                        $paidRow = $this->getSettledAmountForReference($request->payment_type, 'Purchase Invoice', (int) $inv->id, $excludePaymentId);
                         $limit = (float) $inv->grand_total;
                         if ($request->payment_type == 'Agent Commission') {
                             $commPercent = $inv->purchaseOrder->commission ?? 0;
@@ -204,21 +244,21 @@ class PaymentController extends Controller
                 } elseif ($request->reference_document == 'so-invoice') {
                     $inv = SalesInvoice::find($refId);
                     if ($inv) {
-                        $paidRow = $this->getSettledAmountForReference($request->payment_type, 'Sales Invoice', (int) $inv->id);
+                        $paidRow = $this->getSettledAmountForReference($request->payment_type, 'Sales Invoice', (int) $inv->id, $excludePaymentId);
                         $entryOutstanding = max(0, round((float) ($inv->grand_total ?? 0) - $paidRow, 2));
                         $entryNo = $inv->inv_no;
                     }
                 } elseif ($request->reference_document == 'debit-note') {
                     $note = DebitNote::find($refId);
                     if ($note) {
-                        $paidRow = $this->getSettledAmountForReference(null, 'Debit Note', (int) $note->id);
+                        $paidRow = $this->getSettledAmountForReference(null, 'Debit Note', (int) $note->id, $excludePaymentId);
                         $entryOutstanding = max(0, round((float) $note->grand_total - $paidRow, 2));
                         $entryNo = $note->debit_note_no;
                     }
                 } elseif ($request->reference_document == 'credit-note') {
                     $note = CreditNote::find($refId);
                     if ($note) {
-                        $paidRow = $this->getSettledAmountForReference($request->payment_type, 'Credit Note', (int) $note->id);
+                        $paidRow = $this->getSettledAmountForReference($request->payment_type, 'Credit Note', (int) $note->id, $excludePaymentId);
                         $entryOutstanding = max(0, round((float) $note->grand_total - $paidRow, 2));
                         $entryNo = $note->note_no;
                     }
@@ -290,9 +330,24 @@ class PaymentController extends Controller
                     $allRefNos = array_values(array_filter(array_column($targetEntries, 'no')));
                 }
 
-                $paymentNo = 'PAY-' . date('Ymd') . '-' . strtoupper(uniqid());
-                $payment = new Payment();
-                $payment->payment_no = $paymentNo;
+                $newStatus = $request->status;
+                $shouldSettle = in_array($newStatus, ['Pending', 'Approved']);
+
+                if ($payment) {
+                    $oldData = $payment->toArray();
+                    if (in_array($payment->status, ['Pending', 'Approved'])) {
+                        $this->revertPaymentSettlements($payment);
+                    }
+                    $payment->references()->delete();
+                    $paymentNo = $payment->payment_no;
+                    $payment->updated_by = auth()->id();
+                } else {
+                    $paymentNo = 'PAY-' . date('Ymd') . '-' . strtoupper(uniqid());
+                    $payment = new Payment();
+                    $payment->payment_no = $paymentNo;
+                    $payment->created_by = auth()->id();
+                }
+
                 $payment->payment_type = $request->payment_type;
                 $payment->customer_id = $request->payment_type === 'Customer Collection' ? $request->customer_id : null;
                 $payment->supplier_id = $request->payment_type === 'Supplier Payment' ? $request->supplier_id : null;
@@ -304,13 +359,15 @@ class PaymentController extends Controller
                 $payment->discount = $discountTotal;
                 $payment->other_deduction = $otherDeductionTotal;
                 $payment->payment_date = date('Y-m-d', strtotime($request->payment_date));
+                $payment->status = $newStatus;
                 $payment->transaction_no = $request->transaction_no;
                 $payment->bank_name = $request->bank_name;
                 $payment->cheque_no = $request->cheque_no;
                 $payment->cheque_date = $request->cheque_date ? date('Y-m-d', strtotime($request->cheque_date)) : null;
                 $payment->remarks = $request->remarks;
-                $payment->attachment = $attachmentPath;
-                $payment->created_by = auth()->id();
+                if ($attachmentPath !== null) {
+                    $payment->attachment = $attachmentPath;
+                }
                 $payment->save();
 
                 foreach ($allocations as $alloc) {
@@ -324,18 +381,26 @@ class PaymentController extends Controller
                         'other_deduction' => $alloc['other_deduction'],
                     ]);
 
-                    $this->applyInvoiceSettlement(
-                        $mappedRefType,
-                        $request->payment_type,
-                        $alloc['id'],
-                        $alloc['settled']
-                    );
+                    if ($shouldSettle) {
+                        $this->applyInvoiceSettlement(
+                            $mappedRefType,
+                            $request->payment_type,
+                            $alloc['id'],
+                            $alloc['settled']
+                        );
+                    }
                 }
 
-                addLog('create', 'Payment', 'payments', $payment->id, null, $payment->toArray());
+                if ($id) {
+                    addLog('update', 'Payment', 'payments', $payment->id, $oldData, $payment->toArray());
+                    $successMsg = 'Payment updated successfully. Voucher No: ' . $paymentNo;
+                } else {
+                    addLog('create', 'Payment', 'payments', $payment->id, null, $payment->toArray());
+                    $successMsg = 'Payment recorded successfully. Voucher No: ' . $paymentNo;
+                }
 
                 DB::commit();
-                return redirect('payments')->with('success', 'Payment recorded successfully. Voucher No: ' . $paymentNo);
+                return redirect('payments')->with('success', $successMsg);
             }
             catch (\Exception $e) {
                 DB::rollBack();
@@ -345,7 +410,7 @@ class PaymentController extends Controller
         }
         $customers = Customer::whereNull('deleted_at')->where('status', 'Active')->orderBy('name')->get(['id', 'name', 'code']);
         $suppliers = Supplier::whereNull('deleted_at')->where('status', 'Active')->orderBy('name')->get(['id', 'name', 'code']);
-        return view('payments/add', compact('customers', 'suppliers'));
+        return view('payments/add', compact('customers', 'suppliers', 'payment'));
     }
 
     public function view($id = null)
@@ -462,6 +527,7 @@ class PaymentController extends Controller
     {
         $docType = $request->doc_type;
         $paymentType = $request->payment_type;
+        $excludePaymentId = $request->filled('exclude_payment_id') ? (int) $request->exclude_payment_id : null;
         $ids = $request->ids ?? ($request->id ? [$request->id] : []);
         if (!is_array($ids)) {
             $ids = [$ids];
@@ -485,7 +551,7 @@ class PaymentController extends Controller
                         $details['commission_amount'] = $details['total'];
                     }
                     else {
-                        $rowPaid = $this->getSettledAmountForReference('Supplier Payment', 'Purchase Invoice', (int) $id);
+                        $rowPaid = $this->getSettledAmountForReference('Supplier Payment', 'Purchase Invoice', (int) $id, $excludePaymentId);
                         $details['total'] += (float) $invoice->grand_total;
                         $details['paid'] += $rowPaid;
                         $details['outstanding'] += ((float) $invoice->grand_total - $rowPaid);
@@ -507,7 +573,7 @@ class PaymentController extends Controller
                         $details['commission_amount'] = $details['total'];
                     }
                     else {
-                        $rowPaid = $this->getSettledAmountForReference('Customer Collection', 'Sales Invoice', (int) $id);
+                        $rowPaid = $this->getSettledAmountForReference('Customer Collection', 'Sales Invoice', (int) $id, $excludePaymentId);
                         $details['total'] += (float) $invoice->grand_total;
                         $details['paid'] += $rowPaid;
                         $details['outstanding'] += ((float) $invoice->grand_total - $rowPaid);
@@ -517,7 +583,7 @@ class PaymentController extends Controller
             elseif ($docType == 'debit-note') {
                 $note = DebitNote::find($id);
                 if ($note) {
-                    $rowPaid = $this->getSettledAmountForReference(null, 'Debit Note', (int) $id);
+                    $rowPaid = $this->getSettledAmountForReference(null, 'Debit Note', (int) $id, $excludePaymentId);
                     $details['total'] += (float) $note->grand_total;
                     $details['paid'] += $rowPaid;
                     $details['outstanding'] += ((float) $note->grand_total - $rowPaid);
@@ -526,7 +592,7 @@ class PaymentController extends Controller
             elseif ($docType == 'credit-note') {
                 $note = CreditNote::find($id);
                 if ($note) {
-                    $rowPaid = $this->getSettledAmountForReference('Customer Collection', 'Credit Note', (int) $id);
+                    $rowPaid = $this->getSettledAmountForReference('Customer Collection', 'Credit Note', (int) $id, $excludePaymentId);
                     $details['total'] += (float) $note->grand_total;
                     $details['paid'] += $rowPaid;
                     $details['outstanding'] += ((float) $note->grand_total - $rowPaid);
@@ -547,24 +613,13 @@ class PaymentController extends Controller
             DB::beginTransaction();
             $payment = Payment::with('references')->findOrFail($id);
 
-            if ($payment->references->isNotEmpty()) {
-                foreach ($payment->references as $ref) {
-                    $refSettled = (float) $ref->amount + (float) ($ref->discount ?? 0) + (float) ($ref->other_deduction ?? 0);
-                    $this->applyInvoiceSettlement(
-                        (string) $ref->reference_type,
-                        (string) $payment->payment_type,
-                        $ref->reference_id ? (int) $ref->reference_id : null,
-                        -$refSettled
-                    );
-                }
-            } elseif ($payment->reference_id) {
-                $totalSettled = (float) $payment->amount + (float) ($payment->discount ?? 0) + (float) ($payment->other_deduction ?? 0);
-                $this->applyInvoiceSettlement(
-                    (string) $payment->reference_type,
-                    (string) $payment->payment_type,
-                    (int) $payment->reference_id,
-                    -$totalSettled
-                );
+            if ($payment->status === 'Approved') {
+                DB::rollBack();
+                return redirect('payments')->with('danger', 'Approved payments cannot be deleted.');
+            }
+
+            if (in_array($payment->status, ['Pending', 'Approved'])) {
+                $this->revertPaymentSettlements($payment);
             }
 
             $oldData = $payment->toArray();
@@ -578,6 +633,66 @@ class PaymentController extends Controller
         catch (\Exception $e) {
             DB::rollBack();
             return redirect()->back()->with('danger', 'Error: ' . $e->getMessage());
+        }
+    }
+
+    public function updateStatus(Request $request)
+    {
+        $request->validate([
+            'id' => 'required|exists:payments,id',
+            'status' => 'required|in:Draft,Pending,Approved,Cancelled',
+        ]);
+
+        try {
+            DB::beginTransaction();
+            $payment = Payment::with('references')->findOrFail($request->id);
+            $oldStatus = $payment->status ?: 'Pending';
+            $newStatus = $request->status;
+
+            if (in_array($oldStatus, ['Approved', 'Cancelled'])) {
+                DB::rollBack();
+                return response()->json([
+                    'success' => false,
+                    'message' => $oldStatus . ' payment status cannot be changed.',
+                ], 422);
+            }
+
+            if ($oldStatus === 'Pending' && $newStatus === 'Draft') {
+                DB::rollBack();
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Pending payment cannot be moved back to Draft.',
+                ], 422);
+            }
+
+            $wasSettled = in_array($oldStatus, ['Pending', 'Approved']);
+            $willSettle = in_array($newStatus, ['Pending', 'Approved']);
+
+            if ($wasSettled && !$willSettle) {
+                $this->revertPaymentSettlements($payment);
+            } elseif (!$wasSettled && $willSettle) {
+                $this->applyPaymentSettlements($payment);
+            }
+
+            $oldData = $payment->toArray();
+            $payment->status = $newStatus;
+            $payment->updated_by = auth()->id();
+            $payment->save();
+
+            addLog('update_status', 'Payment Status', 'payments', $payment->id, $oldData, $payment->toArray());
+            DB::commit();
+
+            return response()->json([
+                'success' => true,
+                'status' => $newStatus,
+                'message' => 'Status updated to ' . $newStatus,
+            ]);
+        } catch (\Exception $e) {
+            DB::rollBack();
+            return response()->json([
+                'success' => false,
+                'message' => 'Error: ' . $e->getMessage(),
+            ], 500);
         }
     }
 
@@ -705,14 +820,18 @@ class PaymentController extends Controller
             . ' <a href="javascript:void(0);" class="text-primary fw-semibold small text-nowrap d-inline-block toggle-refs-btn" data-more="' . $moreCount . '">See more (+' . $moreCount . ')</a>';
     }
 
-    private function getSettledAmountForReference(?string $paymentType, string $referenceType, int $referenceId): float
+    private function getSettledAmountForReference(?string $paymentType, string $referenceType, int $referenceId, ?int $excludePaymentId = null): float
     {
         $childQuery = DB::table('payment_references as pr')
             ->join('payments as p', 'pr.payment_id', '=', 'p.id')
             ->where('pr.reference_type', $referenceType)
             ->where('pr.reference_id', $referenceId)
+            ->whereNotIn('p.status', ['Draft', 'Cancelled'])
             ->whereNull('p.deleted_at');
 
+        if ($excludePaymentId !== null) {
+            $childQuery->where('p.id', '!=', $excludePaymentId);
+        }
         if ($paymentType !== null) {
             $childQuery->where('p.payment_type', $paymentType);
         }
@@ -723,6 +842,7 @@ class PaymentController extends Controller
 
         $legacyQuery = Payment::where('reference_type', $referenceType)
             ->where('reference_id', $referenceId)
+            ->whereNotIn('status', ['Draft', 'Cancelled'])
             ->whereNull('deleted_at')
             ->whereNotExists(function ($q) {
                 $q->select(DB::raw(1))
@@ -730,6 +850,9 @@ class PaymentController extends Controller
                     ->whereColumn('pr.payment_id', 'payments.id');
             });
 
+        if ($excludePaymentId !== null) {
+            $legacyQuery->where('id', '!=', $excludePaymentId);
+        }
         if ($paymentType !== null) {
             $legacyQuery->where('payment_type', $paymentType);
         }
@@ -739,6 +862,52 @@ class PaymentController extends Controller
             ->value('settled');
 
         return $childSum + $legacySum;
+    }
+
+    private function applyPaymentSettlements(Payment $payment): void
+    {
+        if ($payment->references && $payment->references->isNotEmpty()) {
+            foreach ($payment->references as $ref) {
+                $refSettled = (float) $ref->amount + (float) ($ref->discount ?? 0) + (float) ($ref->other_deduction ?? 0);
+                $this->applyInvoiceSettlement(
+                    (string) $ref->reference_type,
+                    (string) $payment->payment_type,
+                    $ref->reference_id ? (int) $ref->reference_id : null,
+                    $refSettled
+                );
+            }
+        } elseif ($payment->reference_id) {
+            $totalSettled = (float) $payment->amount + (float) ($payment->discount ?? 0) + (float) ($payment->other_deduction ?? 0);
+            $this->applyInvoiceSettlement(
+                (string) $payment->reference_type,
+                (string) $payment->payment_type,
+                (int) $payment->reference_id,
+                $totalSettled
+            );
+        }
+    }
+
+    private function revertPaymentSettlements(Payment $payment): void
+    {
+        if ($payment->references && $payment->references->isNotEmpty()) {
+            foreach ($payment->references as $ref) {
+                $refSettled = (float) $ref->amount + (float) ($ref->discount ?? 0) + (float) ($ref->other_deduction ?? 0);
+                $this->applyInvoiceSettlement(
+                    (string) $ref->reference_type,
+                    (string) $payment->payment_type,
+                    $ref->reference_id ? (int) $ref->reference_id : null,
+                    -$refSettled
+                );
+            }
+        } elseif ($payment->reference_id) {
+            $totalSettled = (float) $payment->amount + (float) ($payment->discount ?? 0) + (float) ($payment->other_deduction ?? 0);
+            $this->applyInvoiceSettlement(
+                (string) $payment->reference_type,
+                (string) $payment->payment_type,
+                (int) $payment->reference_id,
+                -$totalSettled
+            );
+        }
     }
 
     private function applyInvoiceSettlement(string $referenceType, string $paymentType, ?int $referenceId, float $delta): void

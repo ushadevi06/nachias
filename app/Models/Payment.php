@@ -23,6 +23,7 @@ class Payment extends Model
         'discount',
         'other_deduction',
         'payment_date',
+        'status',
         'transaction_no',
         'bank_name',
         'cheque_no',

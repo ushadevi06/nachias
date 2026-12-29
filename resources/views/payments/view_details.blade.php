@@ -215,7 +215,16 @@
                                 </div>
                                 <div class="d-flex justify-content-between">
                                     <span class="text-white-50 small">Status</span>
-                                    <span class="badge bg-success bg-opacity-25 text-white rounded-pill">Confirmed</span>
+                                    @php
+                                        $st = $payment->status ?: 'Pending';
+                                        $stBadge = match($st) {
+                                            'Approved' => 'bg-success',
+                                            'Cancelled' => 'bg-danger',
+                                            'Draft' => 'bg-secondary',
+                                            default => 'bg-warning text-dark',
+                                        };
+                                    @endphp
+                                    <span class="badge {{ $stBadge }} rounded-pill">{{ $st }}</span>
                                 </div>
                             </div>
                         </div>

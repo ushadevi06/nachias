@@ -852,6 +852,7 @@ Route::middleware(['auth.admin', 'auth.session', 'role.active', 'employee.active
     Route::get('payments/view/{id}', [PaymentController::class, 'view']);
     Route::get('payments/print/{id}', [PaymentController::class, 'print']);
     Route::get('payments/download/{id}', [PaymentController::class, 'download']);
+    Route::post('payments/update_status', [PaymentController::class, 'updateStatus']);
     Route::get('payments/delete/{id}', [PaymentController::class, 'destroy']);
     Route::get('get_references', [PaymentController::class, 'getReferences']);
     Route::get('get_reference_details', [PaymentController::class, 'getReferenceDetails']);

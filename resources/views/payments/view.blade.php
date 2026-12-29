@@ -42,13 +42,25 @@
                                 </div>
                             </div>
                             <div class="col-md-3">
+                                <div class="form-floating form-floating-outline">
+                                    <select name="status_filter" id="status_filter" class="form-select select2" data-placeholder="Select Status">
+                                        <option value="">All Status</option>
+                                        <option value="Draft">Draft</option>
+                                        <option value="Pending">Pending</option>
+                                        <option value="Approved">Approved</option>
+                                        <option value="Cancelled">Cancelled</option>
+                                    </select>
+                                    <label for="status_filter">Status</label>
+                                </div>
+                            </div>
+                            <div class="col-md-3">
                                 <button type="button" id="filter_btn" class="btn btn-primary">Filter</button>
                                 <button type="button" id="reset_btn" class="btn btn-secondary">Reset</button>
                             </div>
                         </div>
                     </div>
 
-                    <div class="card-datatable">
+                    <div class="card-datatable table-responsive">
                         <table class="datatables-payments table" id="payments_table">
                             <thead>
                                 <tr>
@@ -59,6 +71,7 @@
                                     <th>Mode</th>
                                     <th>Amount</th>
                                     <th>Date</th>
+                                    <th>Status</th>
                                     <th>Actions</th>
                                 </tr>
                             </thead>
@@ -73,6 +86,12 @@
 @endsection
 
 @section('scripts')
+<style>
+    #payments_table .status-dropdown {
+        min-width: 135px;
+        width: 100%;
+    }
+</style>
 <script>
     $(function() {
         var table = $('#payments_table').DataTable({
@@ -89,6 +108,7 @@
                 url: "{{ url('payments') }}",
                 data: function(d) {
                     d.payment_type = $('#payment_type_filter').val();
+                    d.status = $('#status_filter').val();
                     var fromVal = $('#from_date').val();
                     var toVal = $('#to_date').val();
                     if (!fromVal && !toVal) {
@@ -114,6 +134,7 @@
                 { data: 'payment_mode', name: 'payment_mode' },
                 { data: 'amount', name: 'amount' },
                 { data: 'payment_date', name: 'payment_date' },
+                { data: 'status', name: 'status', orderable: false, searchable: false },
                 { data: 'action', name: 'action', orderable: false, searchable: false }
             ],
             language: {
@@ -151,6 +172,7 @@
 
         $('#reset_btn').click(function() {
             $('#payment_type_filter').val('').trigger('change');
+            $('#status_filter').val('').trigger('change');
             $('#payment_date_range').val('');
             if ($('#payment_date_range')[0] && $('#payment_date_range')[0]._flatpickr) {
                 $('#payment_date_range')[0]._flatpickr.clear();
@@ -158,6 +180,33 @@
             $('#from_date').val('');
             $('#to_date').val('');
             table.ajax.reload();
+        });
+
+        $(document).on('change', '.status-dropdown', function() {
+            var $select = $(this);
+            var id = $select.data('id');
+            var newStatus = $select.val();
+
+            $.ajax({
+                url: "{{ url('payments/update_status') }}",
+                type: "POST",
+                data: {
+                    _token: "{{ csrf_token() }}",
+                    id: id,
+                    status: newStatus
+                },
+                success: function(res) {
+                    if (res.success) {
+                        $('.status_msg_' + id).html('<span class="text-success">Status Changed</span>').fadeIn().delay(1200).fadeOut();
+                        table.ajax.reload(null, false);
+                    }
+                },
+                error: function(xhr) {
+                    var msg = (xhr.responseJSON && xhr.responseJSON.message) ? xhr.responseJSON.message : 'Failed to update status';
+                    $('.status_msg_' + id).html('<span class="text-danger small">' + msg + '</span>');
+                    table.ajax.reload(null, false);
+                }
+            });
         });
 
         $(document).on('click', '.toggle-refs-btn', function() {

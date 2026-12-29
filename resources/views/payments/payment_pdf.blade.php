@@ -74,6 +74,10 @@
                     <td class="value"><strong>{{ $payment->payment_mode }}</strong></td>
                 </tr>
                 <tr>
+                    <td class="label">Status:</td>
+                    <td class="value" colspan="3"><strong>{{ $payment->status ?: 'Pending' }}</strong></td>
+                </tr>
+                <tr>
                     <td class="label">Reference Type:</td>
                     <td class="value">{{ $payment->reference_type }}</td>
                     <td class="label">Reference No:</td>
