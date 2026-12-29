@@ -35,7 +35,7 @@
                             </div>
                             <div class="col-md-4 col-lg-3">
                                 <div class="form-floating form-floating-outline">
-                                    <input type="text" class="form-control report_date_range" id="payment_date_range" placeholder="DD-MM-YYYY to DD-MM-YYYY" autocomplete="off">
+                                    <input type="text" class="form-control" id="payment_date_range" placeholder="DD-MM-YYYY to DD-MM-YYYY" autocomplete="off">
                                     <label for="payment_date_range">Date Range</label>
                                     <input type="hidden" class="start_date" name="from_date" id="from_date">
                                     <input type="hidden" class="end_date" name="to_date" id="to_date">
@@ -89,8 +89,21 @@
                 url: "{{ url('payments') }}",
                 data: function(d) {
                     d.payment_type = $('#payment_type_filter').val();
-                    d.from_date = $('#from_date').val();
-                    d.to_date = $('#to_date').val();
+                    var fromVal = $('#from_date').val();
+                    var toVal = $('#to_date').val();
+                    if (!fromVal && !toVal) {
+                        var rawRange = ($('#payment_date_range').val() || '').trim();
+                        if (rawRange.indexOf(' to ') !== -1) {
+                            var parts = rawRange.split(' to ');
+                            fromVal = parts[0].trim();
+                            toVal = parts[1].trim();
+                        } else if (rawRange) {
+                            fromVal = rawRange;
+                            toVal = rawRange;
+                        }
+                    }
+                    d.from_date = fromVal;
+                    d.to_date = toVal;
                 }
             },
             columns: [
@@ -108,10 +121,14 @@
             }
         });
 
-        if (typeof flatpickr !== 'undefined' && $('#payment_date_range').length && !$('#payment_date_range')[0]._flatpickr) {
+        if (typeof flatpickr !== 'undefined' && $('#payment_date_range').length) {
+            if ($('#payment_date_range')[0]._flatpickr) {
+                $('#payment_date_range')[0]._flatpickr.destroy();
+            }
             $('#payment_date_range').flatpickr({
                 mode: 'range',
                 dateFormat: 'd-m-Y',
+                allowInput: true,
                 onChange: function(selectedDates, dateStr, instance) {
                     if (selectedDates.length === 2) {
                         $('#from_date').val(instance.formatDate(selectedDates[0], 'd-m-Y'));
