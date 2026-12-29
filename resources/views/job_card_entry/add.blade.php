@@ -5143,7 +5143,7 @@
                         <td class="text-center item-remaining-qty fw-bold ${remaining < -0.001 ? 'text-danger' : 'text-success'}">${remaining.toFixed(2)}</td>
                         ${(isDhoti || !isFabric) ? `
                         <td class="text-center">
-                            <input type="text" class="form-control form-control-sm text-center fw-semibold item-stock-date" name="fabrics[${index}][stock_date]" data-art="${artNo}" value="${stockDateStr}" placeholder="DD-MM-YYYY" style="min-width: 105px;">
+                            <input type="text" class="form-control form-control-sm text-center fw-semibold item-stock-date bg-light" name="fabrics[${index}][stock_date]" data-art="${artNo}" value="${stockDateStr}" placeholder="DD-MM-YYYY" style="min-width: 105px; pointer-events: none; cursor: not-allowed;" readonly>
                             ${validationErrors[`fabrics.${index}.stock_date`] ? `<div class="text-danger small mt-1" style="font-size: 11px;">${validationErrors[`fabrics.${index}.stock_date`][0]}</div>` : ''}
                         </td>` : ''}
                     </tr>
@@ -5171,11 +5171,6 @@
             }
             if (dhotiIndex === 0) {
                 $dhotiTbody.append(`<tr><td colspan="6" class="text-center text-muted">No Dhoti Items</td></tr>`);
-            }
-
-            if (typeof flatpickr !== 'undefined') {
-                const accDateConfig = typeof flatpickrConfig !== 'undefined' ? flatpickrConfig : { dateFormat: 'd-m-Y', allowInput: true };
-                $('#item-details-wrapper .item-stock-date').flatpickr(accDateConfig);
             }
         }
 
