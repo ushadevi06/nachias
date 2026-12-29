@@ -950,6 +950,8 @@ Route::middleware(['auth.admin', 'auth.session', 'role.active', 'employee.active
     Route::get('sales_marketing_reports/lost_items_detail/{so_id}', [SalesMarketingReportController::class, 'getLostItemsDetail']);
     Route::post('sales_marketing_reports/import_tally_outstanding', [SalesMarketingReportController::class, 'importTallyOutstanding']);
     Route::get('sales_marketing_reports/download_tally_template', [SalesMarketingReportController::class, 'downloadTallyTemplate']);
+    Route::get('sales_marketing_reports/export/customer-outstanding-pdf', [SalesMarketingReportController::class, 'exportCustomerOutstandingPdf']);
+    Route::get('sales_marketing_reports/export/customer-outstanding-excel', [SalesMarketingReportController::class, 'exportCustomerOutstandingExcel']);
     Route::get('sales_gst_report', function() { return redirect('sales_marketing_reports?report_type=sales-gst-report'); });
     Route::get('sales_report', function() { return redirect('sales_marketing_reports?report_type=sales-gst-report'); });
 
@@ -993,6 +995,8 @@ Route::middleware(['auth.admin', 'auth.session', 'role.active', 'employee.active
     Route::get('purchase_reports/fabric', [PurchaseReportController::class, 'fabricStore']);
     Route::get('purchase_reports/accessories', [PurchaseReportController::class, 'accessoriesStore']);
     Route::get('purchase_reports/dhoties', [PurchaseReportController::class, 'dhotiesStore']);
+    Route::get('purchase_reports/export/supplier-outstanding-excel', [PurchaseReportController::class, 'exportSupplierOutstandingExcel']);
+    Route::get('purchase_reports/export/supplier-outstanding-pdf', [PurchaseReportController::class, 'exportSupplierOutstandingPdf']);
     Route::get('purchase_reports/supplier_performance', [PurchaseReportController::class, 'supplierPerformance'])->name('reports.supplier_performance');
 
     /* Customer Report */

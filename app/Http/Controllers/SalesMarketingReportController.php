@@ -3730,6 +3730,180 @@ class SalesMarketingReportController extends Controller
                         ]
                     ]);
 
+                case 'customer-outstanding':
+                    $zonesQuery = DB::table('zones')->whereNull('deleted_at')->orderBy('zone_name', 'asc');
+                    if ($request->filled('zone_id')) {
+                        $zonesQuery->where('id', $request->zone_id);
+                    }
+                    $allZones = $zonesQuery->get();
+
+                    $referenceDate = $toDate ? \Carbon\Carbon::parse($toDate) : \Carbon\Carbon::now();
+                    $zoneRows = [];
+                    $sumCustomers = 0;
+                    $sumBills = 0;
+                    $sumTotal = 0.0;
+                    $sumLt30 = 0.0;
+                    $sum30_60 = 0.0;
+                    $sum60_90 = 0.0;
+                    $sumGt90 = 0.0;
+
+                    foreach ($allZones as $z) {
+                        $custQuery = Customer::where('status', 'Active')->where('zone_id', $z->id);
+                        if ($customerId) {
+                            $custQuery->where('id', $customerId);
+                        }
+                        if ($agentId) {
+                            if ($agentId === 'unknown') {
+                                $custQuery->whereNull('agent_id');
+                            } else {
+                                $custQuery->where('agent_id', $agentId);
+                            }
+                        }
+                        $custIds = $custQuery->pluck('id')->toArray();
+                        if (empty($custIds)) {
+                            continue;
+                        }
+
+                        $invQuery = DB::table('sales_invoices')
+                            ->whereIn('customer_id', $custIds)
+                            ->whereNull('deleted_at')
+                            ->whereIn('invoice_status', ['Unpaid/Credit', 'Partially Paid'])
+                            ->whereRaw('(COALESCE(grand_total, 0) - COALESCE(received_amount, 0)) > 0.01');
+
+                        if ($fromDate) {
+                            $invQuery->where('inv_date', '>=', $fromDate);
+                        }
+                        if ($toDate) {
+                            $invQuery->where('inv_date', '<=', $toDate);
+                        }
+
+                        $invoices = $invQuery->select('customer_id', 'inv_date', 'grand_total', 'received_amount')->get();
+                        if ($invoices->isEmpty()) {
+                            continue;
+                        }
+
+                        $pendingCustIds = [];
+                        $billsCount = 0;
+                        $bLt30 = 0.0;
+                        $b30_60 = 0.0;
+                        $b60_90 = 0.0;
+                        $bGt90 = 0.0;
+
+                        foreach ($invoices as $inv) {
+                            $bal = max(0, round((float) $inv->grand_total - (float) $inv->received_amount, 2));
+                            if ($bal <= 0) {
+                                continue;
+                            }
+                            $pendingCustIds[$inv->customer_id] = true;
+                            $billsCount++;
+
+                            $invDate = $inv->inv_date ? \Carbon\Carbon::parse($inv->inv_date) : null;
+                            $days = $invDate ? (int) $invDate->diffInDays($referenceDate, false) : 999;
+                            if ($days < 0) {
+                                $days = 0;
+                            }
+
+                            if ($days < 30) {
+                                $bLt30 += $bal;
+                            } elseif ($days <= 60) {
+                                $b30_60 += $bal;
+                            } elseif ($days <= 90) {
+                                $b60_90 += $bal;
+                            } else {
+                                $bGt90 += $bal;
+                            }
+                        }
+
+                        $tot = round($bLt30 + $b30_60 + $b60_90 + $bGt90, 2);
+                        if ($tot <= 0) {
+                            continue;
+                        }
+
+                        $custCount = count($pendingCustIds);
+                        $sumCustomers += $custCount;
+                        $sumBills += $billsCount;
+                        $sumTotal += $tot;
+                        $sumLt30 += $bLt30;
+                        $sum30_60 += $b30_60;
+                        $sum60_90 += $b60_90;
+                        $sumGt90 += $bGt90;
+
+                        $zoneName = htmlspecialchars((string) $z->zone_name);
+                        $zoneLink = '<a href="javascript:void(0)" class="fw-bold text-primary fs-6" onclick="drillDownCustomerOutstandingZone(' . $z->id . ', \'' . addslashes($zoneName) . '\')">' . $zoneName . ' <i class="ri ri-arrow-right-s-line small"></i></a>';
+
+                        $zoneRows[] = [
+                            'sno' => count($zoneRows) + 1,
+                            'zone' => $zoneLink,
+                            'zone_name' => $z->zone_name,
+                            'zone_id' => $z->id,
+                            'pending_customers' => '<span class="badge rounded-pill bg-label-primary">' . $custCount . '</span>',
+                            'pending_bills' => '<span class="badge rounded-pill bg-label-info">' . $billsCount . '</span>',
+                            'total_pending' => '<span class="fw-bold text-danger">' . number_format($tot, 2) . ' Dr</span>',
+                            'b_lt_30' => number_format($bLt30, 2) . ' Dr',
+                            'b_30_60' => number_format($b30_60, 2) . ' Dr',
+                            'b_60_90' => number_format($b60_90, 2) . ' Dr',
+                            'b_gt_90' => number_format($bGt90, 2) . ' Dr',
+                        ];
+                    }
+
+                    if (!empty($search)) {
+                        $searchLower = strtolower($search);
+                        $zoneRows = array_values(array_filter($zoneRows, function ($r) use ($searchLower) {
+                            return str_contains(strtolower($r['zone_name']), $searchLower);
+                        }));
+                        foreach ($zoneRows as $idx => &$zr) {
+                            $zr['sno'] = $idx + 1;
+                        }
+                        unset($zr);
+                    }
+
+                    $totalZoneRecords = count($zoneRows);
+                    $pagedZones = ($length > 0 && $length !== -1) ? array_slice($zoneRows, $start, $length) : $zoneRows;
+
+                    return response()->json([
+                        'draw' => $draw,
+                        'recordsTotal' => $totalZoneRecords,
+                        'recordsFiltered' => $totalZoneRecords,
+                        'data' => $pagedZones,
+                        'totals' => [
+                            'pending_customers' => number_format($sumCustomers),
+                            'pending_bills' => number_format($sumBills),
+                            'total_pending' => number_format($sumTotal, 2) . ' Dr',
+                            'b_lt_30' => number_format($sumLt30, 2) . ' Dr',
+                            'b_30_60' => number_format($sum30_60, 2) . ' Dr',
+                            'b_60_90' => number_format($sum60_90, 2) . ' Dr',
+                            'b_gt_90' => number_format($sumGt90, 2) . ' Dr',
+                        ]
+                    ]);
+
+                case 'customer-outstanding-zone-bills':
+                    $payload = $this->buildCustomerOutstandingZoneBillsData($request, $fromDate, $toDate, $customerId, $agentId, $search);
+                    $groupedParties = $payload['parties'];
+                    $totalParties = count($groupedParties);
+                    $loadAll = ($request->get('all') == '1' || $request->get('all') === 'true');
+                    $page = max(1, (int) ($request->get('page', 1)));
+                    $perPage = max(1, min(50, (int) ($request->get('per_page', 10))));
+
+                    if ($loadAll) {
+                        $pagedParties = $groupedParties;
+                        $hasMore = false;
+                    } else {
+                        $offset = ($page - 1) * $perPage;
+                        $pagedParties = array_slice($groupedParties, $offset, $perPage);
+                        $hasMore = ($offset + count($pagedParties)) < $totalParties;
+                    }
+
+                    return response()->json([
+                        'zone_name' => $payload['zone_name'],
+                        'period' => $payload['period'],
+                        'parties' => array_values($pagedParties),
+                        'page' => $page,
+                        'per_page' => $perPage,
+                        'total_parties' => $totalParties,
+                        'has_more' => $hasMore,
+                        'grand_total' => $payload['grand_total'],
+                    ]);
+
                 case 'regular-discount':
                 case 'discount':
                     $query = SalesInvoice::query()
@@ -5751,6 +5925,241 @@ class SalesMarketingReportController extends Controller
         };
 
         return response()->stream($callback, 200, $headers);
+    }
+
+    public function exportCustomerOutstandingPdf(Request $request)
+    {
+        @ini_set('memory_limit', '512M');
+        @set_time_limit(300);
+
+        $parseDate = function ($dateStr) {
+            if (empty($dateStr) || $dateStr === 'DD-MM-YYYY' || trim($dateStr) === '') {
+                return null;
+            }
+            try {
+                return \Carbon\Carbon::createFromFormat('d-m-Y', trim($dateStr))->format('Y-m-d');
+            } catch (\Exception $e) {
+                $ts = strtotime(trim($dateStr));
+                return ($ts !== false && $ts > 0) ? date('Y-m-d', $ts) : null;
+            }
+        };
+
+        $fromDate = $parseDate($request->from_date);
+        $toDate = $parseDate($request->to_date);
+        $customerId = $request->customer_id;
+        $agentId = $request->agent_id;
+        $search = (string) ($request->search ?? '');
+
+        $data = $this->buildCustomerOutstandingZoneBillsData($request, $fromDate, $toDate, $customerId, $agentId, $search);
+        $companyName = DB::table('settings')->value('company_name') ?: 'NACHIAS FASHION PRIVATE LIMITED';
+
+        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('reports.sales_marketing_reports.customer_outstanding_pdf', [
+            'zone_name' => $data['zone_name'],
+            'period' => $data['period'],
+            'parties' => $data['parties'],
+            'grand_total' => $data['grand_total'],
+            'company_name' => $companyName,
+        ])->setPaper('a4', 'landscape');
+
+        $zoneSlug = preg_replace('/[^a-zA-Z0-9_-]+/', '_', (string) ($data['zone_name'] ?? 'Zone'));
+        return $pdf->download('Customer_Outstanding_' . $zoneSlug . '_' . date('Ymd_His') . '.pdf');
+    }
+
+    public function exportCustomerOutstandingExcel(Request $request)
+    {
+        @ini_set('memory_limit', '512M');
+        @set_time_limit(300);
+
+        $parseDate = function ($dateStr) {
+            if (empty($dateStr) || $dateStr === 'DD-MM-YYYY' || trim($dateStr) === '') {
+                return null;
+            }
+            try {
+                return \Carbon\Carbon::createFromFormat('d-m-Y', trim($dateStr))->format('Y-m-d');
+            } catch (\Exception $e) {
+                $ts = strtotime(trim($dateStr));
+                return ($ts !== false && $ts > 0) ? date('Y-m-d', $ts) : null;
+            }
+        };
+
+        $fromDate = $parseDate($request->from_date);
+        $toDate = $parseDate($request->to_date);
+        $customerId = $request->customer_id;
+        $agentId = $request->agent_id;
+        $search = (string) ($request->search ?? '');
+
+        $data = $this->buildCustomerOutstandingZoneBillsData($request, $fromDate, $toDate, $customerId, $agentId, $search);
+        $zoneSlug = preg_replace('/[^a-zA-Z0-9_-]+/', '_', (string) ($data['zone_name'] ?? 'Zone'));
+
+        return \Maatwebsite\Excel\Facades\Excel::download(
+            new \App\Exports\CustomerOutstandingZoneExport(
+                (string) ($data['zone_name'] ?? 'Zone'),
+                (string) ($data['period'] ?? 'All Dates'),
+                $data['parties'] ?? [],
+                $data['grand_total'] ?? []
+            ),
+            'Customer_Outstanding_' . $zoneSlug . '_' . date('Ymd_His') . '.xlsx'
+        );
+    }
+
+    private function buildCustomerOutstandingZoneBillsData(Request $request, ?string $fromDate, ?string $toDate, $customerId, $agentId, string $search): array
+    {
+        $zoneIdParam = $request->zone_id;
+        $zoneObj = $zoneIdParam ? DB::table('zones')->where('id', $zoneIdParam)->first() : null;
+        $zoneName = $zoneObj ? $zoneObj->zone_name : 'All Zones';
+
+        $custQuery = Customer::where('status', 'Active')->orderBy('name', 'asc');
+        if ($zoneIdParam) {
+            $custQuery->where('zone_id', $zoneIdParam);
+        }
+        if ($customerId) {
+            $custQuery->where('id', $customerId);
+        }
+        if ($agentId) {
+            if ($agentId === 'unknown') {
+                $custQuery->whereNull('agent_id');
+            } else {
+                $custQuery->where('agent_id', $agentId);
+            }
+        }
+
+        $customersInZone = $custQuery->get(['id', 'name', 'code']);
+        $custIds = $customersInZone->pluck('id')->toArray();
+
+        $referenceDate = $toDate ? \Carbon\Carbon::parse($toDate) : \Carbon\Carbon::now();
+        $groupedParties = [];
+        $grandTotal = 0.0;
+        $grandLt30 = 0.0;
+        $grand30_60 = 0.0;
+        $grand60_90 = 0.0;
+        $grandGt90 = 0.0;
+
+        if (!empty($custIds)) {
+            $invQuery = DB::table('sales_invoices')
+                ->whereIn('customer_id', $custIds)
+                ->whereNull('deleted_at')
+                ->whereIn('invoice_status', ['Unpaid/Credit', 'Partially Paid'])
+                ->whereRaw('(COALESCE(grand_total, 0) - COALESCE(received_amount, 0)) > 0.01')
+                ->orderBy('inv_date', 'asc')
+                ->orderBy('id', 'asc');
+
+            if ($fromDate) {
+                $invQuery->where('inv_date', '>=', $fromDate);
+            }
+            if ($toDate) {
+                $invQuery->where('inv_date', '<=', $toDate);
+            }
+
+            $invoicesByCust = $invQuery->select('customer_id', 'inv_no', 'inv_date', 'grand_total', 'received_amount')
+                ->get()
+                ->groupBy('customer_id');
+
+            $searchLower = $search ? strtolower(trim($search)) : '';
+
+            foreach ($customersInZone as $cust) {
+                $custInvs = $invoicesByCust->get($cust->id);
+                if (!$custInvs || $custInvs->isEmpty()) {
+                    continue;
+                }
+
+                $custNameMatch = $searchLower !== '' && (str_contains(strtolower((string) $cust->name), $searchLower) || str_contains(strtolower((string) $cust->code), $searchLower));
+
+                $bills = [];
+                $subTotal = 0.0;
+                $subLt30 = 0.0;
+                $sub30_60 = 0.0;
+                $sub60_90 = 0.0;
+                $subGt90 = 0.0;
+
+                foreach ($custInvs as $inv) {
+                    $bal = max(0, round((float) $inv->grand_total - (float) $inv->received_amount, 2));
+                    if ($bal <= 0) {
+                        continue;
+                    }
+                    if ($searchLower !== '' && !$custNameMatch && !str_contains(strtolower((string) $inv->inv_no), $searchLower)) {
+                        continue;
+                    }
+
+                    $invDate = $inv->inv_date ? \Carbon\Carbon::parse($inv->inv_date) : null;
+                    $days = $invDate ? (int) $invDate->diffInDays($referenceDate, false) : 0;
+                    if ($days < 0) {
+                        $days = 0;
+                    }
+
+                    $bLt30 = 0.0;
+                    $b30_60 = 0.0;
+                    $b60_90 = 0.0;
+                    $bGt90 = 0.0;
+
+                    if ($days < 30) {
+                        $bLt30 = $bal;
+                    } elseif ($days <= 60) {
+                        $b30_60 = $bal;
+                    } elseif ($days <= 90) {
+                        $b60_90 = $bal;
+                    } else {
+                        $bGt90 = $bal;
+                    }
+
+                    $subTotal += $bal;
+                    $subLt30 += $bLt30;
+                    $sub30_60 += $b30_60;
+                    $sub60_90 += $b60_90;
+                    $subGt90 += $bGt90;
+
+                    $bills[] = [
+                        'date' => $invDate ? $invDate->format('d-M-y') : '-',
+                        'invoice_no' => $inv->inv_no,
+                        'pending_amount' => $bal,
+                        'b_lt_30' => $bLt30,
+                        'b_30_60' => $b30_60,
+                        'b_60_90' => $b60_90,
+                        'b_gt_90' => $bGt90,
+                        'due_by_days' => $days,
+                    ];
+                }
+
+                if (empty($bills) || $subTotal <= 0) {
+                    continue;
+                }
+
+                $grandTotal += $subTotal;
+                $grandLt30 += $subLt30;
+                $grand30_60 += $sub30_60;
+                $grand60_90 += $sub60_90;
+                $grandGt90 += $subGt90;
+
+                $groupedParties[] = [
+                    'customer_name' => $cust->name,
+                    'customer_code' => $cust->code,
+                    'bills' => $bills,
+                    'subtotal' => [
+                        'pending_amount' => round($subTotal, 2),
+                        'b_lt_30' => round($subLt30, 2),
+                        'b_30_60' => round($sub30_60, 2),
+                        'b_60_90' => round($sub60_90, 2),
+                        'b_gt_90' => round($subGt90, 2),
+                    ],
+                ];
+            }
+        }
+
+        $periodText = ($fromDate && $toDate)
+            ? (\Carbon\Carbon::parse($fromDate)->format('j-M-y') . ' to ' . \Carbon\Carbon::parse($toDate)->format('j-M-y'))
+            : ($fromDate ? ('From ' . \Carbon\Carbon::parse($fromDate)->format('j-M-y')) : ($toDate ? ('Up to ' . \Carbon\Carbon::parse($toDate)->format('j-M-y')) : 'All Dates'));
+
+        return [
+            'zone_name' => $zoneName,
+            'period' => $periodText,
+            'parties' => $groupedParties,
+            'grand_total' => [
+                'pending_amount' => round($grandTotal, 2),
+                'b_lt_30' => round($grandLt30, 2),
+                'b_30_60' => round($grand30_60, 2),
+                'b_60_90' => round($grand60_90, 2),
+                'b_gt_90' => round($grandGt90, 2),
+            ],
+        ];
     }
 
     public function updateGstFiling(Request $request)

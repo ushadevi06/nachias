@@ -433,7 +433,7 @@ class PaymentController extends Controller
 
         if ($paymentType == 'Supplier Payment') {
             if ($docType == 'po-invoice') {
-                $q = PurchaseInvoice::where('invoice_status', '!=', 'Paid')->whereNull('deleted_at');
+                $q = PurchaseInvoice::whereIn('invoice_status', ['Unpaid/Credit', 'Partially Paid'])->whereNull('deleted_at');
                 if ($supplierId) {
                     $q->where('supplier_id', $supplierId);
                 }
@@ -461,7 +461,7 @@ class PaymentController extends Controller
         }
         elseif ($paymentType == 'Customer Collection') {
             if ($docType == 'so-invoice') {
-                $q = SalesInvoice::where('invoice_status', '!=', 'Paid')->whereNull('deleted_at');
+                $q = SalesInvoice::whereIn('invoice_status', ['Unpaid/Credit', 'Partially Paid'])->whereNull('deleted_at');
                 if ($customerId) {
                     $q->where('customer_id', $customerId);
                 }

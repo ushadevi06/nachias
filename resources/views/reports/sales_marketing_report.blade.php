@@ -38,6 +38,7 @@
                         <option value="credit-note-report" {{ request('report_type') == 'credit-note-report' || request('type') == 'credit-note-report' ? 'selected' : '' }}>📝 Credit Note Report</option>
                         <option value="despatch-report" {{ request('report_type') == 'despatch-report' || request('type') == 'despatch-report' ? 'selected' : '' }}>🚚 Despatch Tracking</option>
                         <option value="outstanding-report" {{ request('report_type') == 'outstanding-report' || request('type') == 'outstanding-report' ? 'selected' : '' }}>💰 Zone Wise Outstanding</option>
+                        <option value="customer-outstanding" {{ request('report_type') == 'customer-outstanding' || request('type') == 'customer-outstanding' ? 'selected' : '' }}>💳 Customer Outstanding</option>
                         <option value="regular-discount" {{ request('report_type') == 'regular-discount' || request('type') == 'regular-discount' || request('report_type') == 'discount' || request('type') == 'discount' ? 'selected' : '' }}>🏷️ Regular / Discount</option>
                         <option value="brandwise-lost-sales" {{ request('report_type') == 'brandwise-lost-sales' || request('type') == 'brandwise-lost-sales' ? 'selected' : '' }}>❌ Brandwise Lost Sales</option>
                     </select>
@@ -241,6 +242,11 @@
                 <!-- 8. Zonewise Outstanding Report -->
                 <div class="tab-pane fade" id="outstanding-report" role="tabpanel">
                     @include('reports.sales_marketing_reports._outstanding_report')
+                </div>
+
+                <!-- 8b. Customer Outstanding Report -->
+                <div class="tab-pane fade" id="customer-outstanding" role="tabpanel">
+                    @include('reports.sales_marketing_reports._customer_outstanding')
                 </div>
 
                 <!-- 9. Sales Executive Tracker -->
@@ -1223,6 +1229,34 @@ $(document).ready(function() {
                     $('#aging_report_above_90').html(json.totals.above_90);
                 }
             }
+        },
+        'customer-outstanding': {
+            tableId: '#customerOutstandingZoneTable',
+            type: 'customer-outstanding',
+            columns: [
+                { data: 'sno', name: 'sno', className: 'text-center', orderable: false, searchable: false },
+                { data: 'zone', name: 'zone' },
+                { data: 'pending_customers', name: 'pending_customers', className: 'text-center' },
+                { data: 'pending_bills', name: 'pending_bills', className: 'text-center' },
+                { data: 'total_pending', name: 'total_pending', className: 'text-end' },
+                { data: 'b_lt_30', name: 'b_lt_30', className: 'text-end text-success fw-semibold' },
+                { data: 'b_30_60', name: 'b_30_60', className: 'text-end fw-semibold' },
+                { data: 'b_60_90', name: 'b_60_90', className: 'text-end text-warning fw-semibold' },
+                { data: 'b_gt_90', name: 'b_gt_90', className: 'text-end text-danger fw-semibold' }
+            ],
+            footerCallback: function (row, data, start, end, display) {
+                var api = this.api();
+                var json = api.ajax.json();
+                if (json && json.totals) {
+                    $('#co_zone_tot_customers').html(json.totals.pending_customers);
+                    $('#co_zone_tot_bills').html(json.totals.pending_bills);
+                    $('#co_zone_tot_pending').html(json.totals.total_pending);
+                    $('#co_zone_tot_lt30').html(json.totals.b_lt_30);
+                    $('#co_zone_tot_30_60').html(json.totals.b_30_60);
+                    $('#co_zone_tot_60_90').html(json.totals.b_60_90);
+                    $('#co_zone_tot_gt90').html(json.totals.b_gt_90);
+                }
+            }
         }
     };
 
@@ -1416,6 +1450,21 @@ $(document).ready(function() {
             $('select[name="einvoice_status"]').val('').trigger('change.select2');
             $('#gst_filing_status_filter_col').hide();
             $('select[name="gst_filing_status"]').val('').trigger('change.select2');
+        } else if (reportType === 'customer-outstanding' || reportType === 'outstanding-report') {
+            $('#customer_filter_col').show();
+            $('#sales_marketing_date_range_col').show();
+            $('#comparison_year_filter_col').hide();
+            $('#incentive_fy_filter_col').hide();
+            $('#incentive_quarter_filter_col').hide();
+            $('#zone_filter_col').show();
+            $('#invoice_status_filter_col').hide();
+            $('select[name="invoice_status"]').val('').trigger('change.select2');
+            $('#einvoice_status_filter_col').hide();
+            $('select[name="einvoice_status"]').val('').trigger('change.select2');
+            $('#gst_filing_status_filter_col').hide();
+            $('select[name="gst_filing_status"]').val('').trigger('change.select2');
+            $('#brand_filter_col').hide();
+            $('select[name="brand_id"]').val('').trigger('change.select2');
         } else {
             $('#customer_filter_col').show();
             $('#sales_marketing_date_range_col').show();
@@ -1514,6 +1563,10 @@ $(document).ready(function() {
             renderIncentiveExecutiveLevel();
         }
 
+        if (selectedType === 'customer-outstanding' && typeof backToCustomerOutstandingZones === 'function') {
+            backToCustomerOutstandingZones();
+        }
+
         if (selectedType === 'outstanding-report') {
             if ($('#outstanding-aging-wise-tab').hasClass('active')) {
                 $('#outstanding-aging-wise-pane').addClass('show active');
@@ -1566,6 +1619,11 @@ $(document).ready(function() {
     $('#salesMarketingReportForm').on('submit', function(e) {
         e.preventDefault();
         const activeTabId = $('#report_type_select').val() || 'order-report';
+
+        if (activeTabId === 'customer-outstanding' && window.currentCustOutstandingZoneId && $('#custOutstandingBillsWrapper').is(':visible')) {
+            window.loadCustomerOutstandingBills();
+            return;
+        }
         if (activeTabId === 'regular-discount' || activeTabId === 'discount') {
             if (typeof window.initRegularDiscountTable === 'function') {
                 window.initRegularDiscountTable();
@@ -2057,12 +2115,24 @@ $(document).ready(function() {
     }
 
     $('#btn-excel').on('click', function() {
+        if ($('#report_type_select').val() === 'customer-outstanding' && window.currentCustOutstandingZoneId && $('#custOutstandingBillsWrapper').is(':visible')) {
+            window.exportCustOutstandingBillsExcel();
+            return;
+        }
         triggerSalesMarketingExport('.buttons-excel');
     });
     $('#btn-pdf').on('click', function() {
+        if ($('#report_type_select').val() === 'customer-outstanding' && window.currentCustOutstandingZoneId && $('#custOutstandingBillsWrapper').is(':visible')) {
+            window.exportCustOutstandingBillsPdf();
+            return;
+        }
         triggerSalesMarketingExport('.buttons-pdf');
     });
     $('#btn-print').on('click', function() {
+        if ($('#report_type_select').val() === 'customer-outstanding' && window.currentCustOutstandingZoneId && $('#custOutstandingBillsWrapper').is(':visible')) {
+            window.printCustOutstandingBills();
+            return;
+        }
         triggerSalesMarketingExport('.buttons-print');
     });
 

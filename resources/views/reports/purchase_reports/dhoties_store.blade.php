@@ -34,6 +34,7 @@
                         <option value="minstock-report">⚠️ Minimum Stock</option>
                         <option value="return-report">🔄 Return Goods</option>
                         <option value="performance-report">⭐ Supplier Performance</option>
+                        <option value="supplier-outstanding">💳 Supplier Outstanding</option>
                     </select>
                 </div>
                 <div class="col-md-2">
@@ -103,6 +104,9 @@
                 </div>
                 <div class="tab-pane fade" id="performance-report" role="tabpanel">
                     @include('reports.purchase_reports._supplier_performance')
+                </div>
+                <div class="tab-pane fade" id="supplier-outstanding" role="tabpanel">
+                    @include('reports.purchase_reports._supplier_outstanding', ['storeCategoryId' => 7, 'storeLabel' => 'Dhoties Store'])
                 </div>
             </div>
         </div>
@@ -321,6 +325,10 @@ $(document).ready(function() {
             window.location.href = exportUrl;
             return;
         }
+        if (currentTabId === 'supplier-outstanding' && $('#supOutstandingBillsWrapper').is(':visible')) {
+            window.exportSupplierOutstandingExcel();
+            return;
+        }
         triggerDhotiesExport('.buttons-excel', $(this));
     });
 
@@ -343,11 +351,20 @@ $(document).ready(function() {
             window.location.href = pdfUrl;
             return;
         }
+        if (activeTabId === 'supplier-outstanding' && $('#supOutstandingBillsWrapper').is(':visible')) {
+            window.exportSupplierOutstandingPdf();
+            return;
+        }
         triggerDhotiesExport('.buttons-pdf', $(this));
     });
 
     $('#btn-print').on('click', function(e) {
         e.preventDefault();
+        let activeTabId = $('#report_type_select').val() || $('.tab-pane.active').attr('id');
+        if (activeTabId === 'supplier-outstanding' && $('#supOutstandingBillsWrapper').is(':visible')) {
+            window.printSupplierOutstandingBills();
+            return;
+        }
         triggerDhotiesExport('.buttons-print', $(this));
     });
 });

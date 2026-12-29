@@ -37,6 +37,7 @@
                         <option value="return-report">🔄 Return Goods</option>
                         <option value="performance-report">⭐ Supplier Performance</option>
                         <option value="casino-po-report">🏷️ Casino Purchase Order Report</option>
+                        <option value="supplier-outstanding">💳 Supplier Outstanding</option>
                     </select>
                 </div>
                 <div class="col-md-2">
@@ -115,6 +116,7 @@
                     'return-report' => ['reports.purchase_reports._return_report', ['isFabric' => true]],
                     'performance-report' => ['reports.purchase_reports._supplier_performance', []],
                     'casino-po-report' => ['reports.purchase_reports._casino_po_report', []],
+                    'supplier-outstanding' => ['reports.purchase_reports._supplier_outstanding', ['storeCategoryId' => 1, 'storeLabel' => 'Fabric Store']],
                 ];
                 $initialTab = array_key_exists(request('report_type'), $fabricTabs) ? request('report_type') : 'po-report';
             @endphp
@@ -522,6 +524,10 @@ $(document).ready(function() {
             window.backToBrandwiseReport();
         }
 
+        if (targetTabId === 'supplier-outstanding' && typeof window.backToSupplierOutstandingSummary === 'function') {
+            window.backToSupplierOutstandingSummary();
+        }
+
         if (targetTabId === 'brandwise-minstock-report') {
             if (typeof window.loadBrandwiseMinStockTable === 'function') {
                 window.loadBrandwiseMinStockTable();
@@ -570,6 +576,12 @@ $(document).ready(function() {
             renderStockLevel1();
         }
 
+        if (currentTabId === 'supplier-outstanding' && $('#supOutstandingBillsWrapper').is(':visible') && typeof window.loadSupplierOutstandingBills === 'function') {
+            window.loadSupplierOutstandingBills(true);
+            submitBtn.html(origHtml).prop('disabled', false);
+            return;
+        }
+
         if (currentTabId === 'casino-po-report' && $('#casinoDrilldownContainer').is(':visible') && $.fn.DataTable.isDataTable('#casinoDrilldownTable')) {
             $('#casinoDrilldownTable').DataTable().ajax.reload(function() {
                 submitBtn.html(origHtml).prop('disabled', false);
@@ -594,6 +606,9 @@ $(document).ready(function() {
         e.preventDefault();
         if (typeof window.backToBrandwiseReport === 'function') {
             window.backToBrandwiseReport();
+        }
+        if (typeof window.backToSupplierOutstandingSummary === 'function') {
+            window.backToSupplierOutstandingSummary();
         }
         $('#fabric_store_date_range').val('');
         if ($('#fabric_store_date_range')[0] && $('#fabric_store_date_range')[0]._flatpickr) {
@@ -819,6 +834,11 @@ $(document).ready(function() {
             return;
         }
 
+        if (currentTabId === 'supplier-outstanding' && $('#supOutstandingBillsWrapper').is(':visible')) {
+            window.exportSupplierOutstandingExcel();
+            return;
+        }
+
         if (currentTabId === 'casino-po-report') {
             let brandId = $('select[name="brand_id"]').val() || '';
             let fromDate = $('.start_date').val() || '';
@@ -896,6 +916,10 @@ $(document).ready(function() {
             downloadReportWithLoader($btn, exportUrl, 'Fabric_Stock_Report.pdf');
             return;
         }
+        if (currentTabId === 'supplier-outstanding' && $('#supOutstandingBillsWrapper').is(':visible')) {
+            window.exportSupplierOutstandingPdf();
+            return;
+        }
         if (currentTabId === 'brandwise-minstock-report') {
             if ($('#brandwisePoDrilldownContainer').is(':visible')) {
                 triggerFabricExport('.buttons-pdf', $(this));
@@ -910,6 +934,10 @@ $(document).ready(function() {
     $('#btn-print').on('click', function(e) {
         e.preventDefault();
         let currentTabId = $('#report_type_select').val() || $('.tab-pane.active').attr('id');
+        if (currentTabId === 'supplier-outstanding' && $('#supOutstandingBillsWrapper').is(':visible')) {
+            window.printSupplierOutstandingBills();
+            return;
+        }
         if (currentTabId === 'brandwise-minstock-report') {
             if ($('#brandwisePoDrilldownContainer').is(':visible')) {
                 triggerFabricExport('.buttons-print', $(this));
