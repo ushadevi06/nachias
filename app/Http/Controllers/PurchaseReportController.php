@@ -714,11 +714,16 @@ class PurchaseReportController extends Controller
         }
 
         $grouped = [];
+        $hasDateFilter = !empty($request->from_date) || !empty($request->to_date);
         $fromDate = $request->from_date ? date('Y-m-d', strtotime($request->from_date)) : date('Y-m-d');
         $toDateYmd = $request->to_date ? date('Y-m-d', strtotime($request->to_date)) : date('Y-m-d');
         $stockItemIds = $stockItems->pluck('id')->all();
-        $outwardInPeriodByItem = $this->fetchOutwardByStockItemIds($stockItemIds, 'period', $fromDate, $toDateYmd);
-        $outwardAfterToDateByItem = $this->fetchOutwardByStockItemIds($stockItemIds, 'after', $fromDate, $toDateYmd);
+        $outwardInPeriodByItem = $hasDateFilter
+            ? $this->fetchOutwardByStockItemIds($stockItemIds, 'period', $fromDate, $toDateYmd)
+            : [];
+        $outwardAfterToDateByItem = $hasDateFilter
+            ? $this->fetchOutwardByStockItemIds($stockItemIds, 'after', $fromDate, $toDateYmd)
+            : [];
 
         foreach ($stockItems as $item) {
             $artNoVal = trim($item->art_no ?? '');
@@ -795,22 +800,32 @@ class PurchaseReportController extends Controller
             $isOpeningEntry = str_contains($remarks, 'opening') || str_contains($rawEntryType, 'opening');
 
             $effectiveOut = (float) ($item->qty_out ?? 0);
-            $qty = (float) $item->qty_in - $effectiveOut;
-            $outwardInPeriod = (float) ($outwardInPeriodByItem[$item->id] ?? 0.0);
-            $outwardAfterToDate = (float) ($outwardAfterToDateByItem[$item->id] ?? 0.0);
-            $closingAsOfToDate = $qty + $outwardAfterToDate;
 
-            if ($date < $fromDate || $isOpeningEntry) {
-                $openingQty = $closingAsOfToDate + $outwardInPeriod;
-                $grouped[$key]['opening'] += $openingQty;
-                $grouped[$key]['outward'] += $outwardInPeriod;
+            if (!$hasDateFilter) {
+                if ($isOpeningEntry) {
+                    $grouped[$key]['opening'] += (float) $item->qty_in;
+                } else {
+                    $grouped[$key]['inward'] += (float) $item->qty_in;
+                }
+                $grouped[$key]['outward'] += $effectiveOut;
             } else {
-                $isAdjOutward = $item->stockEntry
-                    && $item->stockEntry->entry_type === 'Stock Adjustment'
-                    && (float) $item->qty_in <= 0;
-                $periodOut = $isAdjOutward ? $effectiveOut : $outwardInPeriod;
-                $grouped[$key]['inward'] += (float) $item->qty_in;
-                $grouped[$key]['outward'] += $periodOut;
+                $qty = (float) $item->qty_in - $effectiveOut;
+                $outwardInPeriod = (float) ($outwardInPeriodByItem[$item->id] ?? 0.0);
+                $outwardAfterToDate = (float) ($outwardAfterToDateByItem[$item->id] ?? 0.0);
+                $closingAsOfToDate = $qty + $outwardAfterToDate;
+
+                if ($date < $fromDate || $isOpeningEntry) {
+                    $openingQty = $closingAsOfToDate + $outwardInPeriod;
+                    $grouped[$key]['opening'] += $openingQty;
+                    $grouped[$key]['outward'] += $outwardInPeriod;
+                } else {
+                    $isAdjOutward = $item->stockEntry
+                        && $item->stockEntry->entry_type === 'Stock Adjustment'
+                        && (float) $item->qty_in <= 0;
+                    $periodOut = $isAdjOutward ? $effectiveOut : $outwardInPeriod;
+                    $grouped[$key]['inward'] += (float) $item->qty_in;
+                    $grouped[$key]['outward'] += $periodOut;
+                }
             }
         }
         $rawMaterialIds = collect($grouped)->pluck('raw_material_id')->filter()->unique()->toArray();
