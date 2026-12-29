@@ -61,6 +61,45 @@
                                         <p class="font-medium text-dark h6 mb-0 text-primary">{{ $payment->reference_no ?: 'N/A' }}</p>
                                     @endif
                                 </div>
+                                @if(!empty($referenceBalances) && count($referenceBalances) > 0)
+                                <div class="col-12">
+                                    <label class="text-muted small d-block mb-2">Reference Balance Pending</label>
+                                    <div class="table-responsive">
+                                        <table class="table table-sm table-bordered mb-0">
+                                            <thead class="table-light">
+                                                <tr>
+                                                    <th>#</th>
+                                                    <th>Reference No</th>
+                                                    <th class="text-end">Total Amount</th>
+                                                    <th class="text-end">Paid Till Date</th>
+                                                    <th class="text-end">Balance Pending</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                @foreach($referenceBalances as $idx => $rb)
+                                                <tr>
+                                                    <td>{{ $idx + 1 }}</td>
+                                                    <td class="fw-semibold text-primary">{{ $rb['reference_no'] }}</td>
+                                                    <td class="text-end">₹{{ number_format($rb['total'], 2) }}</td>
+                                                    <td class="text-end">₹{{ number_format($rb['paid'], 2) }}</td>
+                                                    <td class="text-end fw-bold {{ $rb['pending'] > 0 ? 'text-danger' : 'text-success' }}">₹{{ number_format($rb['pending'], 2) }}</td>
+                                                </tr>
+                                                @endforeach
+                                            </tbody>
+                                            @if(count($referenceBalances) > 1)
+                                            <tfoot class="table-light fw-bold">
+                                                <tr>
+                                                    <td colspan="2" class="text-end">Total</td>
+                                                    <td class="text-end">₹{{ number_format(collect($referenceBalances)->sum('total'), 2) }}</td>
+                                                    <td class="text-end">₹{{ number_format(collect($referenceBalances)->sum('paid'), 2) }}</td>
+                                                    <td class="text-end text-danger">₹{{ number_format(collect($referenceBalances)->sum('pending'), 2) }}</td>
+                                                </tr>
+                                            </tfoot>
+                                            @endif
+                                        </table>
+                                    </div>
+                                </div>
+                                @endif
                                 @if($payment->customer || $payment->supplier)
                                 <div class="col-md-6">
                                     <label class="text-muted small d-block mb-1">{{ $payment->customer ? 'Customer' : 'Supplier' }}</label>

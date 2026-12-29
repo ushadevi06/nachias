@@ -20,9 +20,9 @@
         .amount-section { background: #f8f9fa; padding: 15px; border-top: 1px solid #000; border-bottom: 1px solid #000; margin: 20px 0; }
         .amount-row { font-size: 14px; font-weight: bold; margin-bottom: 10px; }
         .words { font-style: italic; color: #444; }
-        .signature-table { width: 100%; margin-top: 50px; }
-        .signature-box { text-align: center; width: 33.33%; padding-top: 40px; }
-        .sig-line { border-top: 1px solid #000; width: 150px; margin: 0 auto 5px auto; }
+        .signature-table { width: 100%; border-collapse: collapse; margin-top: 40px; }
+        .signature-box { text-align: center; vertical-align: bottom; padding-top: 20px; }
+        .sig-line { border-top: 1px solid #000; width: 160px; margin: 0 auto 5px auto; }
         .footer { text-align: center; font-size: 9px; color: #888; margin-top: 20px; border-top: 1px dashed #ccc; padding-top: 10px; }
 
         /* Browser print: constrain to A4 width */
@@ -113,6 +113,44 @@
                 <div class="words text-uppercase"><strong>Amount in words:</strong> {{ $totalInWords }} Only</div>
             </div>
 
+            @if(!empty($referenceBalances) && count($referenceBalances) > 0)
+            <div style="margin-top: 15px;">
+                <div class="section-title">Reference Balance Pending:</div>
+                <table class="details-table" style="margin-bottom: 10px;">
+                    <thead>
+                        <tr style="background: #f8f9fa;">
+                            <th style="width: 8%; padding: 6px; border: 1px solid #ccc; text-align: center;">#</th>
+                            <th style="width: 32%; padding: 6px; border: 1px solid #ccc; text-align: left;">Reference No</th>
+                            <th style="width: 20%; padding: 6px; border: 1px solid #ccc; text-align: right;">Total Amount</th>
+                            <th style="width: 20%; padding: 6px; border: 1px solid #ccc; text-align: right;">Paid Till Date</th>
+                            <th style="width: 20%; padding: 6px; border: 1px solid #ccc; text-align: right;">Balance Pending</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach($referenceBalances as $idx => $rb)
+                        <tr>
+                            <td style="padding: 6px; border: 1px solid #ddd; text-align: center; font-weight: normal; color: #000; width: auto;">{{ $idx + 1 }}</td>
+                            <td style="padding: 6px; border: 1px solid #ddd; text-align: left; font-weight: bold; color: #000; width: auto;">{{ $rb['reference_no'] }}</td>
+                            <td style="padding: 6px; border: 1px solid #ddd; text-align: right; font-weight: normal; color: #000; width: auto;">₹{{ number_format($rb['total'], 2) }}</td>
+                            <td style="padding: 6px; border: 1px solid #ddd; text-align: right; font-weight: normal; color: #000; width: auto;">₹{{ number_format($rb['paid'], 2) }}</td>
+                            <td style="padding: 6px; border: 1px solid #ddd; text-align: right; font-weight: bold; color: {{ $rb['pending'] > 0 ? '#dc3545' : '#198754' }}; width: auto;">₹{{ number_format($rb['pending'], 2) }}</td>
+                        </tr>
+                        @endforeach
+                    </tbody>
+                    @if(count($referenceBalances) > 1)
+                    <tfoot>
+                        <tr style="background: #f8f9fa; font-weight: bold;">
+                            <td colspan="2" style="padding: 6px; border: 1px solid #ccc; text-align: right; color: #000; width: auto;">Total</td>
+                            <td style="padding: 6px; border: 1px solid #ccc; text-align: right; color: #000; width: auto;">₹{{ number_format(collect($referenceBalances)->sum('total'), 2) }}</td>
+                            <td style="padding: 6px; border: 1px solid #ccc; text-align: right; color: #000; width: auto;">₹{{ number_format(collect($referenceBalances)->sum('paid'), 2) }}</td>
+                            <td style="padding: 6px; border: 1px solid #ccc; text-align: right; color: #dc3545; width: auto;">₹{{ number_format(collect($referenceBalances)->sum('pending'), 2) }}</td>
+                        </tr>
+                    </tfoot>
+                    @endif
+                </table>
+            </div>
+            @endif
+
             @if($payment->remarks)
             <div style="margin-top: 20px;">
                 <div class="section-title">Remarks / Particulars:</div>
@@ -124,14 +162,13 @@
 
             <table class="signature-table">
                 <tr>
-                    <td class="signature-box">
+                    <td class="signature-box" style="width: 32%;">
                         <div class="sig-line"></div>
                         <div>Receiver's Signature</div>
                     </td>
-                    <td class="signature-box">
-                    </td>
-                    <td class="signature-box">
-                        <div style="font-weight: bold; margin-bottom: 40px;">For {{ $setting->company_name }}</div>
+                    <td class="signature-box" style="width: 28%;"></td>
+                    <td class="signature-box" style="width: 40%;">
+                        <div style="font-weight: bold; margin-bottom: 40px; white-space: nowrap;">For {{ $setting->company_name }}</div>
                         <div class="sig-line"></div>
                         <div>Authorised Signature</div>
                     </td>

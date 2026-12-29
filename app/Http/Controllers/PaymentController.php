@@ -31,6 +31,16 @@ class PaymentController extends Controller
                 $query->where('payment_type', $request->payment_type);
             }
 
+            if ($request->filled('from_date')) {
+                $fromDate = date('Y-m-d', strtotime(str_replace('/', '-', $request->from_date)));
+                $query->whereDate('payment_date', '>=', $fromDate);
+            }
+
+            if ($request->filled('to_date')) {
+                $toDate = date('Y-m-d', strtotime(str_replace('/', '-', $request->to_date)));
+                $query->whereDate('payment_date', '<=', $toDate);
+            }
+
             $totalRecords = $query->count();
 
             if ($request->has('search') && !empty($request->input('search')['value'])) {
@@ -344,7 +354,8 @@ class PaymentController extends Controller
             return unauthorizedRedirect();
         }
         $payment = $id ? Payment::with(['references', 'customer', 'supplier'])->findOrFail($id) : null;
-        return view('payments/view_details', compact('payment'));
+        $referenceBalances = $payment ? $this->getPaymentReferenceBalances($payment) : [];
+        return view('payments/view_details', compact('payment', 'referenceBalances'));
     }
 
     public function getReferences(Request $request)
@@ -578,9 +589,10 @@ class PaymentController extends Controller
         $payment = Payment::with(['references', 'customer', 'supplier'])->findOrFail($id);
         $setting = Setting::first();
         $totalInWords = numberToWords($payment->amount);
+        $referenceBalances = $this->getPaymentReferenceBalances($payment);
         $is_print = true;
 
-        return view('payments.payment_pdf', compact('payment', 'setting', 'totalInWords', 'is_print'));
+        return view('payments.payment_pdf', compact('payment', 'setting', 'totalInWords', 'referenceBalances', 'is_print'));
     }
 
     public function download($id)
@@ -591,9 +603,85 @@ class PaymentController extends Controller
         $payment = Payment::with(['references', 'customer', 'supplier'])->findOrFail($id);
         $setting = Setting::first();
         $totalInWords = numberToWords($payment->amount);
+        $referenceBalances = $this->getPaymentReferenceBalances($payment);
 
-        $pdf = Pdf::loadView('payments.payment_pdf', compact('payment', 'setting', 'totalInWords'));
+        $pdf = Pdf::loadView('payments.payment_pdf', compact('payment', 'setting', 'totalInWords', 'referenceBalances'));
         return $pdf->stream('payment_' . $payment->payment_no . '.pdf');
+    }
+
+    private function getPaymentReferenceBalances(Payment $payment): array
+    {
+        $refs = $payment->references && $payment->references->isNotEmpty()
+            ? $payment->references->map(fn ($r) => [
+                'type' => $r->reference_type ?: $payment->reference_type,
+                'id' => $r->reference_id,
+                'no' => $r->reference_no,
+            ])->all()
+            : ($payment->reference_id ? [[
+                'type' => $payment->reference_type,
+                'id' => $payment->reference_id,
+                'no' => $payment->reference_no,
+            ]] : []);
+
+        $rows = [];
+        foreach ($refs as $ref) {
+            $refId = $ref['id'] ? (int) $ref['id'] : null;
+            $refType = (string) ($ref['type'] ?? '');
+            $refNo = $ref['no'] ?: '-';
+            if (!$refId || $refType === 'On Account') {
+                continue;
+            }
+
+            $total = 0.0;
+            $paid = 0.0;
+
+            if ($refType === 'Purchase Invoice') {
+                $inv = PurchaseInvoice::with('purchaseOrder')->find($refId);
+                if ($inv) {
+                    $total = (float) $inv->grand_total;
+                    if ($payment->payment_type === 'Agent Commission') {
+                        $commPercent = $inv->purchaseOrder->commission ?? 0;
+                        $total = ($inv->sub_total * $commPercent) / 100;
+                    }
+                    $paid = $this->getSettledAmountForReference($payment->payment_type, 'Purchase Invoice', $refId);
+                    $refNo = $inv->invoice_no ?: $refNo;
+                }
+            } elseif ($refType === 'Sales Invoice') {
+                $inv = SalesInvoice::with('salesOrder')->find($refId);
+                if ($inv) {
+                    $total = (float) ($inv->grand_total ?? 0);
+                    if ($payment->payment_type === 'Agent Commission') {
+                        $commPercent = $inv->salesOrder->commission_percent ?? 0;
+                        $total = ($inv->sub_total * $commPercent) / 100;
+                    }
+                    $paid = $this->getSettledAmountForReference($payment->payment_type, 'Sales Invoice', $refId);
+                    $refNo = $inv->inv_no ?: $refNo;
+                }
+            } elseif ($refType === 'Debit Note') {
+                $note = DebitNote::find($refId);
+                if ($note) {
+                    $total = (float) $note->grand_total;
+                    $paid = $this->getSettledAmountForReference(null, 'Debit Note', $refId);
+                    $refNo = $note->debit_note_no ?: $refNo;
+                }
+            } elseif ($refType === 'Credit Note') {
+                $note = CreditNote::find($refId);
+                if ($note) {
+                    $total = (float) $note->grand_total;
+                    $paid = $this->getSettledAmountForReference($payment->payment_type, 'Credit Note', $refId);
+                    $refNo = $note->note_no ?: $refNo;
+                }
+            }
+
+            $rows[] = [
+                'reference_no' => $refNo,
+                'total' => round($total, 2),
+                'paid' => round($paid, 2),
+                'pending' => max(0, round($total - $paid, 2)),
+            ];
+        }
+
+        return $rows;
     }
 
     private function formatDataTableReference(Payment $payment): string

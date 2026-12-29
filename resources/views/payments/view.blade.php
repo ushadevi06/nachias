@@ -33,6 +33,14 @@
                                     <label for="payment_type_filter">Payment Type</label>
                                 </div>
                             </div>
+                            <div class="col-md-4 col-lg-3">
+                                <div class="form-floating form-floating-outline">
+                                    <input type="text" class="form-control report_date_range" id="payment_date_range" placeholder="DD-MM-YYYY to DD-MM-YYYY" autocomplete="off">
+                                    <label for="payment_date_range">Date Range</label>
+                                    <input type="hidden" class="start_date" name="from_date" id="from_date">
+                                    <input type="hidden" class="end_date" name="to_date" id="to_date">
+                                </div>
+                            </div>
                             <div class="col-md-3">
                                 <button type="button" id="filter_btn" class="btn btn-primary">Filter</button>
                                 <button type="button" id="reset_btn" class="btn btn-secondary">Reset</button>
@@ -81,6 +89,8 @@
                 url: "{{ url('payments') }}",
                 data: function(d) {
                     d.payment_type = $('#payment_type_filter').val();
+                    d.from_date = $('#from_date').val();
+                    d.to_date = $('#to_date').val();
                 }
             },
             columns: [
@@ -98,12 +108,38 @@
             }
         });
 
+        if (typeof flatpickr !== 'undefined' && $('#payment_date_range').length && !$('#payment_date_range')[0]._flatpickr) {
+            $('#payment_date_range').flatpickr({
+                mode: 'range',
+                dateFormat: 'd-m-Y',
+                onChange: function(selectedDates, dateStr, instance) {
+                    if (selectedDates.length === 2) {
+                        $('#from_date').val(instance.formatDate(selectedDates[0], 'd-m-Y'));
+                        $('#to_date').val(instance.formatDate(selectedDates[1], 'd-m-Y'));
+                    } else if (selectedDates.length === 1) {
+                        var d = instance.formatDate(selectedDates[0], 'd-m-Y');
+                        $('#from_date').val(d);
+                        $('#to_date').val(d);
+                    } else {
+                        $('#from_date').val('');
+                        $('#to_date').val('');
+                    }
+                }
+            });
+        }
+
         $('#filter_btn').click(function() {
             table.ajax.reload();
         });
 
         $('#reset_btn').click(function() {
             $('#payment_type_filter').val('').trigger('change');
+            $('#payment_date_range').val('');
+            if ($('#payment_date_range')[0] && $('#payment_date_range')[0]._flatpickr) {
+                $('#payment_date_range')[0]._flatpickr.clear();
+            }
+            $('#from_date').val('');
+            $('#to_date').val('');
             table.ajax.reload();
         });
 
