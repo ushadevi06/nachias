@@ -77,8 +77,7 @@
                             </div>
                             <div class="col-md-6">
                                 <div class="form-floating form-floating-outline">
-                                    <select name="reference_no" id="reference_no" class="form-select select2 @error('reference_no') is-invalid @enderror" data-placeholder="Select Reference No">
-                                        <option value="">Select Reference No</option>
+                                    <select name="reference_no[]" id="reference_no" class="form-select select2 @error('reference_no') is-invalid @enderror" data-placeholder="Select Reference No" multiple>
                                     </select>
                                     <label for="reference_no">Reference No *</label>
                                 </div>
@@ -169,7 +168,7 @@
 
                             <div class="col-md-6">
                                 <div class="form-floating form-floating-outline">
-                                    <input type="number" step="0.01" min="0" class="form-control @error('discount') is-invalid @enderror" id="discount" name="discount" placeholder="Enter Discount" value="{{ old('discount', '0') }}">
+                                    <input type="text" inputmode="decimal" class="form-control @error('discount') is-invalid @enderror" id="discount" name="discount" placeholder="Enter Discount" value="{{ old('discount', '0') }}">
                                     <label for="discount">Discount</label>
                                 </div>
                                 @error('discount')
@@ -178,7 +177,7 @@
                             </div>
                             <div class="col-md-6">
                                 <div class="form-floating form-floating-outline">
-                                    <input type="number" step="0.01" min="0" class="form-control @error('other_deduction') is-invalid @enderror" id="other_deduction" name="other_deduction" placeholder="Enter Other Deduction by Customer" value="{{ old('other_deduction', '0') }}">
+                                    <input type="text" inputmode="decimal" class="form-control @error('other_deduction') is-invalid @enderror" id="other_deduction" name="other_deduction" placeholder="Enter Other Deduction by Customer" value="{{ old('other_deduction', '0') }}">
                                     <label for="other_deduction">Other Deduction by Customer</label>
                                 </div>
                                 @error('other_deduction')
@@ -301,14 +300,14 @@
             var customerId = paymentType === 'Customer Collection' ? $('#customer_id').val() : '';
             var supplierId = paymentType === 'Supplier Payment' ? $('#supplier_id').val() : '';
             var refSelect = $('#reference_no');
-            var oldRef = "{{ is_array(old('reference_no')) ? (old('reference_no')[0] ?? '') : old('reference_no', '') }}";
+            var oldRefs = @json(array_map('strval', (array) old('reference_no', [])));
 
-            refSelect.html('<option value="">Select Reference No</option>');
+            refSelect.empty();
             baseOutstanding = 0;
             $('#invoice_amt, #paid_till_date, #balance').val('0.00');
 
             if (docType === 'on-account') {
-                refSelect.val('').prop('disabled', true).trigger('change');
+                refSelect.val([]).prop('disabled', true).trigger('change');
                 $('label[for="reference_no"]').text('Reference No');
                 $('label[for="remarks"]').text('Remarks *');
                 return;
@@ -330,7 +329,7 @@
                     },
                     success: function(data) {
                         data.forEach(function(item) {
-                            var isSel = (String(oldRef) !== '' && String(oldRef) === String(item.id));
+                            var isSel = oldRefs.includes(String(item.id));
                             var opt = new Option(item.text, item.id, isSel, isSel);
                             refSelect.append(opt);
                         });
@@ -381,6 +380,14 @@
         });
 
         $('#discount, #other_deduction').on('input', function() {
+            var val = $(this).val().replace(/[^0-9.]/g, '');
+            var parts = val.split('.');
+            if (parts.length > 2) {
+                val = parts[0] + '.' + parts.slice(1).join('');
+            }
+            if ($(this).val() !== val) {
+                $(this).val(val);
+            }
             updateNetBalanceDisplay();
         });
 
