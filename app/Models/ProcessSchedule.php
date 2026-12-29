@@ -12,7 +12,7 @@ class ProcessSchedule extends Model
 
     protected $fillable = [
         'job_card_entry_id', 'operation_stage_id', 'stage', 'planned_qty', 'uom', 'scheduled_to',
-        'service_provider_type', 'start_date', 'end_date', 'due_date', 'status',
+        'service_provider_type', 'start_date', 'end_date', 'due_date', 'inward_date', 'outward_date', 'status',
         'created_by', 'updated_by'
     ];
 

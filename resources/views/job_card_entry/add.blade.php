@@ -634,6 +634,8 @@
                                             <th>Rate *</th>
                                             <th>Issue Date *</th>
                                             <th>Deadline Date *</th>
+                                            <th>Inward Date</th>
+                                            <th>Outward Date</th>
                                             <th>Remarks</th>
                                             <th>Action</th>
                                         </tr>
@@ -650,6 +652,8 @@
                                                     $hasTask = !empty($taskData);
                                                     $issueDateVal = !empty($stage['issue_date']) ? (preg_match('/^\d{4}-\d{2}-\d{2}/', $stage['issue_date']) ? date('d-m-Y', strtotime($stage['issue_date'])) : $stage['issue_date']) : (!empty($stage['assigned_date']) ? date('d-m-Y', strtotime($stage['assigned_date'])) : '');
                                                     $deadlineDateVal = !empty($stage['deadline_date']) ? (preg_match('/^\d{4}-\d{2}-\d{2}/', $stage['deadline_date']) ? date('d-m-Y', strtotime($stage['deadline_date'])) : $stage['deadline_date']) : '';
+                                                    $inwardDateVal = !empty($stage['inward_date']) ? (preg_match('/^\d{4}-\d{2}-\d{2}/', $stage['inward_date']) ? date('d-m-Y', strtotime($stage['inward_date'])) : $stage['inward_date']) : '';
+                                                    $outwardDateVal = !empty($stage['outward_date']) ? (preg_match('/^\d{4}-\d{2}-\d{2}/', $stage['outward_date']) ? date('d-m-Y', strtotime($stage['outward_date'])) : $stage['outward_date']) : '';
                                                 @endphp
                                                 <tr class="stage-row {{ $hasTask ? 'stage-row-locked' : '' }}">
                                                     <td>
@@ -701,6 +705,14 @@
                                                     <td>
                                                         <input type="text" name="production_stages[{{ $index }}][deadline_date]" class="form-control {{ $hasTask ? 'bg-light' : 'deadline-date' }}" value="{{ $deadlineDateVal }}" placeholder="Enter Deadline Date" {{ $hasTask ? 'readonly data-locked=true style=background-color:#e9ecef;cursor:not-allowed;pointer-events:none;font-size:12.5px;height:38px; tabindex=-1' : 'style=font-size:12.5px;height:38px;' }}>
                                                         @error('production_stages.' . $index . '.deadline_date') <span class="text-danger small">{{ $message }}</span> @enderror
+                                                    </td>
+                                                    <td>
+                                                        <input type="text" name="production_stages[{{ $index }}][inward_date]" class="form-control inward-date" value="{{ $inwardDateVal }}" placeholder="Enter Inward Date" style="font-size: 12.5px; height: 38px; min-width: 115px;">
+                                                        @error('production_stages.' . $index . '.inward_date') <span class="text-danger small">{{ $message }}</span> @enderror
+                                                    </td>
+                                                    <td>
+                                                        <input type="text" name="production_stages[{{ $index }}][outward_date]" class="form-control outward-date" value="{{ $outwardDateVal }}" placeholder="Enter Outward Date" style="font-size: 12.5px; height: 38px; min-width: 115px;">
+                                                        @error('production_stages.' . $index . '.outward_date') <span class="text-danger small">{{ $message }}</span> @enderror
                                                     </td>
                                                     <td>
                                                         <textarea name="production_stages[{{ $index }}][remarks]" class="form-control" placeholder="Enter Remarks" {{ $hasTask ? 'readonly data-locked=true style=background-color:#e9ecef;cursor:not-allowed;font-size:12.5px;' : 'style=font-size:12.5px;' }}>{{ $stage['remarks'] ?? '' }}</textarea>
@@ -769,6 +781,14 @@
                                                 <td>
                                                     <input type="text" name="production_stages[0][deadline_date]" class="form-control deadline-date" value="" placeholder="Enter Deadline Date">
                                                     @error('production_stages.0.deadline_date') <span class="text-danger small">{{ $message }}</span> @enderror
+                                                </td>
+                                                <td>
+                                                    <input type="text" name="production_stages[0][inward_date]" class="form-control inward-date" value="" placeholder="Enter Inward Date" style="min-width: 115px;">
+                                                    @error('production_stages.0.inward_date') <span class="text-danger small">{{ $message }}</span> @enderror
+                                                </td>
+                                                <td>
+                                                    <input type="text" name="production_stages[0][outward_date]" class="form-control outward-date" value="" placeholder="Enter Outward Date" style="min-width: 115px;">
+                                                    @error('production_stages.0.outward_date') <span class="text-danger small">{{ $message }}</span> @enderror
                                                 </td>
                                                 <td>
                                                     <textarea name="production_stages[0][remarks]" class="form-control" placeholder="Enter Remarks"></textarea>
@@ -4820,6 +4840,12 @@
                     <input type="text" name="production_stages[${stageRowIndex}][deadline_date]" class="form-control deadline-date" value="" placeholder="Enter Deadline Date">
                 </td>
                 <td>
+                    <input type="text" name="production_stages[${stageRowIndex}][inward_date]" class="form-control inward-date" value="" placeholder="Enter Inward Date" style="min-width: 115px;">
+                </td>
+                <td>
+                    <input type="text" name="production_stages[${stageRowIndex}][outward_date]" class="form-control outward-date" value="" placeholder="Enter Outward Date" style="min-width: 115px;">
+                </td>
+                <td>
                     <textarea name="production_stages[${stageRowIndex}][remarks]" class="form-control" placeholder="Enter Remarks"></textarea>
                 </td>
                 <td>
@@ -4837,7 +4863,7 @@
             });
 
             const config = typeof flatpickrConfig !== 'undefined' ? flatpickrConfig : { dateFormat: 'd-m-Y', allowInput: true };
-            $('#production-stages-table tbody tr:last .issue-date, #production-stages-table tbody tr:last .deadline-date').flatpickr(config);
+            $('#production-stages-table tbody tr:last .issue-date, #production-stages-table tbody tr:last .deadline-date, #production-stages-table tbody tr:last .inward-date, #production-stages-table tbody tr:last .outward-date').flatpickr(config);
 
             if (typeof updateProviderSelectOptions === 'function') updateProviderSelectOptions();
             stageRowIndex++;
@@ -4962,6 +4988,15 @@
                 $(this).trigger('change');
             }
         });
+
+        if (typeof flatpickr !== 'undefined') {
+            const stageIoConfig = typeof flatpickrConfig !== 'undefined' ? flatpickrConfig : { dateFormat: 'd-m-Y', allowInput: true };
+            $('#production-stages-table .inward-date, #production-stages-table .outward-date').each(function() {
+                if (!this._flatpickr) {
+                    $(this).flatpickr(stageIoConfig);
+                }
+            });
+        }
 
         
         $(document).on('click', '.assign-task-btn', function() {
