@@ -106,6 +106,21 @@
             $('#payment_type_filter').val('').trigger('change');
             table.ajax.reload();
         });
+
+        $(document).on('click', '.toggle-refs-btn', function() {
+            var $btn = $(this);
+            var $td = $btn.closest('td');
+            var $extra = $td.find('.extra-refs');
+            var moreCount = $btn.data('more');
+
+            if ($extra.hasClass('d-none')) {
+                $extra.removeClass('d-none');
+                $btn.text('See less');
+            } else {
+                $extra.addClass('d-none');
+                $btn.text('See more (+' + moreCount + ')');
+            }
+        });
     });
 
     function delete_data(url) {

@@ -77,7 +77,7 @@
                     <td class="label">Reference Type:</td>
                     <td class="value">{{ $payment->reference_type }}</td>
                     <td class="label">Reference No:</td>
-                    <td class="value text-primary"><strong>{{ $payment->reference_no ?: 'N/A' }}</strong></td>
+                    <td class="value text-primary" style="word-break: break-word;"><strong>{{ $payment->reference_no ?: 'N/A' }}</strong></td>
                 </tr>
                 @if($payment->bank_name)
                 <tr>
@@ -97,6 +97,19 @@
 
             <div class="amount-section">
                 <div class="amount-row">Amount Paid: ₹{{ number_format($payment->amount, 2) }}</div>
+                @if(($payment->discount ?? 0) > 0 || ($payment->other_deduction ?? 0) > 0)
+                    <div style="font-size: 11px; margin-bottom: 6px;">
+                        @if(($payment->discount ?? 0) > 0)
+                            <strong>Discount:</strong> ₹{{ number_format($payment->discount, 2) }}
+                        @endif
+                        @if(($payment->discount ?? 0) > 0 && ($payment->other_deduction ?? 0) > 0)
+                            &nbsp;|&nbsp;
+                        @endif
+                        @if(($payment->other_deduction ?? 0) > 0)
+                            <strong>Other Deduction:</strong> ₹{{ number_format($payment->other_deduction, 2) }}
+                        @endif
+                    </div>
+                @endif
                 <div class="words text-uppercase"><strong>Amount in words:</strong> {{ $totalInWords }} Only</div>
             </div>
 

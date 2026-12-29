@@ -48,7 +48,18 @@
                                 </div>
                                 <div class="col-md-6">
                                     <label class="text-muted small d-block mb-1">Reference No</label>
-                                    <p class="font-medium text-dark h6 mb-0 text-primary">{{ $payment->reference_no ?: 'N/A' }}</p>
+                                    @php
+                                        $refList = array_values(array_filter(array_map('trim', explode(',', (string) ($payment->reference_no ?? ''))), fn ($v) => $v !== ''));
+                                    @endphp
+                                    @if(count($refList) > 1)
+                                        <div class="d-flex flex-wrap gap-1 mt-1">
+                                            @foreach($refList as $refItem)
+                                                <span class="badge bg-label-primary">{{ $refItem }}</span>
+                                            @endforeach
+                                        </div>
+                                    @else
+                                        <p class="font-medium text-dark h6 mb-0 text-primary">{{ $payment->reference_no ?: 'N/A' }}</p>
+                                    @endif
                                 </div>
                                 @if($payment->customer || $payment->supplier)
                                 <div class="col-md-6">

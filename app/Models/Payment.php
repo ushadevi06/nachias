@@ -60,4 +60,9 @@ class Payment extends Model
     {
         return $this->belongsTo(DebitNote::class, 'reference_id');
     }
+
+    public function references()
+    {
+        return $this->hasMany(PaymentReference::class, 'payment_id');
+    }
 }

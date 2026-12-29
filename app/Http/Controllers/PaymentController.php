@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
 use App\Models\Payment;
+use App\Models\PaymentReference;
 use App\Models\PurchaseInvoice;
 use App\Models\SalesInvoice;
 use App\Models\DebitNote;
@@ -72,7 +73,7 @@ class PaymentController extends Controller
                 }
                 $action .= '</div>';
 
-                $reference = $row->reference_no ?: ($row->reference_type);
+                $reference = $this->formatDataTableReference($row);
 
                 $data[] = [
                     'DT_RowIndex' => $i++,
@@ -181,53 +182,34 @@ class PaymentController extends Controller
                 if ($request->reference_document == 'po-invoice') {
                     $inv = PurchaseInvoice::with('purchaseOrder')->find($refId);
                     if ($inv) {
-                        $paidRow = Payment::where('payment_type', $request->payment_type)
-                            ->where('reference_type', 'Purchase Invoice')
-                            ->where('reference_id', $inv->id)
-                            ->whereNull('deleted_at')
-                            ->selectRaw('COALESCE(SUM(amount + COALESCE(discount, 0) + COALESCE(other_deduction, 0)), 0) as settled')
-                            ->value('settled');
+                        $paidRow = $this->getSettledAmountForReference($request->payment_type, 'Purchase Invoice', (int) $inv->id);
                         $limit = (float) $inv->grand_total;
                         if ($request->payment_type == 'Agent Commission') {
                             $commPercent = $inv->purchaseOrder->commission ?? 0;
                             $limit = ($inv->sub_total * $commPercent) / 100;
                         }
-                        $entryOutstanding = max(0, round($limit - (float) $paidRow, 2));
+                        $entryOutstanding = max(0, round($limit - $paidRow, 2));
                         $entryNo = $inv->invoice_no;
                     }
                 } elseif ($request->reference_document == 'so-invoice') {
                     $inv = SalesInvoice::find($refId);
                     if ($inv) {
-                        $paidRow = Payment::where('payment_type', $request->payment_type)
-                            ->where('reference_type', 'Sales Invoice')
-                            ->where('reference_id', $inv->id)
-                            ->whereNull('deleted_at')
-                            ->selectRaw('COALESCE(SUM(amount + COALESCE(discount, 0) + COALESCE(other_deduction, 0)), 0) as settled')
-                            ->value('settled');
-                        $entryOutstanding = max(0, round((float) ($inv->grand_total ?? 0) - (float) $paidRow, 2));
+                        $paidRow = $this->getSettledAmountForReference($request->payment_type, 'Sales Invoice', (int) $inv->id);
+                        $entryOutstanding = max(0, round((float) ($inv->grand_total ?? 0) - $paidRow, 2));
                         $entryNo = $inv->inv_no;
                     }
                 } elseif ($request->reference_document == 'debit-note') {
                     $note = DebitNote::find($refId);
                     if ($note) {
-                        $paidRow = Payment::where('reference_type', 'Debit Note')
-                            ->where('reference_id', $note->id)
-                            ->whereNull('deleted_at')
-                            ->selectRaw('COALESCE(SUM(amount + COALESCE(discount, 0) + COALESCE(other_deduction, 0)), 0) as settled')
-                            ->value('settled');
-                        $entryOutstanding = max(0, round((float) $note->grand_total - (float) $paidRow, 2));
+                        $paidRow = $this->getSettledAmountForReference(null, 'Debit Note', (int) $note->id);
+                        $entryOutstanding = max(0, round((float) $note->grand_total - $paidRow, 2));
                         $entryNo = $note->debit_note_no;
                     }
                 } elseif ($request->reference_document == 'credit-note') {
                     $note = CreditNote::find($refId);
                     if ($note) {
-                        $paidRow = Payment::where('payment_type', $request->payment_type)
-                            ->where('reference_type', 'Credit Note')
-                            ->where('reference_id', $note->id)
-                            ->whereNull('deleted_at')
-                            ->selectRaw('COALESCE(SUM(amount + COALESCE(discount, 0) + COALESCE(other_deduction, 0)), 0) as settled')
-                            ->value('settled');
-                        $entryOutstanding = max(0, round((float) $note->grand_total - (float) $paidRow, 2));
+                        $paidRow = $this->getSettledAmountForReference($request->payment_type, 'Credit Note', (int) $note->id);
+                        $entryOutstanding = max(0, round((float) $note->grand_total - $paidRow, 2));
                         $entryNo = $note->note_no;
                     }
                 }
@@ -259,9 +241,9 @@ class PaymentController extends Controller
                 $remAmt = $amountPaidTotal;
                 $remDisc = $discountTotal;
                 $remDed = $otherDeductionTotal;
-                $createdNos = [];
+                $allocations = [];
 
-                foreach ($targetEntries as $idx => $entry) {
+                foreach ($targetEntries as $entry) {
                     $cap = (count($targetEntries) === 1) ? $settlementTotal : $entry['outstanding'];
                     if ($cap <= 0 && count($targetEntries) > 1) {
                         continue;
@@ -283,56 +265,67 @@ class PaymentController extends Controller
                         continue;
                     }
 
-                    $paymentNo = 'PAY-' . date('Ymd') . '-' . strtoupper(uniqid());
-                    $createdNos[] = $paymentNo;
-
-                    $payment = new Payment();
-                    $payment->payment_no = $paymentNo;
-                    $payment->payment_type = $request->payment_type;
-                    $payment->customer_id = $request->payment_type === 'Customer Collection' ? $request->customer_id : null;
-                    $payment->supplier_id = $request->payment_type === 'Supplier Payment' ? $request->supplier_id : null;
-                    $payment->reference_type = $mappedRefType;
-                    $payment->reference_id = $entry['id'];
-                    $payment->reference_no = $entry['no'];
-                    $payment->payment_mode = $request->payment_mode;
-                    $payment->amount = $takeAmt;
-                    $payment->discount = $takeDisc;
-                    $payment->other_deduction = $takeDed;
-                    $payment->payment_date = date('Y-m-d', strtotime($request->payment_date));
-                    $payment->transaction_no = $request->transaction_no;
-                    $payment->bank_name = $request->bank_name;
-                    $payment->cheque_no = $request->cheque_no;
-                    $payment->cheque_date = $request->cheque_date ? date('Y-m-d', strtotime($request->cheque_date)) : null;
-                    $payment->remarks = $request->remarks;
-                    $payment->attachment = $attachmentPath;
-                    $payment->created_by = auth()->id();
-                    $payment->save();
-
-                    if ($payment->reference_id) {
-                        if ($payment->reference_type == 'Purchase Invoice' && $payment->payment_type == 'Supplier Payment') {
-                            $invoice = PurchaseInvoice::find($payment->reference_id);
-                            if ($invoice) {
-                                $invoice->received_amount += $settledForThis;
-                                $invoice->due_amount = $invoice->grand_total - $invoice->received_amount;
-                                $invoice->invoice_status = ($invoice->due_amount <= 0) ? 'Paid' : 'Partially Paid';
-                                $invoice->save();
-                            }
-                        } elseif ($payment->reference_type == 'Sales Invoice' && $payment->payment_type == 'Customer Collection') {
-                            $invoice = SalesInvoice::find($payment->reference_id);
-                            if ($invoice) {
-                                $invoice->received_amount += $settledForThis;
-                                $invoice->due_amount = $invoice->grand_total - $invoice->received_amount;
-                                $invoice->invoice_status = ($invoice->due_amount <= 0) ? 'Paid' : 'Partially Paid';
-                                $invoice->save();
-                            }
-                        }
-                    }
-
-                    addLog('create', 'Payment', 'payments', $payment->id, null, $payment->toArray());
+                    $allocations[] = [
+                        'id' => $entry['id'],
+                        'no' => $entry['no'],
+                        'amount' => $takeAmt,
+                        'discount' => $takeDisc,
+                        'other_deduction' => $takeDed,
+                        'settled' => $settledForThis,
+                    ];
                 }
 
+                $allRefNos = array_values(array_filter(array_column($allocations, 'no')));
+                if (empty($allRefNos)) {
+                    $allRefNos = array_values(array_filter(array_column($targetEntries, 'no')));
+                }
+
+                $paymentNo = 'PAY-' . date('Ymd') . '-' . strtoupper(uniqid());
+                $payment = new Payment();
+                $payment->payment_no = $paymentNo;
+                $payment->payment_type = $request->payment_type;
+                $payment->customer_id = $request->payment_type === 'Customer Collection' ? $request->customer_id : null;
+                $payment->supplier_id = $request->payment_type === 'Supplier Payment' ? $request->supplier_id : null;
+                $payment->reference_type = $mappedRefType;
+                $payment->reference_id = (count($allocations) === 1) ? $allocations[0]['id'] : null;
+                $payment->reference_no = !empty($allRefNos) ? implode(', ', $allRefNos) : null;
+                $payment->payment_mode = $request->payment_mode;
+                $payment->amount = $amountPaidTotal;
+                $payment->discount = $discountTotal;
+                $payment->other_deduction = $otherDeductionTotal;
+                $payment->payment_date = date('Y-m-d', strtotime($request->payment_date));
+                $payment->transaction_no = $request->transaction_no;
+                $payment->bank_name = $request->bank_name;
+                $payment->cheque_no = $request->cheque_no;
+                $payment->cheque_date = $request->cheque_date ? date('Y-m-d', strtotime($request->cheque_date)) : null;
+                $payment->remarks = $request->remarks;
+                $payment->attachment = $attachmentPath;
+                $payment->created_by = auth()->id();
+                $payment->save();
+
+                foreach ($allocations as $alloc) {
+                    PaymentReference::create([
+                        'payment_id' => $payment->id,
+                        'reference_type' => $mappedRefType,
+                        'reference_id' => $alloc['id'],
+                        'reference_no' => $alloc['no'],
+                        'amount' => $alloc['amount'],
+                        'discount' => $alloc['discount'],
+                        'other_deduction' => $alloc['other_deduction'],
+                    ]);
+
+                    $this->applyInvoiceSettlement(
+                        $mappedRefType,
+                        $request->payment_type,
+                        $alloc['id'],
+                        $alloc['settled']
+                    );
+                }
+
+                addLog('create', 'Payment', 'payments', $payment->id, null, $payment->toArray());
+
                 DB::commit();
-                return redirect('payments')->with('success', 'Payment recorded successfully. Reference No: ' . implode(', ', $createdNos));
+                return redirect('payments')->with('success', 'Payment recorded successfully. Voucher No: ' . $paymentNo);
             }
             catch (\Exception $e) {
                 DB::rollBack();
@@ -350,7 +343,7 @@ class PaymentController extends Controller
         if (auth()->id() != 1 && !auth()->user()->can('view_details manage-payments')) {
             return unauthorizedRedirect();
         }
-        $payment = $id ?Payment::findOrFail($id) : null;
+        $payment = $id ? Payment::with(['references', 'customer', 'supplier'])->findOrFail($id) : null;
         return view('payments/view_details', compact('payment'));
     }
 
@@ -481,12 +474,7 @@ class PaymentController extends Controller
                         $details['commission_amount'] = $details['total'];
                     }
                     else {
-                        $rowPaid = (float) Payment::where('payment_type', 'Supplier Payment')
-                            ->where('reference_type', 'Purchase Invoice')
-                            ->where('reference_id', $id)
-                            ->whereNull('deleted_at')
-                            ->selectRaw('COALESCE(SUM(amount + COALESCE(discount, 0) + COALESCE(other_deduction, 0)), 0) as settled')
-                            ->value('settled');
+                        $rowPaid = $this->getSettledAmountForReference('Supplier Payment', 'Purchase Invoice', (int) $id);
                         $details['total'] += (float) $invoice->grand_total;
                         $details['paid'] += $rowPaid;
                         $details['outstanding'] += ((float) $invoice->grand_total - $rowPaid);
@@ -508,12 +496,7 @@ class PaymentController extends Controller
                         $details['commission_amount'] = $details['total'];
                     }
                     else {
-                        $rowPaid = (float) Payment::where('payment_type', 'Customer Collection')
-                            ->where('reference_type', 'Sales Invoice')
-                            ->where('reference_id', $id)
-                            ->whereNull('deleted_at')
-                            ->selectRaw('COALESCE(SUM(amount + COALESCE(discount, 0) + COALESCE(other_deduction, 0)), 0) as settled')
-                            ->value('settled');
+                        $rowPaid = $this->getSettledAmountForReference('Customer Collection', 'Sales Invoice', (int) $id);
                         $details['total'] += (float) $invoice->grand_total;
                         $details['paid'] += $rowPaid;
                         $details['outstanding'] += ((float) $invoice->grand_total - $rowPaid);
@@ -523,11 +506,7 @@ class PaymentController extends Controller
             elseif ($docType == 'debit-note') {
                 $note = DebitNote::find($id);
                 if ($note) {
-                    $rowPaid = (float) Payment::where('reference_type', 'Debit Note')
-                        ->where('reference_id', $id)
-                        ->whereNull('deleted_at')
-                        ->selectRaw('COALESCE(SUM(amount + COALESCE(discount, 0) + COALESCE(other_deduction, 0)), 0) as settled')
-                        ->value('settled');
+                    $rowPaid = $this->getSettledAmountForReference(null, 'Debit Note', (int) $id);
                     $details['total'] += (float) $note->grand_total;
                     $details['paid'] += $rowPaid;
                     $details['outstanding'] += ((float) $note->grand_total - $rowPaid);
@@ -536,12 +515,7 @@ class PaymentController extends Controller
             elseif ($docType == 'credit-note') {
                 $note = CreditNote::find($id);
                 if ($note) {
-                    $rowPaid = (float) Payment::where('payment_type', 'Customer Collection')
-                        ->where('reference_type', 'Credit Note')
-                        ->where('reference_id', $id)
-                        ->whereNull('deleted_at')
-                        ->selectRaw('COALESCE(SUM(amount + COALESCE(discount, 0) + COALESCE(other_deduction, 0)), 0) as settled')
-                        ->value('settled');
+                    $rowPaid = $this->getSettledAmountForReference('Customer Collection', 'Credit Note', (int) $id);
                     $details['total'] += (float) $note->grand_total;
                     $details['paid'] += $rowPaid;
                     $details['outstanding'] += ((float) $note->grand_total - $rowPaid);
@@ -560,40 +534,26 @@ class PaymentController extends Controller
 
         try {
             DB::beginTransaction();
-            $payment = Payment::findOrFail($id);
+            $payment = Payment::with('references')->findOrFail($id);
 
-            if ($payment->reference_id) {
+            if ($payment->references->isNotEmpty()) {
+                foreach ($payment->references as $ref) {
+                    $refSettled = (float) $ref->amount + (float) ($ref->discount ?? 0) + (float) ($ref->other_deduction ?? 0);
+                    $this->applyInvoiceSettlement(
+                        (string) $ref->reference_type,
+                        (string) $payment->payment_type,
+                        $ref->reference_id ? (int) $ref->reference_id : null,
+                        -$refSettled
+                    );
+                }
+            } elseif ($payment->reference_id) {
                 $totalSettled = (float) $payment->amount + (float) ($payment->discount ?? 0) + (float) ($payment->other_deduction ?? 0);
-                if ($payment->reference_type == 'Purchase Invoice' && $payment->payment_type == 'Supplier Payment') {
-                    $invoice = PurchaseInvoice::find($payment->reference_id);
-                    if ($invoice) {
-                        $invoice->received_amount -= $totalSettled;
-                        $invoice->due_amount = $invoice->grand_total - $invoice->received_amount;
-
-                        if ($invoice->received_amount <= 0) {
-                            $invoice->invoice_status = 'Unpaid/Credit';
-                        }
-                        elseif ($invoice->due_amount > 0) {
-                            $invoice->invoice_status = 'Partially Paid';
-                        }
-                        $invoice->save();
-                    }
-                }
-                elseif ($payment->reference_type == 'Sales Invoice' && $payment->payment_type == 'Customer Collection') {
-                    $invoice = SalesInvoice::find($payment->reference_id);
-                    if ($invoice) {
-                        $invoice->received_amount -= $totalSettled;
-                        $invoice->due_amount = $invoice->grand_total - $invoice->received_amount;
-
-                        if ($invoice->received_amount <= 0) {
-                            $invoice->invoice_status = 'Unpaid/Credit';
-                        }
-                        elseif ($invoice->due_amount > 0) {
-                            $invoice->invoice_status = 'Partially Paid';
-                        }
-                        $invoice->save();
-                    }
-                }
+                $this->applyInvoiceSettlement(
+                    (string) $payment->reference_type,
+                    (string) $payment->payment_type,
+                    (int) $payment->reference_id,
+                    -$totalSettled
+                );
             }
 
             $oldData = $payment->toArray();
@@ -615,7 +575,7 @@ class PaymentController extends Controller
         if (auth()->id() != 1 && !auth()->user()->can('view_details manage-payments')) {
             return unauthorizedRedirect();
         }
-        $payment = Payment::findOrFail($id);
+        $payment = Payment::with(['references', 'customer', 'supplier'])->findOrFail($id);
         $setting = Setting::first();
         $totalInWords = numberToWords($payment->amount);
         $is_print = true;
@@ -628,12 +588,99 @@ class PaymentController extends Controller
         if (auth()->id() != 1 && !auth()->user()->can('view_details manage-payments')) {
             return unauthorizedRedirect();
         }
-        $payment = Payment::findOrFail($id);
+        $payment = Payment::with(['references', 'customer', 'supplier'])->findOrFail($id);
         $setting = Setting::first();
         $totalInWords = numberToWords($payment->amount);
 
         $pdf = Pdf::loadView('payments.payment_pdf', compact('payment', 'setting', 'totalInWords'));
         return $pdf->stream('payment_' . $payment->payment_no . '.pdf');
+    }
+
+    private function formatDataTableReference(Payment $payment): string
+    {
+        $raw = trim((string) ($payment->reference_no ?? ''));
+        if ($raw === '') {
+            return e((string) ($payment->reference_type ?? '-'));
+        }
+
+        $parts = array_values(array_filter(array_map('trim', explode(',', $raw)), fn ($v) => $v !== ''));
+        if (count($parts) <= 2) {
+            return e(implode(', ', $parts));
+        }
+
+        $firstTwo = e(implode(', ', array_slice($parts, 0, 2)));
+        $remaining = e(', ' . implode(', ', array_slice($parts, 2)));
+        $moreCount = count($parts) - 2;
+
+        return '<span class="ref-summary">' . $firstTwo . '</span>'
+            . '<span class="extra-refs d-none">' . $remaining . '</span>'
+            . ' <a href="javascript:void(0);" class="text-primary fw-semibold small text-nowrap d-inline-block toggle-refs-btn" data-more="' . $moreCount . '">See more (+' . $moreCount . ')</a>';
+    }
+
+    private function getSettledAmountForReference(?string $paymentType, string $referenceType, int $referenceId): float
+    {
+        $childQuery = DB::table('payment_references as pr')
+            ->join('payments as p', 'pr.payment_id', '=', 'p.id')
+            ->where('pr.reference_type', $referenceType)
+            ->where('pr.reference_id', $referenceId)
+            ->whereNull('p.deleted_at');
+
+        if ($paymentType !== null) {
+            $childQuery->where('p.payment_type', $paymentType);
+        }
+
+        $childSum = (float) $childQuery
+            ->selectRaw('COALESCE(SUM(pr.amount + COALESCE(pr.discount, 0) + COALESCE(pr.other_deduction, 0)), 0) as settled')
+            ->value('settled');
+
+        $legacyQuery = Payment::where('reference_type', $referenceType)
+            ->where('reference_id', $referenceId)
+            ->whereNull('deleted_at')
+            ->whereNotExists(function ($q) {
+                $q->select(DB::raw(1))
+                    ->from('payment_references as pr')
+                    ->whereColumn('pr.payment_id', 'payments.id');
+            });
+
+        if ($paymentType !== null) {
+            $legacyQuery->where('payment_type', $paymentType);
+        }
+
+        $legacySum = (float) $legacyQuery
+            ->selectRaw('COALESCE(SUM(amount + COALESCE(discount, 0) + COALESCE(other_deduction, 0)), 0) as settled')
+            ->value('settled');
+
+        return $childSum + $legacySum;
+    }
+
+    private function applyInvoiceSettlement(string $referenceType, string $paymentType, ?int $referenceId, float $delta): void
+    {
+        if (!$referenceId || abs($delta) < 0.0001) {
+            return;
+        }
+
+        $invoice = null;
+        if ($referenceType === 'Purchase Invoice' && $paymentType === 'Supplier Payment') {
+            $invoice = PurchaseInvoice::find($referenceId);
+        } elseif ($referenceType === 'Sales Invoice' && $paymentType === 'Customer Collection') {
+            $invoice = SalesInvoice::find($referenceId);
+        }
+
+        if (!$invoice) {
+            return;
+        }
+
+        $invoice->received_amount = max(0, (float) $invoice->received_amount + $delta);
+        $invoice->due_amount = (float) $invoice->grand_total - (float) $invoice->received_amount;
+
+        if ($invoice->received_amount <= 0) {
+            $invoice->invoice_status = 'Unpaid/Credit';
+        } elseif ($invoice->due_amount <= 0) {
+            $invoice->invoice_status = 'Paid';
+        } else {
+            $invoice->invoice_status = 'Partially Paid';
+        }
+        $invoice->save();
     }
 
     private function mapDocType($type)
