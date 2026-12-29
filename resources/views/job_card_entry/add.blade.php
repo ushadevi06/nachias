@@ -634,8 +634,8 @@
                                             <th>Rate *</th>
                                             <th>Issue Date *</th>
                                             <th>Deadline Date *</th>
-                                            <th>Inward Date</th>
-                                            <th>Outward Date</th>
+                                            <th class="d-none">Inward Date</th>
+                                            <th class="d-none">Outward Date</th>
                                             <th>Remarks</th>
                                             <th>Action</th>
                                         </tr>
@@ -706,11 +706,11 @@
                                                         <input type="text" name="production_stages[{{ $index }}][deadline_date]" class="form-control {{ $hasTask ? 'bg-light' : 'deadline-date' }}" value="{{ $deadlineDateVal }}" placeholder="Enter Deadline Date" {{ $hasTask ? 'readonly data-locked=true style=background-color:#e9ecef;cursor:not-allowed;pointer-events:none;font-size:12.5px;height:38px; tabindex=-1' : 'style=font-size:12.5px;height:38px;' }}>
                                                         @error('production_stages.' . $index . '.deadline_date') <span class="text-danger small">{{ $message }}</span> @enderror
                                                     </td>
-                                                    <td>
+                                                    <td class="d-none">
                                                         <input type="text" name="production_stages[{{ $index }}][inward_date]" class="form-control inward-date" value="{{ $inwardDateVal }}" placeholder="Enter Inward Date" style="font-size: 12.5px; height: 38px; min-width: 115px;">
                                                         @error('production_stages.' . $index . '.inward_date') <span class="text-danger small">{{ $message }}</span> @enderror
                                                     </td>
-                                                    <td>
+                                                    <td class="d-none">
                                                         <input type="text" name="production_stages[{{ $index }}][outward_date]" class="form-control outward-date" value="{{ $outwardDateVal }}" placeholder="Enter Outward Date" style="font-size: 12.5px; height: 38px; min-width: 115px;">
                                                         @error('production_stages.' . $index . '.outward_date') <span class="text-danger small">{{ $message }}</span> @enderror
                                                     </td>
@@ -782,11 +782,11 @@
                                                     <input type="text" name="production_stages[0][deadline_date]" class="form-control deadline-date" value="" placeholder="Enter Deadline Date">
                                                     @error('production_stages.0.deadline_date') <span class="text-danger small">{{ $message }}</span> @enderror
                                                 </td>
-                                                <td>
+                                                <td class="d-none">
                                                     <input type="text" name="production_stages[0][inward_date]" class="form-control inward-date" value="" placeholder="Enter Inward Date" style="min-width: 115px;">
                                                     @error('production_stages.0.inward_date') <span class="text-danger small">{{ $message }}</span> @enderror
                                                 </td>
-                                                <td>
+                                                <td class="d-none">
                                                     <input type="text" name="production_stages[0][outward_date]" class="form-control outward-date" value="" placeholder="Enter Outward Date" style="min-width: 115px;">
                                                     @error('production_stages.0.outward_date') <span class="text-danger small">{{ $message }}</span> @enderror
                                                 </td>
@@ -3084,7 +3084,6 @@
             if ($row.closest('table').is('#article-qty-matrix')) {
                 window._isMatrixManuallyEdited = true;
                 calculateMatrixTotals();
-                syncMasterFromMatrix();
             }
         });
 
@@ -3252,38 +3251,6 @@
                 $('#total_qty_hs').val(totalHS > 0 ? Math.round(totalHS) : '');
                 $('.total-summary-fs').text(totalFS > 0 ? Math.round(totalFS) : '0');
                 $('.total-summary-hs').text(totalHS > 0 ? Math.round(totalHS) : '0');
-
-                // Sync top summary table (.qty-direct-input) and hidden matrix items with column sums
-                if (!isEditMode && !window._isEditingMasterQty) {
-                    for (const col in cat1ColSums) {
-                        const parts = col.split('-');
-                        if (parts.length >= 2) {
-                            const type = parts[0];
-                            const size = parts[1];
-                            const sumVal = cat1ColSums[col] || 0;
-                            const $master = $(`.qty-direct-input[data-type="${type}"][data-size="${size}"]`);
-                            if ($master.length) {
-                                $master.val(sumVal > 0 ? (sumVal % 1 === 0 ? sumVal : sumVal.toFixed(2)) : '');
-                            }
-                        }
-                    }
-
-                    $('#hidden-matrix-items-container').remove();
-                    if (currentSizes && currentSizes.length > 0) {
-                        let hiddenInputsHtml = `<div id="hidden-matrix-items-container" style="display:none;">`;
-                        currentSizes.forEach((size, idx) => {
-                            let totalFs = cat1ColSums[`fs-${size}`] || 0;
-                            let totalHs = cat1ColSums[`hs-${size}`] || 0;
-                            let ratioVal = currentRatios[idx] || '';
-                            hiddenInputsHtml += `<input type="hidden" name="matrix_items[${idx}][size]" value="${size}">`;
-                            hiddenInputsHtml += `<input type="hidden" name="matrix_items[${idx}][qty_fs]" value="${totalFs > 0 ? totalFs : ''}">`;
-                            hiddenInputsHtml += `<input type="hidden" name="matrix_items[${idx}][qty_hs]" value="${totalHs > 0 ? totalHs : ''}">`;
-                            hiddenInputsHtml += `<input type="hidden" name="matrix_items[${idx}][ratio]" value="${ratioVal}">`;
-                        });
-                        hiddenInputsHtml += `</div>`;
-                        $('#cutting-size-table').after(hiddenInputsHtml);
-                    }
-                }
 
                 $('.requirement-display').each(function() {
                     const art = $(this).data('art');
@@ -4839,10 +4806,10 @@
                 <td>
                     <input type="text" name="production_stages[${stageRowIndex}][deadline_date]" class="form-control deadline-date" value="" placeholder="Enter Deadline Date">
                 </td>
-                <td>
+                <td class="d-none">
                     <input type="text" name="production_stages[${stageRowIndex}][inward_date]" class="form-control inward-date" value="" placeholder="Enter Inward Date" style="min-width: 115px;">
                 </td>
-                <td>
+                <td class="d-none">
                     <input type="text" name="production_stages[${stageRowIndex}][outward_date]" class="form-control outward-date" value="" placeholder="Enter Outward Date" style="min-width: 115px;">
                 </td>
                 <td>

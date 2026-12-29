@@ -236,7 +236,24 @@ function initStageWipDataTable(services, stageId) {
         { data: 'date', className: 'text-center text-nowrap' },
         { data: 'cut_no', className: 'text-center' },
         { data: 'mtrs', className: 'text-center' },
-        { data: 'style', className: 'text-center' },
+        {
+            data: 'style',
+            className: 'text-center text-nowrap',
+            render: function(data, type, row) {
+                if (!data) return '-';
+                if (type !== 'display') {
+                    return data;
+                }
+                var parts = String(data).split(',').map(function(s) { return s.trim(); }).filter(Boolean);
+                if (parts.length <= 1) {
+                    return $('<span>').text(data).html();
+                }
+                var firstStyle = $('<span>').text(parts[0]).html();
+                var restCount = parts.length - 1;
+                var encodedParts = encodeURIComponent(JSON.stringify(parts));
+                return firstStyle + ' <button type="button" class="btn btn-xs btn-label-primary style-more-popover px-1 py-0 ms-1" data-all-styles="' + encodedParts + '" style="font-size: 0.72rem; line-height: 1.4;">+' + restCount + '</button>';
+            }
+        },
         { data: 'fs_qty', className: 'text-center' },
         { data: 'hs_qty', className: 'text-center' },
         { data: 'total_cutting_qty', className: 'text-center text-primary fw-bold' },
@@ -291,6 +308,9 @@ function initStageWipDataTable(services, stageId) {
                             return (typeof data === 'string') ? data.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim() : data;
                         },
                         body: function (data, row, column, node) {
+                            if (typeof data === 'string' && data.indexOf('ri-check-line') !== -1) {
+                                return '✔';
+                            }
                             return (typeof data === 'string') ? data.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim() : data;
                         },
                         footer: function (data, row, column, node) {
@@ -421,6 +441,9 @@ function initStageWipDataTable(services, stageId) {
                             return (typeof data === 'string') ? data.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim() : data;
                         },
                         body: function (data, row, column, node) {
+                            if (typeof data === 'string' && data.indexOf('ri-check-line') !== -1) {
+                                return 'FINISH';
+                            }
                             return (typeof data === 'string') ? data.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim() : data;
                         },
                         footer: function (data, row, column, node) {
@@ -493,11 +516,26 @@ function initStageWipDataTable(services, stageId) {
                     });
                 },
                 action: function(e, dt, button, config) {
-                    if (typeof window.serverSideExportAction === 'function') {
-                        window.serverSideExportAction.call(this, e, dt, button, config);
-                    } else {
-                        $.fn.dataTable.ext.buttons.pdfHtml5.action.call(this, e, dt, button, config);
+                    var visibleSvcIds = [];
+                    var $toggles = $('.service-col-toggle');
+                    if ($toggles.length > 0) {
+                        $toggles.filter(':checked').each(function() {
+                            var svcName = $(this).data('svc-name') || '';
+                            if (svcName.indexOf('svc_') === 0) {
+                                visibleSvcIds.push(svcName.replace('svc_', ''));
+                            }
+                        });
                     }
+                    var params = $.param({
+                        operation_stage_id: $('#stage_wip_stage_select').val() || stageId,
+                        from_date: $('.start_date').val() || '',
+                        to_date: $('.end_date').val() || '',
+                        brand_id: $('select[name="brand_id"]').val() || '',
+                        unit_id: $('#unit_id_filter').val() || '',
+                        search: dt.search() || '',
+                        visible_services: $toggles.length > 0 ? (visibleSvcIds.length ? visibleSvcIds.join(',') : 'none') : ''
+                    });
+                    window.location.href = "{{ url('production_reports/export/stage-wise-wip/pdf') }}?" + params;
                 }
             },
             {
@@ -562,6 +600,25 @@ function initStageWipDataTable(services, stageId) {
                     buildStageWipMatrix(json.meta.abstract_matrix);
                 }
                 updateStageWipFooters(json.meta.totals, services);
+            }
+            if (window.bootstrap && bootstrap.Popover) {
+                $('#stageWiseWipTable .style-more-popover').each(function() {
+                    var encoded = $(this).attr('data-all-styles') || '';
+                    var styleList = [];
+                    try {
+                        styleList = JSON.parse(decodeURIComponent(encoded));
+                    } catch (e) {}
+                    var htmlContent = styleList.map(function(s) {
+                        return '<span class="badge bg-label-primary me-1 mb-1">' + $('<span>').text(s).html() + '</span>';
+                    }).join('');
+                    bootstrap.Popover.getOrCreateInstance(this, {
+                        html: true,
+                        trigger: 'focus',
+                        placement: 'top',
+                        title: 'All Styles',
+                        content: htmlContent
+                    });
+                });
             }
             if (typeof window.showReportLoading === 'function') {
                 window.showReportLoading(false);

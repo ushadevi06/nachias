@@ -1,5 +1,5 @@
 @php
-    $totalCols = 1 + count($cuttingEmployees) + 1 + 3 + count($cuttingPlants) + 1 + 3;
+    $totalCols = 1 + count($cuttingEmployees) + 1 + 4 + count($cuttingPlants) + 1 + 3;
 @endphp
 <table>
     <thead>
@@ -16,6 +16,7 @@
             <th rowspan="2" style="font-weight: bold; text-align: center; vertical-align: middle; border: 1px solid #000000; background-color: #fff2cc;">CUTTING BUNDLEING QTY</th>
             <th rowspan="2" style="font-weight: bold; text-align: center; vertical-align: middle; border: 1px solid #000000; background-color: #fff2cc;">FUSING QTY</th>
             <th rowspan="2" style="font-weight: bold; text-align: center; vertical-align: middle; border: 1px solid #000000; background-color: #fff2cc;">LOGO QTY</th>
+            <th rowspan="2" style="font-weight: bold; text-align: center; vertical-align: middle; border: 1px solid #000000; background-color: #fff2cc;">STORE STOCK</th>
             <th colspan="{{ count($cuttingPlants) + 1 }}" style="font-weight: bold; text-align: center; vertical-align: middle; border: 1px solid #000000; background-color: #ffc000;">CUTTING ISSUE</th>
             <th rowspan="2" style="font-weight: bold; text-align: center; vertical-align: middle; border: 1px solid #000000; background-color: #fce4d6;">EFFICIENCY</th>
             <th rowspan="2" style="font-weight: bold; text-align: center; vertical-align: middle; border: 1px solid #000000; background-color: #fce4d6;">1hr OT</th>
@@ -60,6 +61,9 @@
                 <td style="text-align: center; vertical-align: middle; border: 1px solid #000000;">
                     {{ $row['logo_qty'] ?? '-' }}
                 </td>
+                <td style="text-align: center; vertical-align: middle; border: 1px solid #000000;">
+                    {{ $row['store_stock'] ?? '-' }}
+                </td>
                 @foreach($cuttingPlants as $plant)
                     <td style="text-align: center; vertical-align: middle; border: 1px solid #000000;">
                         {{ $row['plant_' . $plant->id] ?? '-' }}
@@ -100,6 +104,9 @@
             <td style="font-weight: bold; text-align: center; vertical-align: middle; border: 1px solid #000000; background-color: #fef08a;">
                 {{ $totalRow['logo_qty'] ?? '-' }}
             </td>
+            <td style="font-weight: bold; text-align: center; vertical-align: middle; border: 1px solid #000000; background-color: #fef08a;">
+                {{ $totalRow['store_stock'] ?? '-' }}
+            </td>
             @foreach($cuttingPlants as $plant)
                 <td style="font-weight: bold; text-align: center; vertical-align: middle; border: 1px solid #000000; background-color: #fef08a;">
                     {{ $totalRow['plant_' . $plant->id] ?? '-' }}
@@ -138,6 +145,9 @@
             </td>
             <td style="font-weight: bold; text-align: center; vertical-align: middle; border: 1px solid #000000; background-color: #e2e8f0;">
                 {{ $avgRow['logo_qty'] ?? '-' }}
+            </td>
+            <td style="font-weight: bold; text-align: center; vertical-align: middle; border: 1px solid #000000; background-color: #e2e8f0;">
+                {{ $avgRow['store_stock'] ?? '-' }}
             </td>
             @foreach($cuttingPlants as $plant)
                 <td style="font-weight: bold; text-align: center; vertical-align: middle; border: 1px solid #000000; background-color: #e2e8f0;">

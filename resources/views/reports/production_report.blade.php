@@ -39,6 +39,7 @@
                             <option value="casino-cutting-wip">🏭 Casino Cutting WIP Report</option>
                             <option value="stage-wise-wip">🔄 Stage wise WIP Report</option>
                             <option value="production-planning">📋 Production Planning Report</option>
+                            <option value="employee-service-matrix">📊 Employee Service Report</option>
                             <option value="department-efficiency">📈 Department Wise Efficiency Report</option>
                             <option value="employee-efficiency">👥 Employee Wise Efficiency Report</option>
                             <option value="performance-report">🎯 Performance Individual</option>
@@ -211,6 +212,39 @@
                             <h5 class="mb-0 fw-bold text-dark text-uppercase" id="cuttingReportHeaderTitle" style="letter-spacing: 0.8px;">HO CUTTING SECTION AVERAGE REPORT</h5>
                         </div>
 
+                        @if(count($cuttingPlants) > 0)
+                        <!-- Cutting Issue Unit Column Toggle Toolbar -->
+                        <div id="cuttingIssueUnitFilterBox" class="p-2 mb-3 rounded-2 border bg-light">
+                            <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2 pb-1 border-bottom">
+                                <span class="small fw-bold text-dark text-uppercase" style="font-size: 0.78rem;">
+                                    <i class="ri ri-checkbox-multiple-line me-1 text-primary"></i> Show / Hide Cutting Issue Unit:
+                                </span>
+                                <div class="d-flex align-items-center gap-1">
+                                    <button type="button" class="btn btn-xs btn-outline-primary py-0 px-2 rounded-pill" id="btnSelectAllCuttingUnits" style="font-size: 0.72rem;">
+                                        <i class="ri ri-checkbox-line me-1"></i> Select All
+                                    </button>
+                                    <button type="button" class="btn btn-xs btn-outline-secondary py-0 px-2 rounded-pill" id="btnDeselectAllCuttingUnits" style="font-size: 0.72rem;">
+                                        <i class="ri ri-checkbox-blank-line me-1"></i> Deselect All
+                                    </button>
+                                </div>
+                            </div>
+                            <div class="d-flex flex-wrap gap-2 align-items-center" id="cuttingIssueUnitCheckboxes">
+                                @foreach($cuttingPlants as $plant)
+                                    <div class="form-check form-check-inline me-2 mb-1" style="font-size: 0.8rem;">
+                                        <input class="form-check-input cutting-issue-unit-toggle" type="checkbox"
+                                            id="chk_cutting_plant_{{ $plant->id }}"
+                                            data-plant-id="{{ $plant->id }}"
+                                            data-plant-col="plant_{{ $plant->id }}"
+                                            checked>
+                                        <label class="form-check-label fw-semibold text-dark cursor-pointer"
+                                            for="chk_cutting_plant_{{ $plant->id }}"
+                                            title="{{ $plant->name }}">{{ strtoupper($plant->code ?: $plant->name) }}</label>
+                                    </div>
+                                @endforeach
+                            </div>
+                        </div>
+                        @endif
+
                         <!-- Main Cutting Table -->
                         <div class="card-datatable table-responsive">
                             <table class="datatables-products table table-bordered table-hover align-middle text-nowrap"
@@ -222,7 +256,8 @@
                                         <th rowspan="2" class="align-middle fw-bold text-dark border text-wrap" style="background-color: #fff2cc; min-width: 90px;">CUTTING BUNDLEING QTY</th>
                                         <th rowspan="2" class="align-middle fw-bold text-dark border text-wrap" style="background-color: #fff2cc; min-width: 75px;">FUSING QTY</th>
                                         <th rowspan="2" class="align-middle fw-bold text-dark border text-wrap" style="background-color: #fff2cc; min-width: 70px;">LOGO QTY</th>
-                                        <th colspan="{{ count($cuttingPlants) + 1 }}" class="fw-bold text-dark border" style="background-color: #ffc000;">CUTTING ISSUE</th>
+                                        <th rowspan="2" class="align-middle fw-bold text-dark border text-wrap" style="background-color: #fff2cc; min-width: 80px;">STORE STOCK</th>
+                                        <th colspan="{{ count($cuttingPlants) + 1 }}" id="cuttingIssueGroupTh" class="fw-bold text-dark border" style="background-color: #ffc000;">CUTTING ISSUE</th>
                                         <th rowspan="2" class="align-middle fw-bold text-dark border" style="background-color: #fce4d6; min-width: 85px;">EFFICIENCY</th>
                                         <th rowspan="2" class="align-middle fw-bold text-dark border" style="background-color: #fce4d6; min-width: 65px;">1hr OT</th>
                                         <th rowspan="2" class="align-middle fw-bold text-dark border text-wrap" style="background-color: #fce4d6; min-width: 80px;">TARGET PER DAY</th>
@@ -254,6 +289,7 @@
                                         <th class="text-center" id="foot_bundleing">-</th>
                                         <th class="text-center" id="foot_fusing">-</th>
                                         <th class="text-center" id="foot_logo">-</th>
+                                        <th class="text-center" id="foot_store_stock">-</th>
                                         @foreach($cuttingPlants as $plant)
                                             <th class="text-center" id="foot_plant_{{ $plant->id }}">-</th>
                                         @endforeach
@@ -273,6 +309,7 @@
                                         <th class="text-center" id="avg_bundleing">-</th>
                                         <th class="text-center" id="avg_fusing">-</th>
                                         <th class="text-center" id="avg_logo">-</th>
+                                        <th class="text-center" id="avg_store_stock">-</th>
                                         @foreach($cuttingPlants as $plant)
                                             <th class="text-center" id="avg_plant_{{ $plant->id }}">-</th>
                                         @endforeach
@@ -525,11 +562,17 @@
                                         <tr>
                                             <th>Operation / Department</th>
                                             <th class="text-center">Target</th>
+                                            <th class="text-center">Cost</th>
+                                            <th class="text-center">Working Days</th>
+                                            <th class="text-center">Target Total</th>
                                             <th class="text-center">Plan</th>
                                             <th class="text-center">Actual</th>
                                             <th class="text-center">Pending</th>
                                             <th class="text-center">Efficiency</th>
-                                            <th class="text-center">Working Hours</th>
+                                            <th class="text-center">Per Day</th>
+                                            <th class="text-center">Actual Cost</th>
+                                            <th class="text-center">Diff</th>
+                                            <th class="text-center">Loss / Profit</th>
                                             <th class="text-center no-export">Delay Breakdown & Tasks</th>
                                         </tr>
                                     </thead>
@@ -538,11 +581,18 @@
                                         <tr>
                                             <th class="text-end text-uppercase">Total:</th>
                                             <th class="text-center text-dark" id="dept_foot_target">-</th>
+                                            <th class="text-center text-dark" id="dept_foot_cost">-</th>
+                                            <th class="text-center text-dark" id="dept_foot_working_days">-</th>
+                                            <th class="text-center text-dark" id="dept_foot_target_total">-</th>
                                             <th class="text-center text-primary" id="dept_foot_plan">0 Pcs</th>
                                             <th class="text-center text-success" id="dept_foot_actual">0 Pcs</th>
                                             <th class="text-center text-danger" id="dept_foot_pending">0 Pcs</th>
                                             <th class="text-center text-info" id="dept_foot_efficiency">0%</th>
-                                            <th colspan="2"></th>
+                                            <th class="text-center">-</th>
+                                            <th class="text-center text-dark" id="dept_foot_actual_cost">-</th>
+                                            <th class="text-center" id="dept_foot_diff">-</th>
+                                            <th class="text-center" id="dept_foot_loss_profit">-</th>
+                                            <th></th>
                                         </tr>
                                     </tfoot>
                                 </table>
@@ -912,6 +962,11 @@
                         @include('reports.production_report.production_planning')
                     </div>
 
+                    <!-- Employee Service Matrix Report -->
+                    <div class="tab-pane fade" id="employee-service-matrix" role="tabpanel">
+                        @include('reports.production_report.employee_service_matrix')
+                    </div>
+
                     <!-- Final Finishing Average Report -->
                     <div class="tab-pane fade" id="final-finishing-average" role="tabpanel">
                         @include('reports.production_report.final_finishing_average')
@@ -1074,6 +1129,7 @@
                         { data: 'cutting_bundleing_qty', name: 'cutting_bundleing_qty', className: 'text-center' },
                         { data: 'fusing_qty', name: 'fusing_qty', className: 'text-center' },
                         { data: 'logo_qty', name: 'logo_qty', className: 'text-center' },
+                        { data: 'store_stock', name: 'store_stock', className: 'text-center' },
                         @foreach($cuttingPlants as $plant)
                             { data: 'plant_{{ $plant->id }}', name: 'plant_{{ $plant->id }}', className: 'text-center' },
                         @endforeach
@@ -1165,11 +1221,17 @@
                     columns: [
                         { data: 'operation', name: 'operation' },
                         { data: 'target', name: 'target', className: 'text-center' },
+                        { data: 'cost', name: 'cost', className: 'text-center' },
+                        { data: 'working_days', name: 'working_days', className: 'text-center' },
+                        { data: 'target_total', name: 'target_total', className: 'text-center' },
                         { data: 'plan', name: 'plan', className: 'text-center' },
                         { data: 'actual', name: 'actual', className: 'text-center' },
                         { data: 'pending', name: 'pending', className: 'text-center' },
                         { data: 'efficiency', name: 'efficiency', className: 'text-center' },
-                        { data: 'working_hours', name: 'working_hours', className: 'text-center' },
+                        { data: 'per_day', name: 'per_day', className: 'text-center' },
+                        { data: 'actual_cost', name: 'actual_cost', className: 'text-center' },
+                        { data: 'diff', name: 'diff', className: 'text-center' },
+                        { data: 'loss_profit', name: 'loss_profit', className: 'text-center' },
                         { data: 'delay_details', name: 'delay_details', className: 'text-center no-export', orderable: false, searchable: false }
                     ]
                 },
@@ -1301,6 +1363,13 @@
                     }
                     return;
                 }
+                if (tabPaneId === 'employee-service-matrix') {
+                    showReportLoading(true);
+                    if (typeof window.initEmployeeServiceMatrixTable === 'function') {
+                        window.initEmployeeServiceMatrixTable();
+                    }
+                    return;
+                }
                 if (tabPaneId === 'final-finishing-average') {
                     showReportLoading(true);
                     if (typeof window.initFinalFinishingAverageTable === 'function') {
@@ -1413,15 +1482,32 @@
                                 } else {
                                     $('#deptEffProgressBar').removeClass('bg-success bg-warning').addClass('bg-danger');
                                 }
-                                $('#deptSummaryTarget').text(json.meta.total_target || '-');
+                                $('#deptSummaryTarget').text(json.meta.total_target_total || json.meta.total_target || '-');
                                 $('#deptSummaryPlan').text(json.meta.total_plan || '0 Pcs');
                                 $('#deptSummaryActual').text(json.meta.total_actual || '0 Pcs');
 
                                 $('#dept_foot_target').text(json.meta.total_target || '-');
+                                $('#dept_foot_cost').text(json.meta.total_cost || '-');
+                                $('#dept_foot_working_days').text(json.meta.working_days || '-');
+                                $('#dept_foot_target_total').text(json.meta.total_target_total || '-');
                                 $('#dept_foot_plan').text(json.meta.total_plan || '0 Pcs');
                                 $('#dept_foot_actual').text(json.meta.total_actual || '0 Pcs');
                                 $('#dept_foot_pending').text(json.meta.total_pending || '0 Pcs');
                                 $('#dept_foot_efficiency').text(json.meta.overall_efficiency || '0%');
+                                $('#dept_foot_actual_cost').text(json.meta.total_actual_cost || '-');
+                                const totalDiffNum = parseFloat(String(json.meta.total_diff || '0').replace(/,/g, ''));
+                                $('#dept_foot_diff')
+                                    .removeClass('text-success text-danger')
+                                    .addClass(totalDiffNum >= 0 ? 'text-success' : 'text-danger')
+                                    .text(json.meta.total_diff || '-');
+                                const lpText = json.meta.total_loss_profit || '-';
+                                if (lpText === 'Profit') {
+                                    $('#dept_foot_loss_profit').html('<span class="badge bg-label-success rounded-pill px-2">Profit</span>');
+                                } else if (lpText === 'Loss') {
+                                    $('#dept_foot_loss_profit').html('<span class="badge bg-label-danger rounded-pill px-2">Loss</span>');
+                                } else {
+                                    $('#dept_foot_loss_profit').text('-');
+                                }
                             }
                         }
                         if (config.type === 'employee-efficiency') {
@@ -1481,6 +1567,7 @@
                                     $('#foot_bundleing').text(t.cutting_bundleing_qty || '-');
                                     $('#foot_fusing').text(t.fusing_qty || '-');
                                     $('#foot_logo').text(t.logo_qty || '-');
+                                    $('#foot_store_stock').text(t.store_stock || '-');
                                     @foreach($cuttingPlants as $plant)
                                         $('#foot_plant_{{ $plant->id }}').text(t['plant_{{ $plant->id }}'] || '-');
                                     @endforeach
@@ -1498,6 +1585,7 @@
                                     $('#avg_bundleing').text(a.cutting_bundleing_qty || '-');
                                     $('#avg_fusing').text(a.fusing_qty || '-');
                                     $('#avg_logo').text(a.logo_qty || '-');
+                                    $('#avg_store_stock').text(a.store_stock || '-');
                                     @foreach($cuttingPlants as $plant)
                                         $('#avg_plant_{{ $plant->id }}').text(a['plant_{{ $plant->id }}'] || '-');
                                     @endforeach
@@ -1525,6 +1613,7 @@
                                 $('#summaryDaysBackward').text(m.days_backward != null ? m.days_backward : '0');
                                 $('#summaryTargetPerDayToAchieve').text(m.target_per_day_to_achieve || '0');
                             }
+                            syncCuttingIssueUnitColumns(false);
                         }
                     },
                     columns: config.columns,
@@ -2844,6 +2933,14 @@
                     return;
                 }
 
+                if (activeTabId === 'employee-service-matrix') {
+                    if (typeof window.initEmployeeServiceMatrixTable === 'function') {
+                        showReportLoading(true);
+                        window.initEmployeeServiceMatrixTable();
+                    }
+                    return;
+                }
+
                 if (activeTabId === 'final-finishing-average') {
                     if (typeof window.initFinalFinishingAverageTable === 'function') {
                         showReportLoading(true);
@@ -2926,10 +3023,44 @@
                     }
                 }
                 if ($('#report_type_select').val() === 'production-planning') {
-                    if ($.fn.DataTable.isDataTable('#productionPlanningTable')) {
-                        $('#productionPlanningTable').DataTable().button('.buttons-excel').trigger();
-                        return;
-                    }
+                    setExportButtonLoading('excel', true);
+                    let stageId = $('#prod_planning_stage_select').val() || 1;
+                    let fromDate = $('.start_date').val() || '';
+                    let toDate = $('.end_date').val() || '';
+                    let brandId = $('select[name="brand_id"]').val() || '';
+                    let unitId = $('select[name="unit_id"]').val() || '';
+                    let searchVal = $('#ppRegisterSearch').val() || '';
+                    let exportUrl = "{{ url('production_reports/export/production-planning/excel') }}"
+                        + "?stage_id=" + encodeURIComponent(stageId)
+                        + "&from_date=" + encodeURIComponent(fromDate)
+                        + "&to_date=" + encodeURIComponent(toDate)
+                        + "&brand_id=" + encodeURIComponent(brandId)
+                        + "&unit_id=" + encodeURIComponent(unitId)
+                        + "&search=" + encodeURIComponent(searchVal);
+                    window.location.href = exportUrl;
+                    setTimeout(function () { setExportButtonLoading('excel', false); }, 2000);
+                    return;
+                }
+                if ($('#report_type_select').val() === 'employee-service-matrix') {
+                    setExportButtonLoading('excel', true);
+                    let stageId = $('#esm_stage_select').val() || '';
+                    let deptId = $('#esm_department_select').val() || '';
+                    let fromDate = $('.start_date').val() || '';
+                    let toDate = $('.end_date').val() || '';
+                    let brandId = $('select[name="brand_id"]').val() || '';
+                    let unitId = $('select[name="unit_id"]').val() || '';
+                    let searchVal = $('#esmSearch').val() || '';
+                    let exportUrl = "{{ url('production_reports/export/employee-service-matrix/excel') }}"
+                        + "?stage_id=" + encodeURIComponent(stageId)
+                        + "&department_id=" + encodeURIComponent(deptId)
+                        + "&from_date=" + encodeURIComponent(fromDate)
+                        + "&to_date=" + encodeURIComponent(toDate)
+                        + "&brand_id=" + encodeURIComponent(brandId)
+                        + "&unit_id=" + encodeURIComponent(unitId)
+                        + "&search=" + encodeURIComponent(searchVal);
+                    window.location.href = exportUrl;
+                    setTimeout(function () { setExportButtonLoading('excel', false); }, 2000);
+                    return;
                 }
                 if ($('#report_type_select').val() === 'final-finishing-average') {
                     if ($.fn.DataTable.isDataTable('#finalFinishingAverageTable')) {
@@ -2984,10 +3115,44 @@
                     }
                 }
                 if ($('#report_type_select').val() === 'production-planning') {
-                    if ($.fn.DataTable.isDataTable('#productionPlanningTable')) {
-                        $('#productionPlanningTable').DataTable().button('.buttons-pdf').trigger();
-                        return;
-                    }
+                    setExportButtonLoading('pdf', true);
+                    let stageId = $('#prod_planning_stage_select').val() || 1;
+                    let fromDate = $('.start_date').val() || '';
+                    let toDate = $('.end_date').val() || '';
+                    let brandId = $('select[name="brand_id"]').val() || '';
+                    let unitId = $('select[name="unit_id"]').val() || '';
+                    let searchVal = $('#ppRegisterSearch').val() || '';
+                    let exportUrl = "{{ url('production_reports/export/production-planning/pdf') }}"
+                        + "?stage_id=" + encodeURIComponent(stageId)
+                        + "&from_date=" + encodeURIComponent(fromDate)
+                        + "&to_date=" + encodeURIComponent(toDate)
+                        + "&brand_id=" + encodeURIComponent(brandId)
+                        + "&unit_id=" + encodeURIComponent(unitId)
+                        + "&search=" + encodeURIComponent(searchVal);
+                    window.open(exportUrl, '_blank');
+                    setTimeout(function () { setExportButtonLoading('pdf', false); }, 2000);
+                    return;
+                }
+                if ($('#report_type_select').val() === 'employee-service-matrix') {
+                    setExportButtonLoading('pdf', true);
+                    let stageId = $('#esm_stage_select').val() || '';
+                    let deptId = $('#esm_department_select').val() || '';
+                    let fromDate = $('.start_date').val() || '';
+                    let toDate = $('.end_date').val() || '';
+                    let brandId = $('select[name="brand_id"]').val() || '';
+                    let unitId = $('select[name="unit_id"]').val() || '';
+                    let searchVal = $('#esmSearch').val() || '';
+                    let exportUrl = "{{ url('production_reports/export/employee-service-matrix/pdf') }}"
+                        + "?stage_id=" + encodeURIComponent(stageId)
+                        + "&department_id=" + encodeURIComponent(deptId)
+                        + "&from_date=" + encodeURIComponent(fromDate)
+                        + "&to_date=" + encodeURIComponent(toDate)
+                        + "&brand_id=" + encodeURIComponent(brandId)
+                        + "&unit_id=" + encodeURIComponent(unitId)
+                        + "&search=" + encodeURIComponent(searchVal);
+                    window.open(exportUrl, '_blank');
+                    setTimeout(function () { setExportButtonLoading('pdf', false); }, 2000);
+                    return;
                 }
                 if ($('#report_type_select').val() === 'final-finishing-average') {
                     if ($.fn.DataTable.isDataTable('#finalFinishingAverageTable')) {
@@ -3034,6 +3199,50 @@
                     activeTable.DataTable().button('.buttons-pdf').trigger();
                 }
             });
+            function syncCuttingIssueUnitColumns(redraw) {
+                var $toggles = $('.cutting-issue-unit-toggle');
+                if (!$toggles.length) return;
+
+                var dt = $.fn.DataTable.isDataTable('#cuttingSectionAverageTable')
+                    ? $('#cuttingSectionAverageTable').DataTable()
+                    : null;
+
+                var visibleCount = 0;
+                $toggles.each(function () {
+                    var isChecked = $(this).is(':checked');
+                    var plantId = $(this).data('plant-id');
+                    var colName = $(this).data('plant-col');
+                    if (isChecked) visibleCount++;
+
+                    if (dt) {
+                        var col = dt.column(colName + ':name');
+                        if (col && col.length && col.visible() !== isChecked) {
+                            col.visible(isChecked, false);
+                        }
+                    }
+                    $('#avg_plant_' + plantId).toggle(isChecked);
+                });
+
+                $('#cuttingIssueGroupTh').attr('colspan', visibleCount + 1);
+                if (dt && redraw) {
+                    dt.columns.adjust().draw(false);
+                }
+            }
+
+            $(document).on('change', '.cutting-issue-unit-toggle', function () {
+                syncCuttingIssueUnitColumns(true);
+            });
+
+            $(document).on('click', '#btnSelectAllCuttingUnits', function () {
+                $('.cutting-issue-unit-toggle').prop('checked', true);
+                syncCuttingIssueUnitColumns(true);
+            });
+
+            $(document).on('click', '#btnDeselectAllCuttingUnits', function () {
+                $('.cutting-issue-unit-toggle').prop('checked', false);
+                syncCuttingIssueUnitColumns(true);
+            });
+
             $('#btn-print').on('click', function () {
                 if ($('#report_type_select').val() === 'stage-wise-wip') {
                     if ($.fn.DataTable.isDataTable('#stageWiseWipTable')) {
@@ -3042,8 +3251,18 @@
                     }
                 }
                 if ($('#report_type_select').val() === 'production-planning') {
+                    if (window.ppViewMode === 'register' && typeof window.printProductionPlanningRegister === 'function') {
+                        window.printProductionPlanningRegister();
+                        return;
+                    }
                     if ($.fn.DataTable.isDataTable('#productionPlanningTable')) {
                         $('#productionPlanningTable').DataTable().button('.buttons-print').trigger();
+                        return;
+                    }
+                }
+                if ($('#report_type_select').val() === 'employee-service-matrix') {
+                    if (typeof window.printEmployeeServiceMatrix === 'function') {
+                        window.printEmployeeServiceMatrix();
                         return;
                     }
                 }

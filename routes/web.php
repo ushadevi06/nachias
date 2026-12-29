@@ -990,6 +990,12 @@ Route::middleware(['auth.admin', 'auth.session', 'role.active', 'employee.active
     Route::get('production_reports/export/cutting-section-average/excel', [ProductionReportController::class, 'exportCuttingSectionAverageExcel']);
     Route::get('production_reports/export/cutting-section-average/pdf', [ProductionReportController::class, 'exportCuttingSectionAveragePdf']);
     Route::get('production_reports/export/cutting-section-average/print', [ProductionReportController::class, 'exportCuttingSectionAveragePrint']);
+    Route::get('production_reports/export/stage-wise-wip/pdf', [ProductionReportController::class, 'exportStageWiseWipPdf']);
+    Route::get('production_reports/export/production-planning/pdf', [ProductionReportController::class, 'exportProductionPlanningPdf']);
+    Route::get('production_reports/export/production-planning/excel', [ProductionReportController::class, 'exportProductionPlanningExcel']);
+    Route::get('production_reports/export/employee-service-matrix/pdf', [ProductionReportController::class, 'exportEmployeeServiceMatrixPdf']);
+    Route::get('production_reports/export/employee-service-matrix/excel', [ProductionReportController::class, 'exportEmployeeServiceMatrixExcel']);
+
 
     /* Purchase Report */
     Route::get('purchase_reports/fabric', [PurchaseReportController::class, 'fabricStore']);

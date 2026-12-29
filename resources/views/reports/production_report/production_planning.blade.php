@@ -56,50 +56,292 @@
         </div>
     </div>
 
-    <!-- Standard Normal Report DataTable -->
-    <div class="card-datatable table-responsive">
-        <table class="datatables-products table table-hover align-middle" id="productionPlanningTable" style="width: 100%;">
-            <thead class="bg-light">
-                <tr>
-                    <th style="width: 50px;">S.NO</th>
-                    <th>NAME</th>
-                    <th class="text-center">WORKING HOURS</th>
-                    <th>WORK</th>
-                    <th class="text-center">CUT NO</th>
-                    <th class="text-end">PLAN</th>
-                    <th class="text-end">ISSUE</th>
-                    <th class="text-end">FINISH</th>
-                    <th class="text-end">PENDING</th>
-                    <th>REMARKS</th>
-                </tr>
-            </thead>
-            <tbody></tbody>
-            <tfoot class="bg-light fw-bold">
-                <tr>
-                    <th colspan="2" class="text-center">TOTAL</th>
-                    <th class="text-center text-info" id="ppFootHours">0.0</th>
-                    <th class="text-center">-</th>
-                    <th class="text-center">-</th>
-                    <th class="text-end" id="ppFootPlan">0</th>
-                    <th class="text-end" id="ppFootIssue">0</th>
-                    <th class="text-end text-success" id="ppFootFinish">0</th>
-                    <th class="text-end text-danger" id="ppFootPending">0</th>
-                    <th class="text-center">-</th>
-                </tr>
-            </tfoot>
-        </table>
+    <!-- View Tabs -->
+    <ul class="nav nav-tabs mb-3" id="ppReportTabs" role="tablist">
+        <li class="nav-item" role="presentation">
+            <button class="nav-link active fw-semibold" id="pp-detail-tab" data-pp-target="#ppDetailTabPane" type="button" role="tab" aria-controls="ppDetailTabPane" aria-selected="true">
+                Cutting Details
+            </button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button class="nav-link fw-semibold" id="pp-summary-tab" data-pp-target="#ppServiceSummaryTabPane" type="button" role="tab" aria-controls="ppServiceSummaryTabPane" aria-selected="false">
+                Service Summary
+            </button>
+        </li>
+    </ul>
+
+    <div id="ppReportTabContent">
+        <!-- Tab 1: Cutting Details -->
+        <div class="pp-tab-pane" id="ppDetailTabPane" role="tabpanel" aria-labelledby="pp-detail-tab">
+            <!-- Client Register Format View -->
+            <div id="ppRegisterViewContainer">
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+            <div class="d-flex align-items-center gap-2">
+                <label class="small text-muted mb-0">Show</label>
+                <select id="ppRegisterPageSize" class="form-select form-select-sm" style="width: 80px;">
+                    <option value="10" selected>10</option>
+                    <option value="25">25</option>
+                    <option value="50">50</option>
+                    <option value="100">100</option>
+                    <option value="-1">All</option>
+                </select>
+                <label class="small text-muted mb-0">groups</label>
+            </div>
+            <div class="d-flex align-items-center gap-2">
+                <div class="input-group input-group-sm" style="max-width: 260px;">
+                    <span class="input-group-text"><i class="ri ri-search-line"></i></span>
+                    <input type="text" class="form-control" id="ppRegisterSearch" placeholder="Search Employee, Work, Cut No...">
+                </div>
+            </div>
+        </div>
+
+        <div class="table-responsive border rounded-2 bg-white position-relative" id="ppRegisterPrintableArea" style="min-height: 140px;">
+            <div id="ppRegisterProcessing" class="dataTables_processing card" style="display: none;">
+                <div class="d-flex align-items-center gap-2">
+                    <div class="spinner-border spinner-border-sm text-primary" role="status">
+                        <span class="visually-hidden">Processing...</span>
+                    </div>
+                    <span class="fw-semibold text-dark small">Processing...</span>
+                </div>
+            </div>
+            <table class="table table-bordered table-sm align-middle mb-0" id="ppRegisterTable" style="font-size: 0.85rem;">
+                <thead class="table-light text-center align-middle">
+                    <tr>
+                        <th style="width: 14%;">C.NO</th>
+                        <th style="width: 16%;">Brand</th>
+                        <th style="width: 18%;">Style</th>
+                        <th style="width: 10%;">Qty</th>
+                        <th style="width: 14%;">Issue</th>
+                        <th style="width: 14%;">Finish</th>
+                        <th style="width: 14%;">Pending</th>
+                    </tr>
+                </thead>
+                <tbody id="ppRegisterTableBody"></tbody>
+            </table>
+        </div>
+
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mt-3" id="ppRegisterPaginationBar">
+            <div class="small text-muted" id="ppRegisterPageInfo">Showing 0 to 0 of 0 groups</div>
+            <nav aria-label="Register pagination">
+                <ul class="pagination pagination-sm mb-0" id="ppRegisterPagination"></ul>
+            </nav>
+        </div>
+            </div>
+        </div>
+
+        <!-- Tab 2: Service-Wise Summary -->
+        <div class="pp-tab-pane d-none" id="ppServiceSummaryTabPane" role="tabpanel" aria-labelledby="pp-summary-tab">
+            <div id="ppServiceSummaryContainer">
+                <div class="table-responsive border rounded-2 bg-white">
+                    <table class="table table-bordered table-sm align-middle mb-0" id="ppServiceSummaryTable" style="font-size: 0.85rem;">
+                        <thead class="table-light text-center align-middle">
+                            <tr>
+                                <th class="text-start" style="width: 34%;">Service</th>
+                                <th style="width: 14%;">Employees</th>
+                                <th class="text-end" style="width: 17%;">Issue</th>
+                                <th class="text-end" style="width: 17%;">Finish</th>
+                                <th class="text-end" style="width: 18%;">Pending</th>
+                            </tr>
+                        </thead>
+                        <tbody id="ppServiceSummaryBody">
+                            <tr><td colspan="5" class="text-center text-muted py-4">No records found for selected filters.</td></tr>
+                        </tbody>
+                        <tfoot id="ppServiceSummaryFoot"></tfoot>
+                    </table>
+                </div>
+            </div>
+        </div>
     </div>
 </div>
 
 <script>
-window.productionPlanningDt = null;
+window.ppViewMode = 'register';
+window.ppRegisterGroups = [];
+window.ppRegisterPage = 1;
 
-window.initProductionPlanningTable = function() {
+window.updatePpSummaryMeta = function(m) {
+    if (!m) return;
+    $('#ppSummaryEmployees').text(m.total_employees || 0);
+    $('#ppSummaryHours').text(m.total_hours || '0.0');
+    $('#ppSummaryPlan').text(m.total_plan || 0);
+    $('#ppSummaryIssue').text(m.total_issue || 0);
+    $('#ppSummaryFinish').text(m.total_finish || 0);
+    $('#ppSummaryPending').text(m.total_pending || 0);
+
+    if (m.from_date && m.to_date) {
+        $('#prodPlanningDateBadge').text(m.from_date === m.to_date ? m.from_date : (m.from_date + ' to ' + m.to_date));
+    }
+};
+
+window.escapePpHtml = function(str) {
+    return String(str === null || str === undefined ? '' : str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+};
+
+window.ppServiceSummaryDt = null;
+
+window.renderPpServiceSummary = function(groups) {
+    if ($.fn.DataTable && $.fn.DataTable.isDataTable('#ppServiceSummaryTable')) {
+        $('#ppServiceSummaryTable').DataTable().destroy();
+    }
+
+    if (!groups || !groups.length) {
+        $('#ppServiceSummaryBody').html('<tr><td colspan="5" class="text-center text-muted py-4">No records found for selected filters.</td></tr>');
+        $('#ppServiceSummaryFoot').html('');
+        return;
+    }
+
+    var sumIssue = 0;
+    var sumFinish = 0;
+    var sumPending = 0;
+    var html = '';
+
+    groups.forEach(function(g) {
+        var empCount = (g.employees && g.employees.length) ? g.employees.length : 1;
+        var issueVal = Number(g.total_issue || 0);
+        var finishVal = Number(g.total_finish || 0);
+        var pendingVal = Number(g.total_pending || 0);
+
+        sumIssue += issueVal;
+        sumFinish += finishVal;
+        sumPending += pendingVal;
+
+        html += '<tr>'
+            + '<td class="fw-semibold text-start">' + window.escapePpHtml(g.work) + '</td>'
+            + '<td class="text-center">' + empCount + '</td>'
+            + '<td class="text-end" data-order="' + issueVal + '">' + window.escapePpHtml(g.total_issue_fmt || issueVal.toLocaleString('en-IN')) + '</td>'
+            + '<td class="text-end text-success fw-semibold" data-order="' + finishVal + '">' + window.escapePpHtml(g.total_finish_fmt || finishVal.toLocaleString('en-IN')) + '</td>'
+            + '<td class="text-end text-danger" data-order="' + pendingVal + '">' + window.escapePpHtml(g.total_pending_fmt || pendingVal.toLocaleString('en-IN')) + '</td>'
+            + '</tr>';
+    });
+
+    var footHtml = '<tr class="table-secondary fw-bold">'
+        + '<td class="text-start">TOTAL</td>'
+        + '<td class="text-center">-</td>'
+        + '<td class="text-end">' + sumIssue.toLocaleString('en-IN') + '</td>'
+        + '<td class="text-end text-success">' + sumFinish.toLocaleString('en-IN') + '</td>'
+        + '<td class="text-end text-danger">' + sumPending.toLocaleString('en-IN') + '</td>'
+        + '</tr>';
+
+    $('#ppServiceSummaryBody').html(html);
+    $('#ppServiceSummaryFoot').html(footHtml);
+
+    if ($.fn.DataTable) {
+        window.ppServiceSummaryDt = $('#ppServiceSummaryTable').DataTable({
+            pageLength: 10,
+            lengthMenu: [[10, 25, 50, 100, -1], [10, 25, 50, 100, 'All']],
+            ordering: true,
+            searching: true,
+            paging: true,
+            info: true,
+            autoWidth: false,
+            destroy: true
+        });
+    }
+};
+
+window.buildRegisterRowsHtml = function(groups) {
+    var html = '';
+    groups.forEach(function(g) {
+        var empGroups = (g.employees && g.employees.length)
+            ? g.employees
+            : [{ employee: g.employee, items: g.items || [], total_finish_fmt: g.total_finish_fmt }];
+
+        html += '<tr class="table-secondary fw-bold">'
+            + '<td colspan="2"></td>'
+            + '<td colspan="2" class="text-start text-dark">' + window.escapePpHtml(g.work) + '</td>'
+            + '<td colspan="3" class="text-start text-primary">' + (empGroups.length === 1 ? window.escapePpHtml(g.employee) : '') + '</td>'
+            + '</tr>';
+
+        empGroups.forEach(function(eg) {
+            if (empGroups.length > 1) {
+                html += '<tr class="table-light fw-semibold">'
+                    + '<td colspan="4"></td>'
+                    + '<td colspan="3" class="text-start text-primary">' + window.escapePpHtml(eg.employee) + '</td>'
+                    + '</tr>';
+            }
+
+            (eg.items || []).forEach(function(item) {
+                html += '<tr>'
+                    + '<td class="text-center fw-semibold">' + window.escapePpHtml(item.cut_no) + '</td>'
+                    + '<td class="text-center">' + window.escapePpHtml(item.brand) + '</td>'
+                    + '<td class="text-center">' + window.escapePpHtml(item.style) + '</td>'
+                    + '<td class="text-center">' + window.escapePpHtml(item.qty) + '</td>'
+                    + '<td class="text-end">' + window.escapePpHtml(item.issue) + '</td>'
+                    + '<td class="text-end text-success fw-semibold">' + window.escapePpHtml(item.finish) + '</td>'
+                    + '<td class="text-end text-danger">' + window.escapePpHtml(item.pending) + '</td>'
+                    + '</tr>';
+            });
+
+            html += '<tr class="bg-light">'
+                + '<td colspan="5" class="text-end text-muted small"></td>'
+                + '<td class="text-end fw-bold text-dark border-top border-dark">' + window.escapePpHtml(eg.total_finish_fmt) + '</td>'
+                + '<td></td>'
+                + '</tr>';
+        });
+
+        if (empGroups.length > 1) {
+            html += '<tr class="table-secondary">'
+                + '<td colspan="4"></td>'
+                + '<td class="text-end fw-bold text-dark">' + window.escapePpHtml(g.work) + ' TOTAL</td>'
+                + '<td class="text-end fw-bold text-dark border-top border-dark">' + window.escapePpHtml(g.total_finish_fmt) + '</td>'
+                + '<td></td>'
+                + '</tr>';
+        }
+    });
+    return html;
+};
+
+window.renderProductionPlanningRegisterPage = function() {
+    var totalGroups = window.ppRegisterGroups.length;
+    if (!totalGroups) {
+        $('#ppRegisterTableBody').html('<tr><td colspan="7" class="text-center text-muted py-4">No records found for selected filters.</td></tr>');
+        $('#ppRegisterPageInfo').text('Showing 0 to 0 of 0 groups');
+        $('#ppRegisterPagination').html('');
+        return;
+    }
+
+    var pageSize = parseInt($('#ppRegisterPageSize').val(), 10) || 10;
+    var totalPages = (pageSize < 0) ? 1 : Math.ceil(totalGroups / pageSize);
+    if (window.ppRegisterPage > totalPages) window.ppRegisterPage = totalPages;
+    if (window.ppRegisterPage < 1) window.ppRegisterPage = 1;
+
+    var startIdx = (pageSize < 0) ? 0 : (window.ppRegisterPage - 1) * pageSize;
+    var endIdx = (pageSize < 0) ? totalGroups : Math.min(startIdx + pageSize, totalGroups);
+    var pageGroups = window.ppRegisterGroups.slice(startIdx, endIdx);
+
+    $('#ppRegisterTableBody').html(window.buildRegisterRowsHtml(pageGroups));
+    $('#ppRegisterPageInfo').text('Showing ' + (startIdx + 1) + ' to ' + endIdx + ' of ' + totalGroups + ' groups');
+
+    var pagHtml = '';
+    if (totalPages > 1) {
+        pagHtml += '<li class="page-item ' + (window.ppRegisterPage === 1 ? 'disabled' : '') + '">'
+            + '<a class="page-link pp-reg-page-btn" href="javascript:void(0);" data-page="' + (window.ppRegisterPage - 1) + '">Previous</a></li>';
+
+        var startPage = Math.max(1, window.ppRegisterPage - 2);
+        var endPage = Math.min(totalPages, startPage + 4);
+        if (endPage - startPage < 4) {
+            startPage = Math.max(1, endPage - 4);
+        }
+
+        for (var p = startPage; p <= endPage; p++) {
+            pagHtml += '<li class="page-item ' + (p === window.ppRegisterPage ? 'active' : '') + '">'
+                + '<a class="page-link pp-reg-page-btn" href="javascript:void(0);" data-page="' + p + '">' + p + '</a></li>';
+        }
+
+        pagHtml += '<li class="page-item ' + (window.ppRegisterPage === totalPages ? 'disabled' : '') + '">'
+            + '<a class="page-link pp-reg-page-btn" href="javascript:void(0);" data-page="' + (window.ppRegisterPage + 1) + '">Next</a></li>';
+    }
+    $('#ppRegisterPagination').html(pagHtml);
+};
+
+window.loadProductionPlanningRegister = function() {
     var stageId = $('#prod_planning_stage_select').val() || 1;
-    var stageText = $('#prod_planning_stage_select option:selected').text().trim() || 'CUTTING';
-    var fullTitle = stageText.toUpperCase() + ' SUPPORTERS REPORT';
-
-    $('#active_report_title').text('📋 ' + fullTitle);
+    $('#active_report_title').text('📋 PRODUCTION PLANNING REPORT');
 
     var fromDateVal = $('.start_date').val();
     var toDateVal = $('.end_date').val();
@@ -112,124 +354,146 @@ window.initProductionPlanningTable = function() {
     }
     $('#prodPlanningDateBadge').text(fromDateVal === toDateVal ? fromDateVal : (fromDateVal + ' to ' + toDateVal));
 
-    if ($.fn.DataTable.isDataTable('#productionPlanningTable')) {
-        $('#productionPlanningTable').DataTable().destroy();
-    }
+    $('#ppRegisterProcessing').show();
 
-    window.productionPlanningDt = $('#productionPlanningTable').DataTable({
-        processing: true,
-        serverSide: true,
-        paging: true,
-        pageLength: 10,
-        lengthMenu: [[10, 25, 50, 100, -1], [10, 25, 50, 100, "All"]],
-        dom: '<"row"<"col-sm-12 col-md-6"l><"col-sm-12 col-md-6 d-flex justify-content-center justify-content-md-end"f>>rt<"row"<"col-sm-12 col-md-6"i><"col-sm-12 col-md-6"p>>B',
-        buttons: [
-            {
-                extend: 'excelHtml5',
-                className: 'buttons-excel d-none',
-                title: function() {
-                    return ($('#active_report_title').text().replace('📋', '').trim()) + ' (' + $('#prodPlanningDateBadge').text() + ')';
-                },
-                footer: true,
-                exportOptions: {
-                    columns: ':visible',
-                    format: {
-                        body: function(data, row, column, node) {
-                            var div = document.createElement('div');
-                            div.innerHTML = data;
-                            return div.textContent || div.innerText || '';
-                        }
-                    }
-                }
-            },
-            {
-                extend: 'pdfHtml5',
-                className: 'buttons-pdf d-none',
-                orientation: 'landscape',
-                pageSize: 'A4',
-                title: function() {
-                    return ($('#active_report_title').text().replace('📋', '').trim()) + ' (' + $('#prodPlanningDateBadge').text() + ')';
-                },
-                footer: true,
-                exportOptions: {
-                    columns: ':visible',
-                    format: {
-                        body: function(data, row, column, node) {
-                            var div = document.createElement('div');
-                            div.innerHTML = data;
-                            return div.textContent || div.innerText || '';
-                        }
-                    }
-                },
-                customize: function(doc) {
-                    doc.styles.tableHeader.fontSize = 8;
-                    doc.styles.tableFooter = { fontSize: 8, bold: true };
-                    doc.defaultStyle.fontSize = 7.5;
-                    doc.content[1].table.widths = ['5%', '18%', '9%', '16%', '12%', '8%', '8%', '8%', '8%', '8%'];
-                }
-            },
-            {
-                extend: 'print',
-                className: 'buttons-print d-none',
-                title: function() {
-                    return '<h3 style="text-align:center; margin-bottom:10px;">' + ($('#active_report_title').text().replace('📋', '').trim()) + '</h3><div style="text-align:center; font-size:12px; margin-bottom:15px; color:#555;">Date: ' + $('#prodPlanningDateBadge').text() + '</div>';
-                },
-                footer: true,
-                exportOptions: {
-                    columns: ':visible'
-                }
-            }
-        ],
-        ajax: {
-            url: "{{ url('production_reports/ajax/production-planning') }}",
-            type: 'GET',
-            data: function(d) {
-                d.stage_id = $('#prod_planning_stage_select').val() || 1;
-                d.from_date = $('.start_date').val();
-                d.to_date = $('.end_date').val();
-                d.brand_id = $('select[name="brand_id"]').val();
-                d.unit_id = $('select[name="unit_id"]').val();
-            }
+    $.ajax({
+        url: "{{ url('production_reports/ajax/production-planning') }}",
+        type: 'GET',
+        data: {
+            view_mode: 'register',
+            stage_id: stageId,
+            from_date: fromDateVal,
+            to_date: toDateVal,
+            brand_id: $('select[name="brand_id"]').val(),
+            unit_id: $('select[name="unit_id"]').val(),
+            search: $('#ppRegisterSearch').val() || ''
         },
-        columns: [
-            { data: 's_no', name: 's_no', className: 'text-center' },
-            { data: 'name', name: 'name' },
-            { data: 'working_hours', name: 'working_hours', className: 'text-center' },
-            { data: 'work', name: 'work', className: 'text-center' },
-            { data: 'cut_no', name: 'cut_no', className: 'text-center' },
-            { data: 'plan_qty', name: 'plan_qty', className: 'text-end' },
-            { data: 'issue_qty', name: 'issue_qty', className: 'text-end' },
-            { data: 'completed_qty', name: 'completed_qty', className: 'text-end text-success fw-semibold' },
-            { data: 'pending_qty', name: 'pending_qty', className: 'text-end text-danger fw-semibold' },
-            { data: 'remarks', name: 'remarks', className: 'text-center' }
-        ],
-        drawCallback: function(settings) {
-            var json = settings.json;
-            if (json && json.meta) {
-                var m = json.meta;
-                $('#ppSummaryEmployees').text(m.total_employees || 0);
-                $('#ppSummaryHours').text(m.total_hours || '0.0');
-                $('#ppSummaryPlan').text(m.total_plan || 0);
-                $('#ppSummaryIssue').text(m.total_issue || 0);
-                $('#ppSummaryFinish').text(m.total_finish || 0);
-                $('#ppSummaryPending').text(m.total_pending || 0);
-
-                $('#ppFootHours').text(m.total_hours || '0.0');
-                $('#ppFootPlan').text(m.total_plan || 0);
-                $('#ppFootIssue').text(m.total_issue || 0);
-                $('#ppFootFinish').text(m.total_finish || 0);
-                $('#ppFootPending').text(m.total_pending || 0);
-
-                if (m.from_date && m.to_date) {
-                    $('#prodPlanningDateBadge').text(m.from_date === m.to_date ? m.from_date : (m.from_date + ' to ' + m.to_date));
-                }
+        success: function(res) {
+            if (res && res.meta) {
+                window.updatePpSummaryMeta(res.meta);
             }
+            window.ppRegisterGroups = (res && res.register_groups) ? res.register_groups : [];
+            window.renderPpServiceSummary(window.ppRegisterGroups);
+            window.ppRegisterPage = 1;
+            window.renderProductionPlanningRegisterPage();
+        },
+        error: function() {
+            window.ppRegisterGroups = [];
+            window.renderPpServiceSummary([]);
+            $('#ppRegisterTableBody').html('<tr><td colspan="7" class="text-center text-danger py-4">Failed to load register data.</td></tr>');
+            $('#ppRegisterPageInfo').text('Showing 0 to 0 of 0 groups');
+            $('#ppRegisterPagination').html('');
+        },
+        complete: function() {
+            $('#ppRegisterProcessing').hide();
             if (typeof showReportLoading === 'function') {
                 showReportLoading(false);
             }
         }
     });
 };
+
+window.printProductionPlanningRegister = function() {
+    var title = $('#active_report_title').text().replace('📋', '').trim();
+    var dateText = $('#prodPlanningDateBadge').text();
+    var allRowsHtml = window.ppRegisterGroups.length
+        ? window.buildRegisterRowsHtml(window.ppRegisterGroups)
+        : $('#ppRegisterTableBody').html();
+    var theadHtml = $('#ppRegisterTable thead').prop('outerHTML');
+    var summaryHtml = '';
+    if (window.ppRegisterGroups.length) {
+        var sumIssue = 0;
+        var sumFinish = 0;
+        var sumPending = 0;
+        var sumRowsHtml = '';
+        window.ppRegisterGroups.forEach(function(g) {
+            var empCount = (g.employees && g.employees.length) ? g.employees.length : 1;
+            var issueVal = Number(g.total_issue || 0);
+            var finishVal = Number(g.total_finish || 0);
+            var pendingVal = Number(g.total_pending || 0);
+            sumIssue += issueVal;
+            sumFinish += finishVal;
+            sumPending += pendingVal;
+            sumRowsHtml += '<tr>'
+                + '<td class="text-start fw-bold">' + window.escapePpHtml(g.work) + '</td>'
+                + '<td class="text-center">' + empCount + '</td>'
+                + '<td class="text-end">' + window.escapePpHtml(g.total_issue_fmt || issueVal.toLocaleString('en-IN')) + '</td>'
+                + '<td class="text-end text-success fw-bold">' + window.escapePpHtml(g.total_finish_fmt || finishVal.toLocaleString('en-IN')) + '</td>'
+                + '<td class="text-end text-danger">' + window.escapePpHtml(g.total_pending_fmt || pendingVal.toLocaleString('en-IN')) + '</td>'
+                + '</tr>';
+        });
+        summaryHtml = '<h4 style="margin: 14px 0 6px 0; font-size: 13px;">SERVICE SUMMARY</h4>'
+            + '<table>'
+            + '<thead><tr><th class="text-start">Service</th><th class="text-center">Employees</th><th class="text-end">Issue</th><th class="text-end">Finish</th><th class="text-end">Pending</th></tr></thead>'
+            + '<tbody>' + sumRowsHtml + '</tbody>'
+            + '<tfoot><tr class="table-secondary"><td class="text-start">TOTAL</td><td class="text-center">-</td><td class="text-end">' + sumIssue.toLocaleString('en-IN') + '</td><td class="text-end">' + sumFinish.toLocaleString('en-IN') + '</td><td class="text-end">' + sumPending.toLocaleString('en-IN') + '</td></tr></tfoot>'
+            + '</table>';
+    }
+    var tableHtml = '<table>' + theadHtml + '<tbody>' + allRowsHtml + '</tbody></table>' + summaryHtml;
+
+    var printWin = window.open('', '_blank', 'width=1000,height=700');
+    if (!printWin) {
+        window.print();
+        return;
+    }
+    printWin.document.write('<!DOCTYPE html><html><head><title>' + title + '</title>'
+        + '<style>'
+        + 'body { font-family: Arial, sans-serif; margin: 16px; color: #111; }'
+        + 'h3 { text-align: center; margin: 0 0 4px 0; font-size: 16px; }'
+        + '.date-sub { text-align: center; font-size: 12px; color: #555; margin-bottom: 12px; }'
+        + 'table { width: 100%; border-collapse: collapse; font-size: 11px; }'
+        + 'th, td { border: 1px solid #333; padding: 4px 6px; }'
+        + 'th { background: #f2f2f2; text-align: center; }'
+        + '.table-secondary td { background: #e9ecef; font-weight: bold; }'
+        + '.bg-light td { background: #fafafa; font-weight: bold; }'
+        + '.text-center { text-align: center; } .text-end { text-align: right; } .text-start { text-align: left; }'
+        + '@media print { @page { size: A4 portrait; margin: 10mm; } }'
+        + '</style></head><body>'
+        + '<h3>' + title + '</h3>'
+        + '<div class="date-sub">Date: ' + dateText + '</div>'
+        + tableHtml
+        + '</body></html>');
+    printWin.document.close();
+    printWin.focus();
+    setTimeout(function() { printWin.print(); }, 300);
+};
+
+window.initProductionPlanningTable = function() {
+    window.loadProductionPlanningRegister();
+};
+
+var ppRegSearchTimer = null;
+$(document).on('input', '#ppRegisterSearch', function() {
+    clearTimeout(ppRegSearchTimer);
+    ppRegSearchTimer = setTimeout(function() {
+        window.loadProductionPlanningRegister();
+    }, 300);
+});
+
+$(document).on('change', '#ppRegisterPageSize', function() {
+    window.ppRegisterPage = 1;
+    window.renderProductionPlanningRegisterPage();
+});
+
+$(document).on('click', '.pp-reg-page-btn', function() {
+    var targetPage = parseInt($(this).data('page'), 10);
+    if (!isNaN(targetPage) && !$(this).closest('.page-item').hasClass('disabled')) {
+        window.ppRegisterPage = targetPage;
+        window.renderProductionPlanningRegisterPage();
+    }
+});
+
+$(document).on('click', '#ppReportTabs .nav-link', function() {
+    var target = $(this).data('pp-target');
+    if (!target) return;
+    $('#ppReportTabs .nav-link').removeClass('active').attr('aria-selected', 'false');
+    $(this).addClass('active').attr('aria-selected', 'true');
+    $('#ppReportTabContent .pp-tab-pane').addClass('d-none');
+    $(target).removeClass('d-none');
+    if (target === '#ppServiceSummaryTabPane' && $.fn.DataTable && $.fn.DataTable.isDataTable('#ppServiceSummaryTable')) {
+        $('#ppServiceSummaryTable').DataTable().columns.adjust();
+    }
+});
 
 $(document).on('change', '#prod_planning_stage_select', function() {
     if (typeof window.initProductionPlanningTable === 'function') {

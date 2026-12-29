@@ -55,7 +55,6 @@ class PurchaseReportController extends Controller
                 'return-report' => ['reports.purchase_reports._return_report', ['isFabric' => true]],
                 'performance-report' => ['reports.purchase_reports._supplier_performance', []],
                 'casino-po-report' => ['reports.purchase_reports._casino_po_report', []],
-                'supplier-outstanding' => ['reports.purchase_reports._supplier_outstanding', ['storeCategoryId' => 1, 'storeLabel' => 'Fabric Store']],
             ];
 
             $requestedTab = $request->input('tab');
@@ -104,7 +103,6 @@ class PurchaseReportController extends Controller
                 'minstock-report' => view('reports.purchase_reports._minstock_report', ['isFabric' => false])->render(),
                 'return-report' => view('reports.purchase_reports._return_report', ['isFabric' => false])->render(),
                 'performance-report' => view('reports.purchase_reports._supplier_performance')->render(),
-                'supplier-outstanding' => view('reports.purchase_reports._supplier_outstanding', ['storeCategoryId' => 2, 'storeLabel' => 'Accessories Store'])->render(),
             ];
 
             return response()->json($html);
@@ -168,7 +166,6 @@ class PurchaseReportController extends Controller
                 'minstock-report' => view('reports.purchase_reports._minstock_report', ['isFabric' => false])->render(),
                 'return-report' => view('reports.purchase_reports._return_report', ['isFabric' => false])->render(),
                 'performance-report' => view('reports.purchase_reports._supplier_performance')->render(),
-                'supplier-outstanding' => view('reports.purchase_reports._supplier_outstanding', ['storeCategoryId' => 7, 'storeLabel' => 'Dhoties Store'])->render(),
             ];
 
             return response()->json($html);
@@ -2771,49 +2768,6 @@ class PurchaseReportController extends Controller
                 }
                 break;
 
-            case 'supplier-outstanding':
-                $catId = $isFabric ? 1 : (int) $storeCategoryId;
-                $summary = $this->buildSupplierOutstandingSummary($request, $catId, (string) ($search ?? ''));
-                $totalRecords = $summary['total_records'];
-                $filteredRecords = $summary['filtered_records'];
-                $totals = $summary['totals'];
-                $rows = $summary['rows'];
-                if ($length != -1) {
-                    $rows = array_slice($rows, $start, $length);
-                }
-                $data = array_values($rows);
-                break;
-
-            case 'supplier-outstanding-bills':
-                $catId = $request->filled('store_category_id') ? (int) $request->store_category_id : ($isFabric ? 1 : (int) $storeCategoryId);
-                $payload = $this->buildSupplierOutstandingBillsData($request, $catId);
-                $parties = $payload['parties'];
-                $totalParties = count($parties);
-                $loadAll = ($request->get('all') == '1' || $request->get('all') === 'true');
-                $page = max(1, (int) ($request->get('page', 1)));
-                $perPage = max(1, min(50, (int) ($request->get('per_page', 10))));
-
-                if ($loadAll) {
-                    $pagedParties = $parties;
-                    $hasMore = false;
-                } else {
-                    $offset = ($page - 1) * $perPage;
-                    $pagedParties = array_slice($parties, $offset, $perPage);
-                    $hasMore = ($offset + count($pagedParties)) < $totalParties;
-                }
-
-                return response()->json([
-                    'store_label' => $payload['store_label'],
-                    'party_title' => $payload['party_title'],
-                    'period' => $payload['period'],
-                    'parties' => array_values($pagedParties),
-                    'page' => $page,
-                    'per_page' => $perPage,
-                    'total_parties' => $totalParties,
-                    'has_more' => $hasMore,
-                    'grand_total' => $payload['grand_total'],
-                ]);
-
             case 'performance-report':
                 $performanceData = $isFabric 
                     ? $this->getFabricSupplierPerformanceData($request) 
@@ -3116,7 +3070,7 @@ class PurchaseReportController extends Controller
         ]);
     }
 
-    public function getBrandwiseMinStockData(Request $request)
+    public function getBrandwiseMinStockData(Request $request, bool $forExport = false)
     {
         $brandId  = $request->brand_id;
         $fromDate = $request->from_date ? date('Y-m-d', strtotime($request->from_date)) : null;
@@ -3202,8 +3156,10 @@ class PurchaseReportController extends Controller
         // Order Fabric PO Qty per art_no
         $orderFabricMap = DB::table('grn_entry_items as gei')->join('grn_entries as ge', 'gei.grn_entry_id', '=', 'ge.id')->leftJoin('purchase_invoices as pi', 'ge.purchase_invoice_id', '=', 'pi.id')->leftJoin('purchase_orders as po', 'pi.purchase_order_id', '=', 'po.id')->where('po.store_type_id', 1)->whereIn('gei.art_no', $artNos)->whereNull('ge.deleted_at')->whereNull('gei.deleted_at')->whereNull('pi.deleted_at')->whereNull('po.deleted_at')->select('gei.art_no', DB::raw('SUM(gei.qty_ordered) as total_qty'))->groupBy('gei.art_no')->pluck('total_qty', 'art_no');
 
-        // Order Fabric PO Numbers per art_no
-        $orderFabricPoNumbers = DB::table('grn_entry_items as gei')->join('grn_entries as ge', 'gei.grn_entry_id', '=', 'ge.id')->leftJoin('purchase_invoices as pi', 'ge.purchase_invoice_id', '=', 'pi.id')->leftJoin('purchase_orders as po', 'pi.purchase_order_id', '=', 'po.id')->where('po.store_type_id', 1)->whereIn('gei.art_no', $artNos)->whereNotNull('po.po_number')->whereNull('ge.deleted_at')->whereNull('gei.deleted_at')->whereNull('pi.deleted_at')->whereNull('po.deleted_at')->select('gei.art_no', 'po.po_number')->distinct()->orderBy('po.id', 'desc')->get()->groupBy('art_no');
+        // Order Fabric PO Numbers per art_no (skip during Excel export where PO numbers are not rendered)
+        $orderFabricPoNumbers = $forExport
+            ? collect()
+            : DB::table('grn_entry_items as gei')->join('grn_entries as ge', 'gei.grn_entry_id', '=', 'ge.id')->leftJoin('purchase_invoices as pi', 'ge.purchase_invoice_id', '=', 'pi.id')->leftJoin('purchase_orders as po', 'pi.purchase_order_id', '=', 'po.id')->where('po.store_type_id', 1)->whereIn('gei.art_no', $artNos)->whereNotNull('po.po_number')->whereNull('ge.deleted_at')->whereNull('gei.deleted_at')->whereNull('pi.deleted_at')->whereNull('po.deleted_at')->select('gei.art_no', 'po.po_number')->distinct()->orderBy('po.id', 'desc')->get()->groupBy('art_no');
 
         // Fabric Stock per art_no (include store_type_id = 1 or stock_type = raw_material)
         $fabricStockMap = DB::table('stock_entry_items')
@@ -3289,6 +3245,38 @@ class PurchaseReportController extends Controller
             $opsByJc = DB::table('job_card_operations as jco')->leftJoin('operation_stages as os', 'jco.operation_stage_id', '=', 'os.id')->whereIn('jco.job_card_entry_id', $allWipJcIds)->select('jco.id', 'jco.job_card_entry_id', 'jco.operation_stage_id', 'os.operation_stage_name')->orderBy('jco.id', 'asc')->get()->groupBy('job_card_entry_id');
         }
 
+        // Pre-index MIN and FG records in O(N) to avoid repeated Collection::filter() closures inside the art_no loop
+        $fsSleeves = ['F/S', 'FULL', 'F', 'FS'];
+        $hsSleeves = ['H/S', 'HALF', 'H', 'HS'];
+
+        $minIndexed = [];
+        foreach ($minRecordsBulk as $art => $recs) {
+            foreach ($recs as $item) {
+                $st = strtoupper(trim($item->sleeve_type ?? ''));
+                $sz = (string) ($item->size ?? '');
+                $val = floatval($item->min_stock ?? 0);
+                if (in_array($st, $fsSleeves, true)) {
+                    $minIndexed[$art]['fs'][$sz] = ($minIndexed[$art]['fs'][$sz] ?? 0) + $val;
+                } elseif (in_array($st, $hsSleeves, true)) {
+                    $minIndexed[$art]['hs'][$sz] = ($minIndexed[$art]['hs'][$sz] ?? 0) + $val;
+                }
+            }
+        }
+
+        $fgIndexed = [];
+        foreach ($fgRecordsBulk as $art => $recs) {
+            foreach ($recs as $item) {
+                $st = strtoupper(trim($item->sleeve_type ?? ''));
+                $sz = (string) ($item->size ?? '');
+                $val = floatval($item->total_qty ?? 0);
+                if (in_array($st, $fsSleeves, true)) {
+                    $fgIndexed[$art]['fs'][$sz] = ($fgIndexed[$art]['fs'][$sz] ?? 0) + $val;
+                } elseif (in_array($st, $hsSleeves, true)) {
+                    $fgIndexed[$art]['hs'][$sz] = ($fgIndexed[$art]['hs'][$sz] ?? 0) + $val;
+                }
+            }
+        }
+
         $sizes = ['36', '38', '40', '42', '44', '46', '48', '50'];
         $result = [];
 
@@ -3296,8 +3284,6 @@ class PurchaseReportController extends Controller
             $orderFabricVal = floatval($orderFabricMap[$artNo] ?? 0);
             $fabricStockVal = floatval($fabricStockMap[$artNo] ?? 0);
 
-            $minRecords    = $minRecordsBulk->get($artNo, collect());
-            $fgRecords     = $fgRecordsBulk->get($artNo, collect());
             $artWipRecords = $wipRecordsBulk->get($artNo, collect());
 
             // Build Matrix Arrays
@@ -3305,36 +3291,18 @@ class PurchaseReportController extends Controller
             $matrixFg  = ['fs' => [], 'hs' => [], 'fs_tl' => 0, 'hs_tl' => 0, 'gross_total' => 0];
             $matrixTot = ['fs' => [], 'hs' => [], 'fs_tl' => 0, 'hs_tl' => 0, 'gross_total' => 0];
 
-            // 1. MIN
+            // 1. MIN & 2. FG
             foreach ($sizes as $sz) {
-                $minFsVal = floatval($minRecords->filter(function($item) use ($sz) {
-                    $st = strtoupper(trim($item->sleeve_type ?? ''));
-                    return in_array($st, ['F/S', 'FULL', 'F', 'FS']) && $item->size == $sz;
-                })->sum('min_stock'));
-
-                $minHsVal = floatval($minRecords->filter(function($item) use ($sz) {
-                    $st = strtoupper(trim($item->sleeve_type ?? ''));
-                    return in_array($st, ['H/S', 'HALF', 'H', 'HS']) && $item->size == $sz;
-                })->sum('min_stock'));
+                $minFsVal = floatval($minIndexed[$artNo]['fs'][$sz] ?? 0);
+                $minHsVal = floatval($minIndexed[$artNo]['hs'][$sz] ?? 0);
 
                 $matrixMin['fs'][$sz] = $minFsVal;
                 $matrixMin['hs'][$sz] = $minHsVal;
                 $matrixMin['fs_tl'] += $minFsVal;
                 $matrixMin['hs_tl'] += $minHsVal;
-            }
-            $matrixMin['gross_total'] = $matrixMin['fs_tl'] + $matrixMin['hs_tl'];
 
-            // 2. FG
-            foreach ($sizes as $sz) {
-                $fgFsVal = floatval($fgRecords->filter(function($item) use ($sz) {
-                    $st = strtoupper(trim($item->sleeve_type ?? ''));
-                    return in_array($st, ['F/S', 'FULL', 'F', 'FS']) && $item->size == $sz;
-                })->sum('total_qty'));
-
-                $fgHsVal = floatval($fgRecords->filter(function($item) use ($sz) {
-                    $st = strtoupper(trim($item->sleeve_type ?? ''));
-                    return in_array($st, ['H/S', 'HALF', 'H', 'HS']) && $item->size == $sz;
-                })->sum('total_qty'));
+                $fgFsVal = floatval($fgIndexed[$artNo]['fs'][$sz] ?? 0);
+                $fgHsVal = floatval($fgIndexed[$artNo]['hs'][$sz] ?? 0);
 
                 $matrixFg['fs'][$sz] = $fgFsVal;
                 $matrixFg['hs'][$sz] = $fgHsVal;
@@ -3345,6 +3313,7 @@ class PurchaseReportController extends Controller
                 $matrixTot['fs'][$sz] = $fgFsVal;
                 $matrixTot['hs'][$sz] = $fgHsVal;
             }
+            $matrixMin['gross_total'] = $matrixMin['fs_tl'] + $matrixMin['hs_tl'];
             $matrixFg['gross_total'] = $matrixFg['fs_tl'] + $matrixFg['hs_tl'];
 
             // 3. WIP rows (WIP-1, WIP-2, ...)
@@ -3374,8 +3343,12 @@ class PurchaseReportController extends Controller
                         'hs_tl' => 0,
                         'gross_total' => 0,
                     ];
+                    $jcBySize = [];
+                    foreach ($jcSizes as $szRow) {
+                        $jcBySize[(string) ($szRow->size ?? '')] = $szRow;
+                    }
                     foreach ($sizes as $sz) {
-                        $szRow = $jcSizes->firstWhere('size', $sz);
+                        $szRow = $jcBySize[$sz] ?? null;
                         $wFs = floatval($szRow ? $szRow->wip_fs : 0);
                         $wHs = floatval($szRow ? $szRow->wip_hs : 0);
                         $wipItem['fs'][$sz] = $wFs;
@@ -5321,346 +5294,6 @@ class PurchaseReportController extends Controller
         ])->setPaper('a4', 'landscape');
 
         return $pdf->download($filePrefix . date('Ymd_His') . '.pdf');
-    }
-
-    private function resolvePurchaseStoreLabel(int $storeCategoryId): string
-    {
-        return match ($storeCategoryId) {
-            1 => 'Fabric Store',
-            2 => 'Accessories Store',
-            7 => 'Dhoties Store',
-            default => 'Purchase Store',
-        };
-    }
-
-    private function getPendingPurchaseInvoicesForStore(Request $request, int $storeCategoryId)
-    {
-        $fromDate = $request->from_date ? date('Y-m-d', strtotime(str_replace('/', '-', $request->from_date))) : null;
-        $toDate = $request->to_date ? date('Y-m-d', strtotime(str_replace('/', '-', $request->to_date))) : null;
-
-        $query = DB::table('purchase_invoices as pi')
-            ->join('suppliers as s', 'pi.supplier_id', '=', 's.id')
-            ->leftJoin('purchase_orders as po', 'pi.purchase_order_id', '=', 'po.id')
-            ->whereNull('pi.deleted_at')
-            ->whereNull('s.deleted_at')
-            ->whereIn('pi.invoice_status', ['Unpaid/Credit', 'Partially Paid'])
-            ->whereRaw('(COALESCE(pi.grand_total, 0) - COALESCE(pi.received_amount, 0)) > 0.01');
-
-        if ($storeCategoryId === 7) {
-            $query->where(function ($q) {
-                $q->where('po.store_type_id', 7)
-                    ->orWhereExists(function ($sub) {
-                        $sub->select(DB::raw(1))
-                            ->from('purchase_invoice_items as pii')
-                            ->join('raw_materials as rm', 'rm.id', '=', 'pii.raw_material_id')
-                            ->whereColumn('pii.purchase_invoice_id', 'pi.id')
-                            ->whereNull('pii.deleted_at')
-                            ->where('rm.store_category_id', 7);
-                    });
-            });
-        } else {
-            $query->where(function ($q) use ($storeCategoryId) {
-                $q->where('po.store_type_id', $storeCategoryId)
-                    ->orWhereExists(function ($sub) use ($storeCategoryId) {
-                        $sub->select(DB::raw(1))
-                            ->from('purchase_invoice_items as pii')
-                            ->join('raw_materials as rm', 'rm.id', '=', 'pii.raw_material_id')
-                            ->whereColumn('pii.purchase_invoice_id', 'pi.id')
-                            ->whereNull('pii.deleted_at')
-                            ->where('rm.store_category_id', $storeCategoryId);
-                    });
-            });
-        }
-
-        if ($request->filled('supplier_id')) {
-            $query->where('pi.supplier_id', $request->supplier_id);
-        }
-        if ($fromDate) {
-            $query->whereDate('pi.invoice_date', '>=', $fromDate);
-        }
-        if ($toDate) {
-            $query->whereDate('pi.invoice_date', '<=', $toDate);
-        }
-
-        return $query->select(
-            'pi.id',
-            'pi.supplier_id',
-            's.name as supplier_name',
-            's.code as supplier_code',
-            'pi.invoice_no',
-            'pi.invoice_date',
-            'pi.grand_total',
-            'pi.received_amount'
-        )->orderBy('s.name', 'asc')->orderBy('pi.invoice_date', 'asc')->orderBy('pi.id', 'asc')->get();
-    }
-
-    private function buildSupplierOutstandingSummary(Request $request, int $storeCategoryId, string $search = ''): array
-    {
-        $invoices = $this->getPendingPurchaseInvoicesForStore($request, $storeCategoryId);
-        $toDate = $request->to_date ? date('Y-m-d', strtotime(str_replace('/', '-', $request->to_date))) : null;
-        $referenceDate = $toDate ? \Carbon\Carbon::parse($toDate) : \Carbon\Carbon::now();
-
-        $bySupplier = [];
-        foreach ($invoices as $inv) {
-            $bal = max(0, round((float) $inv->grand_total - (float) $inv->received_amount, 2));
-            if ($bal <= 0) {
-                continue;
-            }
-            $sid = (int) $inv->supplier_id;
-            if (!isset($bySupplier[$sid])) {
-                $bySupplier[$sid] = [
-                    'supplier_id' => $sid,
-                    'supplier_name' => (string) $inv->supplier_name,
-                    'supplier_code' => (string) ($inv->supplier_code ?? ''),
-                    'bills' => 0,
-                    'total' => 0.0,
-                    'b_lt_30' => 0.0,
-                    'b_30_60' => 0.0,
-                    'b_60_90' => 0.0,
-                    'b_gt_90' => 0.0,
-                ];
-            }
-            $invDate = $inv->invoice_date ? \Carbon\Carbon::parse($inv->invoice_date) : null;
-            $days = $invDate ? (int) $invDate->diffInDays($referenceDate, false) : 0;
-            if ($days < 0) {
-                $days = 0;
-            }
-
-            $bySupplier[$sid]['bills']++;
-            $bySupplier[$sid]['total'] += $bal;
-            if ($days < 30) {
-                $bySupplier[$sid]['b_lt_30'] += $bal;
-            } elseif ($days <= 60) {
-                $bySupplier[$sid]['b_30_60'] += $bal;
-            } elseif ($days <= 90) {
-                $bySupplier[$sid]['b_60_90'] += $bal;
-            } else {
-                $bySupplier[$sid]['b_gt_90'] += $bal;
-            }
-        }
-
-        $totalRecords = count($bySupplier);
-        if ($search !== '') {
-            $searchLower = strtolower(trim($search));
-            $bySupplier = array_filter($bySupplier, function ($r) use ($searchLower) {
-                return str_contains(strtolower($r['supplier_name']), $searchLower)
-                    || str_contains(strtolower($r['supplier_code']), $searchLower);
-            });
-        }
-
-        $filteredRecords = count($bySupplier);
-        $sumBills = 0;
-        $sumTotal = 0.0;
-        $sumLt30 = 0.0;
-        $sum30_60 = 0.0;
-        $sum60_90 = 0.0;
-        $sumGt90 = 0.0;
-
-        $rows = [];
-        $i = 1;
-        foreach ($bySupplier as $r) {
-            $sumBills += $r['bills'];
-            $sumTotal += $r['total'];
-            $sumLt30 += $r['b_lt_30'];
-            $sum30_60 += $r['b_30_60'];
-            $sum60_90 += $r['b_60_90'];
-            $sumGt90 += $r['b_gt_90'];
-
-            $supName = htmlspecialchars($r['supplier_name']);
-            $supLink = '<a href="javascript:void(0)" class="fw-bold text-primary" onclick="drillDownSupplierOutstanding(' . $r['supplier_id'] . ', \'' . addslashes($supName) . '\')">' . $supName . ' <i class="ri ri-arrow-right-s-line small"></i></a>';
-
-            $rows[] = [
-                'DT_RowIndex' => $i++,
-                'supplier_id' => $r['supplier_id'],
-                'supplier_name_raw' => $r['supplier_name'],
-                'supplier' => $supLink,
-                'pending_bills' => '<span class="badge rounded-pill bg-label-info">' . $r['bills'] . '</span>',
-                'total_pending' => '<span class="fw-bold text-danger">' . number_format($r['total'], 2) . ' Cr</span>',
-                'b_lt_30' => number_format($r['b_lt_30'], 2) . ' Cr',
-                'b_30_60' => number_format($r['b_30_60'], 2) . ' Cr',
-                'b_60_90' => number_format($r['b_60_90'], 2) . ' Cr',
-                'b_gt_90' => number_format($r['b_gt_90'], 2) . ' Cr',
-            ];
-        }
-
-        return [
-            'total_records' => $totalRecords,
-            'filtered_records' => $filteredRecords,
-            'rows' => $rows,
-            'totals' => [
-                'pending_bills' => number_format($sumBills),
-                'total_pending' => number_format($sumTotal, 2) . ' Cr',
-                'b_lt_30' => number_format($sumLt30, 2) . ' Cr',
-                'b_30_60' => number_format($sum30_60, 2) . ' Cr',
-                'b_60_90' => number_format($sum60_90, 2) . ' Cr',
-                'b_gt_90' => number_format($sumGt90, 2) . ' Cr',
-            ],
-        ];
-    }
-
-    private function buildSupplierOutstandingBillsData(Request $request, int $storeCategoryId): array
-    {
-        $invoices = $this->getPendingPurchaseInvoicesForStore($request, $storeCategoryId);
-        $fromDate = $request->from_date ? date('Y-m-d', strtotime(str_replace('/', '-', $request->from_date))) : null;
-        $toDate = $request->to_date ? date('Y-m-d', strtotime(str_replace('/', '-', $request->to_date))) : null;
-        $referenceDate = $toDate ? \Carbon\Carbon::parse($toDate) : \Carbon\Carbon::now();
-        $searchLower = strtolower(trim((string) ($request->search ?? '')));
-
-        $grouped = $invoices->groupBy('supplier_id');
-        $parties = [];
-        $grandTotal = 0.0;
-        $grandLt30 = 0.0;
-        $grand30_60 = 0.0;
-        $grand60_90 = 0.0;
-        $grandGt90 = 0.0;
-
-        foreach ($grouped as $sid => $supInvs) {
-            $first = $supInvs->first();
-            $supName = (string) ($first->supplier_name ?? 'N/A');
-            $supCode = (string) ($first->supplier_code ?? '');
-            $nameMatch = $searchLower !== '' && (str_contains(strtolower($supName), $searchLower) || str_contains(strtolower($supCode), $searchLower));
-
-            $bills = [];
-            $subTotal = 0.0;
-            $subLt30 = 0.0;
-            $sub30_60 = 0.0;
-            $sub60_90 = 0.0;
-            $subGt90 = 0.0;
-
-            foreach ($supInvs as $inv) {
-                $bal = max(0, round((float) $inv->grand_total - (float) $inv->received_amount, 2));
-                if ($bal <= 0) {
-                    continue;
-                }
-                if ($searchLower !== '' && !$nameMatch && !str_contains(strtolower((string) $inv->invoice_no), $searchLower)) {
-                    continue;
-                }
-
-                $invDate = $inv->invoice_date ? \Carbon\Carbon::parse($inv->invoice_date) : null;
-                $days = $invDate ? (int) $invDate->diffInDays($referenceDate, false) : 0;
-                if ($days < 0) {
-                    $days = 0;
-                }
-
-                $bLt30 = 0.0;
-                $b30_60 = 0.0;
-                $b60_90 = 0.0;
-                $bGt90 = 0.0;
-
-                if ($days < 30) {
-                    $bLt30 = $bal;
-                } elseif ($days <= 60) {
-                    $b30_60 = $bal;
-                } elseif ($days <= 90) {
-                    $b60_90 = $bal;
-                } else {
-                    $bGt90 = $bal;
-                }
-
-                $subTotal += $bal;
-                $subLt30 += $bLt30;
-                $sub30_60 += $b30_60;
-                $sub60_90 += $b60_90;
-                $subGt90 += $bGt90;
-
-                $bills[] = [
-                    'date' => $invDate ? $invDate->format('d-M-y') : '-',
-                    'invoice_no' => $inv->invoice_no,
-                    'pending_amount' => $bal,
-                    'b_lt_30' => $bLt30,
-                    'b_30_60' => $b30_60,
-                    'b_60_90' => $b60_90,
-                    'b_gt_90' => $bGt90,
-                    'due_by_days' => $days,
-                ];
-            }
-
-            if (empty($bills) || $subTotal <= 0) {
-                continue;
-            }
-
-            $grandTotal += $subTotal;
-            $grandLt30 += $subLt30;
-            $grand30_60 += $sub30_60;
-            $grand60_90 += $sub60_90;
-            $grandGt90 += $subGt90;
-
-            $parties[] = [
-                'supplier_name' => $supName,
-                'supplier_code' => $supCode,
-                'bills' => $bills,
-                'subtotal' => [
-                    'pending_amount' => round($subTotal, 2),
-                    'b_lt_30' => round($subLt30, 2),
-                    'b_30_60' => round($sub30_60, 2),
-                    'b_60_90' => round($sub60_90, 2),
-                    'b_gt_90' => round($subGt90, 2),
-                ],
-            ];
-        }
-
-        $periodText = ($fromDate && $toDate)
-            ? (\Carbon\Carbon::parse($fromDate)->format('j-M-y') . ' to ' . \Carbon\Carbon::parse($toDate)->format('j-M-y'))
-            : ($fromDate ? ('From ' . \Carbon\Carbon::parse($fromDate)->format('j-M-y')) : ($toDate ? ('Up to ' . \Carbon\Carbon::parse($toDate)->format('j-M-y')) : 'All Dates'));
-
-        $partyTitle = count($parties) === 1 ? $parties[0]['supplier_name'] : 'All Suppliers';
-
-        return [
-            'store_label' => $this->resolvePurchaseStoreLabel($storeCategoryId),
-            'party_title' => $partyTitle,
-            'period' => $periodText,
-            'parties' => $parties,
-            'grand_total' => [
-                'pending_amount' => round($grandTotal, 2),
-                'b_lt_30' => round($grandLt30, 2),
-                'b_30_60' => round($grand30_60, 2),
-                'b_60_90' => round($grand60_90, 2),
-                'b_gt_90' => round($grandGt90, 2),
-            ],
-        ];
-    }
-
-    public function exportSupplierOutstandingExcel(Request $request)
-    {
-        @ini_set('memory_limit', '512M');
-        @set_time_limit(300);
-
-        $catId = (int) ($request->store_category_id ?: 1);
-        $data = $this->buildSupplierOutstandingBillsData($request, $catId);
-        $slug = preg_replace('/[^a-zA-Z0-9_-]+/', '_', $data['store_label'] . '_' . $data['party_title']);
-
-        return \Maatwebsite\Excel\Facades\Excel::download(
-            new \App\Exports\SupplierOutstandingExport(
-                $data['store_label'],
-                $data['party_title'],
-                $data['period'],
-                $data['parties'],
-                $data['grand_total']
-            ),
-            'Supplier_Outstanding_' . $slug . '_' . date('Ymd_His') . '.xlsx'
-        );
-    }
-
-    public function exportSupplierOutstandingPdf(Request $request)
-    {
-        @ini_set('memory_limit', '512M');
-        @set_time_limit(300);
-
-        $catId = (int) ($request->store_category_id ?: 1);
-        $data = $this->buildSupplierOutstandingBillsData($request, $catId);
-        $companyName = DB::table('settings')->value('company_name') ?: 'NACHIAS FASHION PRIVATE LIMITED';
-
-        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('reports.purchase_reports.supplier_outstanding_pdf', [
-            'store_label' => $data['store_label'],
-            'party_title' => $data['party_title'],
-            'period' => $data['period'],
-            'parties' => $data['parties'],
-            'grand_total' => $data['grand_total'],
-            'company_name' => $companyName,
-        ])->setPaper('a4', 'landscape');
-
-        $slug = preg_replace('/[^a-zA-Z0-9_-]+/', '_', $data['store_label'] . '_' . $data['party_title']);
-        return $pdf->download('Supplier_Outstanding_' . $slug . '_' . date('Ymd_His') . '.pdf');
     }
 }
 

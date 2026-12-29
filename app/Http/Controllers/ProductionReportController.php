@@ -15,12 +15,16 @@ use App\Models\Attendance;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Maatwebsite\Excel\Facades\Excel;
+use App\Exports\ProductionPlanningExport;
+use App\Exports\EmployeeServiceMatrixExport;
 use Barryvdh\DomPDF\Facade\Pdf;
 use App\Models\ProductionService;
 use App\Models\Brand;
 use App\Models\Style;
 use App\Models\ProcessSchedule;
 use App\Models\OperationStageTarget;
+use App\Models\User;
+use App\Models\Department;
 
 class ProductionReportController extends Controller
 {
@@ -35,6 +39,7 @@ class ProductionReportController extends Controller
         $cuttingEmployees = $this->getCuttingEmployees();
         $cuttingPlants = $this->getCuttingPlants();
         $operationStages = OperationStage::whereNull('deleted_at')->orderBy('id')->get();
+        $departments = Department::where('status', 'Active')->whereNull('deleted_at')->orderBy('department')->get(['id', 'department']);
         $usedBrandIds = DB::table('job_card_entries')->whereNotNull('brand_id')->distinct()->pluck('brand_id')->toArray();
         $brands = Brand::whereNull('deleted_at')->whereIn('id', $usedBrandIds)->orderBy('brand_name')->get();
         $allStageServices = ProductionService::whereNull('deleted_at')->where('status', 'Active')->orderBy('sequence')->orderBy('id')->get(['id', 'operation_stage_id', 'service_name', 'service_code'])
@@ -52,7 +57,7 @@ class ProductionReportController extends Controller
 
         $jcStatuses = ['Production In Progress', 'Production Completed'];
 
-        return view('reports/production_report', compact('units', 'cuttingEmployees', 'cuttingPlants', 'operationStages', 'brands', 'allStageServices', 'jcStatuses'));
+        return view('reports/production_report', compact('units', 'cuttingEmployees', 'cuttingPlants', 'operationStages', 'departments', 'brands', 'allStageServices', 'jcStatuses'));
     }
 
     public function getCuttingEmployees()
@@ -109,7 +114,7 @@ class ProductionReportController extends Controller
                                     $oq->where('service_provider_id', $unitId);
                                 })
                                 ->orWhereHas('tasks.stage', function ($sq) use ($unitId) {
-                                    $sq->where('service_provider_id', $unitId);
+                                    $sq->where('scheduled_to', $unitId);
                                 });
                         });
                     }
@@ -210,10 +215,15 @@ class ProductionReportController extends Controller
 
                             $assignments = $stageTasks->flatMap->assignments;
 
-                            if ($allStageTasksCompleted && $assignments->isEmpty()) {
-                                $latestTaskDate = $stageTasks->max('updated_at');
+                            if ($allStageTasksCompleted) {
+                                $latestTaskDate = $assignments->isNotEmpty()
+                                    ? ($assignments->max('updated_at') ?? $stageTasks->max('updated_at'))
+                                    : $stageTasks->max('updated_at');
                                 if ($fromDate && $latestTaskDate && $latestTaskDate < $openingDate . ' 00:00:00') {
                                     $openingOutward = $openingInward;
+                                    $periodOutward = 0;
+                                } elseif ($latestTaskDate && $latestTaskDate > $closingDate . ' 23:59:59') {
+                                    $openingOutward = 0;
                                     $periodOutward = 0;
                                 } else {
                                     $openingOutward = 0;
@@ -223,10 +233,23 @@ class ProductionReportController extends Controller
                                 $openingOutward = 0;
                                 $periodOutward = 0;
                             } else {
-                                $serviceCompletions = $assignments->groupBy('service_id')->map(function ($group) use ($openingDate, $closingDate) {
+                                $serviceCompletions = $assignments->groupBy('service_id')->map(function ($group) use ($openingDate, $closingDate, $openingInward, $periodInward) {
+                                    $issued = floatval($group->sum('issue_qty'));
+                                    $opening = floatval($group->where('updated_at', '<', $openingDate . ' 00:00:00')->sum('completed_qty'));
+                                    $period = floatval($group->where('updated_at', '>=', $openingDate . ' 00:00:00')->where('updated_at', '<=', $closingDate . ' 23:59:59')->sum('completed_qty'));
+
+                                    // If a partial/sleeve-specific service (e.g. Fusing Cuff 59/59) completed 100% of its issue_qty,
+                                    // it should not cap the stage below the full inward quantity.
+                                    if ($issued > 0 && $opening >= $issued) {
+                                        $opening = $openingInward;
+                                    }
+                                    if ($issued > 0 && ($opening + $period) >= $issued) {
+                                        $period = $periodInward + max(0, $openingInward - $opening);
+                                    }
+
                                     return [
-                                        'opening' => $group->where('updated_at', '<', $openingDate . ' 00:00:00')->sum('completed_qty'),
-                                        'period' => $group->where('updated_at', '>=', $openingDate . ' 00:00:00')->where('updated_at', '<=', $closingDate . ' 23:59:59')->sum('completed_qty'),
+                                        'opening' => $opening,
+                                        'period' => $period,
                                     ];
                                 });
 
@@ -242,8 +265,8 @@ class ProductionReportController extends Controller
                                 return $t->stage && $t->stage->serviceProvider;
                             });
                             $stageOp = $jc->operations->firstWhere('operation_stage_id', $stageId);
-                            $unitIdForStage = ($stageTaskWithUnit && $stageTaskWithUnit->stage && $stageTaskWithUnit->stage->service_provider_id)
-                                ? $stageTaskWithUnit->stage->service_provider_id
+                            $unitIdForStage = ($stageTaskWithUnit && $stageTaskWithUnit->stage && $stageTaskWithUnit->stage->scheduled_to)
+                                ? $stageTaskWithUnit->stage->scheduled_to
                                 : (($stageOp && $stageOp->service_provider_id)
                                     ? $stageOp->service_provider_id
                                     : $jc->service_provider_id);
@@ -876,10 +899,37 @@ class ProductionReportController extends Controller
 
                 case 'department-efficiency':
                     $stages = OperationStage::active()->orderBy('id', 'asc')->get();
+                    $stageTargetsQuery = OperationStageTarget::query();
+                    if ($unitId) {
+                        $stageTargetsQuery->where('service_provider_id', $unitId);
+                    }
+                    $stageTargetsByStage = $stageTargetsQuery
+                        ->select('operation_stage_id', DB::raw('SUM(target_qty) as total_target'))
+                        ->groupBy('operation_stage_id')
+                        ->pluck('total_target', 'operation_stage_id');
+
+                    $wdStart = $fromDate ? Carbon::parse($fromDate) : Carbon::now()->startOfMonth();
+                    $wdEnd = $toDate ? Carbon::parse($toDate) : Carbon::now()->endOfMonth();
+                    if ($wdStart->gt($wdEnd)) {
+                        [$wdStart, $wdEnd] = [$wdEnd, $wdStart];
+                    }
+                    $workingDays = 0;
+                    $wdCurr = $wdStart->copy();
+                    while ($wdCurr->lte($wdEnd)) {
+                        if (!$wdCurr->isSunday()) {
+                            $workingDays++;
+                        }
+                        $wdCurr->addDay();
+                    }
+                    $workingDays = max(1, $workingDays);
+
                     $rows = [];
                     $totalTarget = 0;
+                    $totalCost = 0;
+                    $totalTargetTotal = 0;
                     $totalPlan = 0;
                     $totalActual = 0;
+                    $totalActualCost = 0;
 
                     foreach ($stages as $stage) {
                         $tasksQuery = Task::with(['jobCard.serviceProvider', 'assignments', 'stage'])
@@ -955,14 +1005,48 @@ class ProductionReportController extends Controller
                             }
                         }
 
-                        $targetVal = $stage->target !== null ? (float) $stage->target : null;
-                        if ($targetVal !== null) {
+                        $unitTargetSum = $stageTargetsByStage->get($stage->id);
+                        if ($unitTargetSum !== null && (float) $unitTargetSum > 0) {
+                            $targetVal = (float) $unitTargetSum;
+                        } elseif ($stage->target !== null && (float) $stage->target > 0) {
+                            $targetVal = (float) $stage->target;
+                        } else {
+                            $targetVal = null;
+                        }
+
+                        $costVal = ($stage->cost !== null && (float) $stage->cost > 0) ? (float) $stage->cost : null;
+                        $hasTarget = $targetVal !== null && $targetVal > 0;
+
+                        $targetTotal = $hasTarget ? ($targetVal * $workingDays) : 0;
+                        if ($hasTarget) {
                             $totalTarget += $targetVal;
+                            $totalTargetTotal += $targetTotal;
+                        }
+                        if ($costVal !== null) {
+                            $totalCost += $costVal;
                         }
                         $totalPlan += $stagePlan;
                         $totalActual += $stageActual;
 
-                        $stageEfficiency = ($stagePlan > 0) ? round(($stageActual / $stagePlan) * 100, 1) : 0;
+                        $stagePending = $hasTarget ? ($stageActual - $targetTotal) : ($stageActual - $stagePlan);
+                        if ($hasTarget && $targetTotal > 0) {
+                            $stageEfficiency = round(($stageActual / $targetTotal) * 100, 1);
+                        } elseif ($stagePlan > 0) {
+                            $stageEfficiency = round(($stageActual / $stagePlan) * 100, 1);
+                        } else {
+                            $stageEfficiency = 0;
+                        }
+
+                        $perDayRaw = $workingDays > 0 ? ($stageActual / $workingDays) : 0;
+                        $perDayRounded = round($perDayRaw);
+
+                        $actualCostVal = null;
+                        $diffVal = null;
+                        if ($hasTarget && $costVal !== null && $perDayRaw > 0) {
+                            $actualCostVal = ($targetVal * $costVal) / $perDayRaw;
+                            $diffVal = $costVal - $actualCostVal;
+                            $totalActualCost += $actualCostVal;
+                        }
 
                         $effBadgeClass = 'bg-label-danger';
                         if ($stageEfficiency >= 95)
@@ -983,31 +1067,50 @@ class ProductionReportController extends Controller
 
                         $deptHtml = '<a href="javascript:void(0)" class="fw-bold text-primary view-dept-tasks text-decoration-none" data-stage-id="' . $stage->id . '" data-stage-name="' . htmlspecialchars($stage->operation_stage_name) . '">' . htmlspecialchars($stage->operation_stage_name) . ' <i class="ri ri-external-link-line small opacity-75 ms-1"></i></a>';
 
-                        $stagePending = max(0, $stagePlan - $stageActual);
+                        $pendingClass = $stagePending >= 0 ? 'text-success' : 'text-danger';
+                        $diffHtml = '<span class="text-muted">-</span>';
+                        $lossProfitHtml = '<span class="text-muted">-</span>';
+                        if ($diffVal !== null) {
+                            $diffRounded = round($diffVal, 2);
+                            $diffClass = $diffRounded >= 0 ? 'text-success' : 'text-danger';
+                            $diffHtml = '<span class="fw-bold ' . $diffClass . '">' . number_format($diffRounded, 2) . '</span>';
+                            if ($diffRounded > 0) {
+                                $lossProfitHtml = '<span class="badge bg-label-success rounded-pill px-2">Profit</span>';
+                            } elseif ($diffRounded < 0) {
+                                $lossProfitHtml = '<span class="badge bg-label-danger rounded-pill px-2">Loss</span>';
+                            }
+                        }
 
                         $rows[] = [
                             'stage_id' => $stage->id,
                             'operation' => $deptHtml,
-                            'target' => $targetVal !== null ? number_format($targetVal) . ' Pcs' : '<span class="text-muted">-</span>',
-                            'plan' => '<span class="text-primary fw-bold">' . number_format($stagePlan) . ' Pcs</span>',
-                            'actual' => '<span class="text-success fw-bold">' . number_format($stageActual) . ' Pcs</span>',
-                            'pending' => '<span class="text-danger fw-bold">' . number_format($stagePending) . ' Pcs</span>',
-                            'efficiency' => '<span class="badge ' . $effBadgeClass . ' rounded-pill px-3 py-1 fs-6">' . $stageEfficiency . '%</span>',
-                            'working_hours' => '<span class="fw-semibold">8</span>',
+                            'target' => $hasTarget ? number_format($targetVal) : '<span class="text-muted">-</span>',
+                            'cost' => $costVal !== null ? number_format($costVal, 2) : '<span class="text-muted">-</span>',
+                            'working_days' => $hasTarget ? (string) $workingDays : '<span class="text-muted">-</span>',
+                            'target_total' => $hasTarget ? number_format($targetTotal) : '<span class="text-muted">-</span>',
+                            'plan' => '<span class="text-primary fw-bold">' . number_format($stagePlan) . '</span>',
+                            'actual' => '<span class="text-success fw-bold">' . number_format($stageActual) . '</span>',
+                            'pending' => ($hasTarget || $stageActual > 0 || $stagePlan > 0) ? '<span class="' . $pendingClass . ' fw-bold">' . number_format($stagePending) . '</span>' : '<span class="text-muted">-</span>',
+                            'efficiency' => ($hasTarget || $stagePlan > 0) ? '<span class="badge ' . $effBadgeClass . ' rounded-pill px-3 py-1 fs-6">' . $stageEfficiency . '%</span>' : '<span class="text-muted">-</span>',
+                            'per_day' => ($stageActual > 0) ? number_format($perDayRounded) : '<span class="text-muted">-</span>',
+                            'actual_cost' => $actualCostVal !== null ? number_format($actualCostVal, 2) : '<span class="text-muted">-</span>',
+                            'diff' => $diffHtml,
+                            'loss_profit' => $lossProfitHtml,
                             'delay_details' => $delayDetailsHtml,
                             '_search_text' => strtolower(implode(' ', [
                                 $stage->operation_stage_name,
                                 $targetVal ?? '',
-                                ($targetVal !== null ? number_format($targetVal) : ''),
+                                $costVal ?? '',
+                                $workingDays,
+                                $targetTotal,
                                 $stagePlan,
-                                number_format($stagePlan),
                                 $stageActual,
-                                number_format($stageActual),
                                 $stagePending,
-                                number_format($stagePending),
-                                $stageEfficiency,
                                 $stageEfficiency . '%',
-                                '8'
+                                $perDayRounded,
+                                $actualCostVal !== null ? number_format($actualCostVal, 2) : '',
+                                $diffVal !== null ? number_format($diffVal, 2) : '',
+                                ($diffVal !== null ? ($diffVal > 0 ? 'profit' : ($diffVal < 0 ? 'loss' : '')) : '')
                             ]))
                         ];
                     }
@@ -1024,8 +1127,12 @@ class ProductionReportController extends Controller
                     $recordsFiltered = count($filteredRows);
                     $pageData = $isExport ? $filteredRows : array_slice($filteredRows, $start, $length);
 
-                    $overallEfficiency = ($totalPlan > 0) ? round(($totalActual / $totalPlan) * 100, 1) : 0;
-                    $totalPending = max(0, $totalPlan - $totalActual);
+                    $overallEfficiency = ($totalTargetTotal > 0)
+                        ? round(($totalActual / $totalTargetTotal) * 100, 1)
+                        : (($totalPlan > 0) ? round(($totalActual / $totalPlan) * 100, 1) : 0);
+                    $totalPending = $totalTargetTotal > 0 ? ($totalActual - $totalTargetTotal) : ($totalActual - $totalPlan);
+                    $totalDiff = $totalCost - $totalActualCost;
+                    $totalLossProfit = $totalDiff > 0 ? 'Profit' : ($totalDiff < 0 ? 'Loss' : '-');
 
                     return response()->json([
                         'draw' => $draw,
@@ -1034,11 +1141,17 @@ class ProductionReportController extends Controller
                         'data' => $pageData,
                         'meta' => [
                             'total_target' => number_format($totalTarget) . ' Pcs',
+                            'total_cost' => number_format($totalCost, 2),
+                            'working_days' => $workingDays,
+                            'total_target_total' => number_format($totalTargetTotal) . ' Pcs',
                             'total_plan' => number_format($totalPlan) . ' Pcs',
                             'total_actual' => number_format($totalActual) . ' Pcs',
                             'total_pending' => number_format($totalPending) . ' Pcs',
                             'overall_efficiency' => $overallEfficiency . '%',
-                            'efficiency_val' => $overallEfficiency
+                            'efficiency_val' => $overallEfficiency,
+                            'total_actual_cost' => number_format($totalActualCost, 2),
+                            'total_diff' => number_format($totalDiff, 2),
+                            'total_loss_profit' => $totalLossProfit,
                         ],
                         'totals' => [
                             'target' => ($totalTarget > 0) ? number_format($totalTarget) . ' Pcs' : '-',
@@ -2092,6 +2205,9 @@ class ProductionReportController extends Controller
                 case 'production-planning':
                     return $this->getProductionPlanningData($request);
 
+                case 'employee-service-matrix':
+                    return $this->getEmployeeServiceMatrixData($request);
+
                 default:
                     return response()->json([
                         'draw' => $draw,
@@ -2250,12 +2366,37 @@ class ProductionReportController extends Controller
         $cuttingEmployees = $this->getCuttingEmployees();
         $cuttingPlants = $this->getCuttingPlants();
 
+        // Store Stock (Stage 1 - Cutting): Production Movements outward_qty where not issued to next stage (> 1)
+        $jcIdsForStore = $jobCards->pluck('id')->all();
+        $storeMovementsMap = [];
+        if (!empty($jcIdsForStore)) {
+            $storeMovementsMap = DB::table('production_movements')
+                ->whereIn('job_card_id', $jcIdsForStore)
+                ->where('operation_stage_id', 1)
+                ->whereNull('deleted_at')
+                ->whereNotExists(function ($sub) {
+                    $sub->select(DB::raw(1))
+                        ->from('tasks as nt')
+                        ->leftJoin('process_schedules as nps', 'nt.stage_id', '=', 'nps.id')
+                        ->join('task_assign_employees as ntae', 'ntae.task_id', '=', 'nt.id')
+                        ->whereColumn('nt.job_card_entry_id', 'production_movements.job_card_id')
+                        ->whereNull('nt.deleted_at')
+                        ->whereNull('ntae.deleted_at')
+                        ->whereRaw('COALESCE(nps.operation_stage_id, nt.stage_id) > ?', [1]);
+                })
+                ->select('job_card_id', DB::raw('SUM(outward_qty) as total_outward'))
+                ->groupBy('job_card_id')
+                ->pluck('total_outward', 'job_card_id')
+                ->toArray();
+        }
+
         $rows = [];
         $summaryColTotals = [
             'master_total' => 0,
             'cutting_bundleing_qty' => 0,
             'fusing_qty' => 0,
             'logo_qty' => 0,
+            'store_stock' => 0,
             'issue_total' => 0,
             'target_per_day' => 0
         ];
@@ -2321,6 +2462,12 @@ class ProductionReportController extends Controller
             $summaryColTotals['fusing_qty'] += $fusingQty;
             $summaryColTotals['logo_qty'] += $logoQty;
 
+            $storeStockQty = 0;
+            foreach ($dayJcs as $jc) {
+                $storeStockQty += isset($storeMovementsMap[$jc->id]) ? (float) $storeMovementsMap[$jc->id] : 0;
+            }
+            $summaryColTotals['store_stock'] += $storeStockQty;
+
             $plantQuantities = [];
             $issueTotal = 0;
 
@@ -2362,7 +2509,7 @@ class ProductionReportController extends Controller
             }
 
             $targetPerDay = $defaultDailyTarget; 
-            $efficiencyVal = ($targetPerDay > 0 && $issueTotal > 0) ? round(($issueTotal / $targetPerDay) * 100) : 0;
+            $efficiencyVal = ($targetPerDay > 0 && $masterTotal > 0) ? round(($masterTotal / $targetPerDay) * 100) : 0;
             $summaryColTotals['target_per_day'] += $targetPerDay;
 
             $effClass = 'text-danger';
@@ -2401,9 +2548,11 @@ class ProductionReportController extends Controller
             $row['cutting_bundleing_qty'] = $formatNum($bundleingQty);
             $row['fusing_qty'] = $formatNum($fusingQty);
             $row['logo_qty'] = $formatNum($logoQty);
+            $row['store_stock'] = $formatNum($storeStockQty);
             if ($bundleingQty > 0) { $searchTextParts[] = (string) $bundleingQty . ' ' . number_format($bundleingQty); }
             if ($fusingQty > 0) { $searchTextParts[] = (string) $fusingQty . ' ' . number_format($fusingQty); }
             if ($logoQty > 0) { $searchTextParts[] = (string) $logoQty . ' ' . number_format($logoQty); }
+            if ($storeStockQty > 0) { $searchTextParts[] = (string) $storeStockQty . ' ' . number_format($storeStockQty); }
             $searchTextParts[] = (string) $masterTotal . ' ' . number_format($masterTotal);
             $searchTextParts[] = (string) $issueTotal . ' ' . number_format($issueTotal);
             $searchTextParts[] = (string) $targetPerDay . ' ' . number_format($targetPerDay);
@@ -2435,7 +2584,8 @@ class ProductionReportController extends Controller
         $actualIssueTotal = $summaryColTotals['issue_total'];
         $loss = $actualIssueTotal - $targetForDaysWorked;
         $avgDailyActual = ($totalDaysWorked > 0) ? round($actualIssueTotal / $totalDaysWorked) : 0;
-        $overallEfficiency = ($targetForDaysWorked > 0) ? round(($actualIssueTotal / $targetForDaysWorked) * 100) : 0;
+        $actualMasterTotal = $summaryColTotals['master_total'];
+        $overallEfficiency = ($targetForDaysWorked > 0 && $actualMasterTotal > 0) ? round(($actualMasterTotal / $targetForDaysWorked) * 100) : 0;
 
         $dailyTargetAvg = ($totalDaysWorked > 0) ? ($targetForDaysWorked / $totalDaysWorked) : $defaultDailyTarget;
         $daysBackward = ($dailyTargetAvg > 0) ? round(abs($loss) / $dailyTargetAvg, 2) : 0;
@@ -2455,6 +2605,7 @@ class ProductionReportController extends Controller
         $totalRow['cutting_bundleing_qty'] = number_format($summaryColTotals['cutting_bundleing_qty']);
         $totalRow['fusing_qty'] = number_format($summaryColTotals['fusing_qty']);
         $totalRow['logo_qty'] = number_format($summaryColTotals['logo_qty']);
+        $totalRow['store_stock'] = number_format($summaryColTotals['store_stock']);
         foreach ($cuttingPlants as $plant) {
             $totalRow['plant_' . $plant->id] = number_format($summaryColTotals['plant_' . $plant->id]);
         }
@@ -2474,6 +2625,7 @@ class ProductionReportController extends Controller
         $avgRow['cutting_bundleing_qty'] = number_format(round($summaryColTotals['cutting_bundleing_qty'] / $daysCountForAvg));
         $avgRow['fusing_qty'] = number_format(round($summaryColTotals['fusing_qty'] / $daysCountForAvg));
         $avgRow['logo_qty'] = number_format(round($summaryColTotals['logo_qty'] / $daysCountForAvg));
+        $avgRow['store_stock'] = number_format(round($summaryColTotals['store_stock'] / $daysCountForAvg));
         foreach ($cuttingPlants as $plant) {
             $avgRow['plant_' . $plant->id] = number_format(round($summaryColTotals['plant_' . $plant->id] / $daysCountForAvg));
         }
@@ -2753,7 +2905,7 @@ class ProductionReportController extends Controller
             'count' => '-'
         ];
 
-        $effectiveDays = max(1, $workedDaysCount);
+        $effectiveDays = max(1, $activeDates->count());
         $avgRow = [
             'date' => 'AVERAGE',
             'trimming' => $summaryColTotals['trimming'] > 0 ? number_format(round($summaryColTotals['trimming'] / $effectiveDays), 0) : '-',
@@ -3340,6 +3492,120 @@ class ProductionReportController extends Controller
         ]);
     }
 
+    public function exportStageWiseWipPdf(Request $request)
+    {
+        $request->merge([
+            'export' => 1,
+            'length' => -1,
+            'start' => 0,
+        ]);
+
+        $payload = $this->getStageWiseWipData($request)->getData(true);
+        $rows = $payload['data'] ?? [];
+        $meta = $payload['meta'] ?? [];
+        $allServices = $meta['services'] ?? [];
+
+        $visibleServicesParam = trim((string) $request->get('visible_services', ''));
+        if ($visibleServicesParam !== '') {
+            if ($visibleServicesParam === 'none') {
+                $visibleServices = [];
+            } else {
+                $allowedIds = array_map('strval', array_filter(explode(',', $visibleServicesParam)));
+                $visibleServices = array_values(array_filter($allServices, function ($svc) use ($allowedIds) {
+                    return in_array((string) ($svc['id'] ?? ''), $allowedIds, true);
+                }));
+            }
+        } else {
+            $visibleServices = $allServices;
+        }
+
+        $stageName = $meta['stage_name'] ?? 'CUTTING';
+        $title = 'HO ' . $stageName . ' Section Stage Wise WIP Report';
+        $safeStage = preg_replace('/[^A-Za-z0-9_-]+/', '_', $stageName);
+        $fileName = 'HO_' . $safeStage . '_Stage_Wise_WIP_Report_' . date('Ymd_His') . '.pdf';
+
+        $pdf = Pdf::loadView('reports.production_report._stage_wise_wip_pdf', [
+            'title' => $title,
+            'rows' => $rows,
+            'meta' => $meta,
+            'visibleServices' => $visibleServices,
+            'filters' => [
+                'from_date' => $request->get('from_date'),
+                'to_date' => $request->get('to_date'),
+                'search' => is_array($request->search) ? ($request->search['value'] ?? '') : $request->get('search', ''),
+            ],
+        ]);
+
+        $pdf->setPaper('A3', 'landscape');
+
+        return $pdf->download($fileName);
+    }
+
+    public function exportProductionPlanningPdf(Request $request)
+    {
+        $request->merge([
+            'view_mode' => 'register',
+            'export' => 1,
+            'length' => -1,
+            'start' => 0,
+        ]);
+
+        $payload = $this->getProductionPlanningData($request)->getData(true);
+        $groups = $payload['register_groups'] ?? [];
+        $meta = $payload['meta'] ?? [];
+
+        $title = 'Production Planning Report';
+        $fileName = 'Production_Planning_Report_' . date('Ymd_His') . '.pdf';
+
+        $pdf = Pdf::loadView('reports.production_report._production_planning_pdf', [
+            'title' => $title,
+            'groups' => $groups,
+            'meta' => $meta,
+            'filters' => [
+                'from_date' => $request->get('from_date'),
+                'to_date' => $request->get('to_date'),
+                'stage_id' => $request->get('stage_id'),
+                'search' => is_array($request->search) ? ($request->search['value'] ?? '') : $request->get('search', ''),
+            ],
+        ]);
+
+        $pdf->setPaper('A4', 'portrait');
+
+        return $pdf->download($fileName);
+    }
+
+    public function exportProductionPlanningExcel(Request $request)
+    {
+        $request->merge([
+            'view_mode' => 'register',
+            'export' => 1,
+            'length' => -1,
+            'start' => 0,
+        ]);
+
+        $payload = $this->getProductionPlanningData($request)->getData(true);
+        $groups = $payload['register_groups'] ?? [];
+        $meta = $payload['meta'] ?? [];
+
+        $title = 'Production Planning Report';
+        $fileName = 'Production_Planning_Report_' . date('Ymd_His') . '.xlsx';
+
+        return Excel::download(
+            new ProductionPlanningExport(
+                $title,
+                $groups,
+                $meta,
+                [
+                    'from_date' => $request->get('from_date'),
+                    'to_date' => $request->get('to_date'),
+                    'stage_id' => $request->get('stage_id'),
+                    'search' => is_array($request->search) ? ($request->search['value'] ?? '') : $request->get('search', ''),
+                ]
+            ),
+            $fileName
+        );
+    }
+
     private function parseReportDate($dateStr)
     {
         if (empty($dateStr) || $dateStr === 'DD-MM-YYYY' || trim($dateStr) === '') {
@@ -3400,6 +3666,11 @@ class ProductionReportController extends Controller
                     ->where(function ($sq) use ($stageId) {
                         $sq->where('tasks.stage_id', $stageId)
                            ->orWhere('process_schedules.operation_stage_id', $stageId);
+                    })
+                    ->whereExists(function ($prSub) {
+                        $prSub->select(DB::raw(1))
+                            ->from('production_receipts')
+                            ->whereColumn('production_receipts.job_card_id', 'job_card_entries.id');
                     });
             });
 
@@ -3468,11 +3739,12 @@ class ProductionReportController extends Controller
 
         if (!empty($allJcIds)) {
             $pageQuery = (clone $jcQuery)
-                ->orderBy('job_card_date', 'desc')
-                ->orderBy('id', 'desc')
+                ->orderBy('job_card_date', 'asc')
+                ->orderBy('id', 'asc')
                 ->with([
                     'brand:id,brand_name,code',
                     'fabricDetails:id,job_card_entry_id,stock_entry_id,art_no,mtr,fs_qty,hs_qty',
+                    'fabricDetails.layMarks:id,job_card_fabric_detail_id,lay_mark_meter,no_of_lay',
                 ]);
             if (!$isExport) {
                 $pageQuery->skip($start)->take($length);
@@ -3511,6 +3783,16 @@ class ProductionReportController extends Controller
                 $receipts = DB::table('production_receipts')
                     ->join('production_receipt_items', 'production_receipts.id', '=', 'production_receipt_items.production_receipt_id')
                     ->whereIn('production_receipts.job_card_id', $pageJobCardIds)
+                    ->whereNotExists(function ($sub) use ($stageId) {
+                        $sub->select(DB::raw(1))
+                            ->from('tasks as nt')
+                            ->leftJoin('process_schedules as nps', 'nt.stage_id', '=', 'nps.id')
+                            ->join('task_assign_employees as ntae', 'ntae.task_id', '=', 'nt.id')
+                            ->whereColumn('nt.job_card_entry_id', 'production_receipts.job_card_id')
+                            ->whereNull('nt.deleted_at')
+                            ->whereNull('ntae.deleted_at')
+                            ->whereRaw('COALESCE(nps.operation_stage_id, nt.stage_id) > ?', [$stageId]);
+                    })
                     ->select('production_receipts.job_card_id', DB::raw('SUM(production_receipt_items.completed_qty) as total_received'))
                     ->groupBy('production_receipts.job_card_id')
                     ->pluck('total_received', 'production_receipts.job_card_id')
@@ -3520,6 +3802,16 @@ class ProductionReportController extends Controller
                     ->whereIn('job_card_id', $pageJobCardIds)
                     ->where('operation_stage_id', $stageId)
                     ->whereNull('deleted_at')
+                    ->whereNotExists(function ($sub) use ($stageId) {
+                        $sub->select(DB::raw(1))
+                            ->from('tasks as nt')
+                            ->leftJoin('process_schedules as nps', 'nt.stage_id', '=', 'nps.id')
+                            ->join('task_assign_employees as ntae', 'ntae.task_id', '=', 'nt.id')
+                            ->whereColumn('nt.job_card_entry_id', 'production_movements.job_card_id')
+                            ->whereNull('nt.deleted_at')
+                            ->whereNull('ntae.deleted_at')
+                            ->whereRaw('COALESCE(nps.operation_stage_id, nt.stage_id) > ?', [$stageId]);
+                    })
                     ->select('job_card_id', DB::raw('SUM(outward_qty) as total_outward'))
                     ->groupBy('job_card_id')
                     ->pluck('total_outward', 'job_card_id')
@@ -3548,32 +3840,60 @@ class ProductionReportController extends Controller
                 }
             }
 
+            $serviceIds = $services->pluck('id')->all();
+            $jcQtyById = $matchingJcs->pluck('grand_total_qty', 'id')->all();
+            foreach ($serviceIds as $svcId) {
+                $serviceWipSums[$svcId] = $totalCuttingSum;
+            }
+
             // Global totals across all matching job cards
             foreach (array_chunk($allJcIds, 1000) as $idChunk) {
-                $totalMtrsSum += (float) DB::table('job_card_fabric_details')
-                    ->whereIn('job_card_entry_id', $idChunk)
-                    ->whereNull('deleted_at')
-                    ->sum('mtr');
+                $totalMtrsSum += (float) DB::table('job_card_lay_marks as jclm')
+                    ->join('job_card_fabric_details as jcfd', 'jclm.job_card_fabric_detail_id', '=', 'jcfd.id')
+                    ->whereIn('jcfd.job_card_entry_id', $idChunk)
+                    ->whereNull('jcfd.deleted_at')
+                    ->sum(DB::raw('jclm.lay_mark_meter * CASE WHEN COALESCE(jclm.no_of_lay, 0) > 0 THEN jclm.no_of_lay ELSE 1 END'));
 
                 $totalStoreStockSum += (float) DB::table('production_receipts')
                     ->join('production_receipt_items', 'production_receipts.id', '=', 'production_receipt_items.production_receipt_id')
                     ->whereIn('production_receipts.job_card_id', $idChunk)
+                    ->whereNotExists(function ($sub) use ($stageId) {
+                        $sub->select(DB::raw(1))
+                            ->from('tasks as nt')
+                            ->leftJoin('process_schedules as nps', 'nt.stage_id', '=', 'nps.id')
+                            ->join('task_assign_employees as ntae', 'ntae.task_id', '=', 'nt.id')
+                            ->whereColumn('nt.job_card_entry_id', 'production_receipts.job_card_id')
+                            ->whereNull('nt.deleted_at')
+                            ->whereNull('ntae.deleted_at')
+                            ->whereRaw('COALESCE(nps.operation_stage_id, nt.stage_id) > ?', [$stageId]);
+                    })
                     ->sum('production_receipt_items.completed_qty');
 
-                $chunkSvcWip = DB::table('task_assign_employees')
-                    ->join('tasks', 'task_assign_employees.task_id', '=', 'tasks.id')
-                    ->whereIn('tasks.job_card_entry_id', $idChunk)
-                    ->whereNull('task_assign_employees.deleted_at')
-                    ->whereNull('tasks.deleted_at')
-                    ->select(
-                        'task_assign_employees.service_id',
-                        DB::raw('SUM(GREATEST(0, task_assign_employees.issue_qty - task_assign_employees.completed_qty)) as total_wip')
-                    )
-                    ->groupBy('task_assign_employees.service_id')
-                    ->pluck('total_wip', 'task_assign_employees.service_id');
+                if (!empty($serviceIds)) {
+                    $chunkSvcStats = DB::table('task_assign_employees')
+                        ->join('tasks', 'task_assign_employees.task_id', '=', 'tasks.id')
+                        ->whereIn('tasks.job_card_entry_id', $idChunk)
+                        ->whereIn('task_assign_employees.service_id', $serviceIds)
+                        ->whereNull('task_assign_employees.deleted_at')
+                        ->whereNull('tasks.deleted_at')
+                        ->select(
+                            'tasks.job_card_entry_id',
+                            'task_assign_employees.service_id',
+                            DB::raw('SUM(task_assign_employees.issue_qty) as issued'),
+                            DB::raw('SUM(task_assign_employees.completed_qty) as completed')
+                        )
+                        ->groupBy('tasks.job_card_entry_id', 'task_assign_employees.service_id')
+                        ->get();
 
-                foreach ($chunkSvcWip as $svcId => $wipVal) {
-                    $serviceWipSums[$svcId] = ($serviceWipSums[$svcId] ?? 0) + (float) $wipVal;
+                    foreach ($chunkSvcStats as $cs) {
+                        $issued = (float) $cs->issued;
+                        $completed = (float) $cs->completed;
+                        if ($issued > 0 || $completed > 0) {
+                            $jcQty = (float) ($jcQtyById[$cs->job_card_entry_id] ?? 0);
+                            $wip = max(0, $issued - $completed);
+                            $serviceWipSums[$cs->service_id] = ($serviceWipSums[$cs->service_id] ?? 0) - $jcQty + $wip;
+                        }
+                    }
                 }
             }
 
@@ -3659,7 +3979,20 @@ class ProductionReportController extends Controller
             foreach ($pageJobCards as $jc) {
                 $dateStr = $jc->job_card_date ? date('d-m-Y', strtotime($jc->job_card_date)) : '-';
                 $cutNo = $jc->job_card_no ?? $jc->reference_no ?? '-';
-                $totalMtrs = (float) $jc->fabricDetails->sum('mtr');
+                $totalMtrs = 0.0;
+                foreach ($jc->fabricDetails as $fd) {
+                    if ($fd->layMarks && $fd->layMarks->count() > 0) {
+                        foreach ($fd->layMarks as $lm) {
+                            $lay = (float) $lm->no_of_lay;
+                            if ($lay <= 0) {
+                                $lay = 1;
+                            }
+                            $totalMtrs += ((float) $lm->lay_mark_meter * $lay);
+                        }
+                    } elseif (!empty($fd->total_meter)) {
+                        $totalMtrs += (float) $fd->total_meter;
+                    }
+                }
 
                 $jcStyles = [];
                 $whiteArtNos = [];
@@ -3733,16 +4066,14 @@ class ProductionReportController extends Controller
                         $wip = max(0, $issued - $completed);
 
                         if ($wip == 0 && $completed > 0) {
-                            $serviceCols['svc_' . $svc->id] = '<span class="badge bg-label-success" style="font-size: 0.72rem; padding: 2px 6px;">FINISH</span>';
+                            $serviceCols['svc_' . $svc->id] = '<span class="text-success fw-bold fs-5" title="Completed"><i class="ri ri-check-line"></i></span>';
                         } elseif ($wip > 0) {
                             $serviceCols['svc_' . $svc->id] = '<span class="fw-bold text-dark">' . number_format($wip, 0) . '</span>';
-                        } elseif ($issued == 0) {
-                            $serviceCols['svc_' . $svc->id] = '<span class="badge bg-label-warning" style="font-size: 0.72rem; padding: 2px 6px;">PENDING</span>';
                         } else {
-                            $serviceCols['svc_' . $svc->id] = '-';
+                            $serviceCols['svc_' . $svc->id] = '<span class="text-muted">' . number_format($totalCuttingQty, 0) . '</span>';
                         }
                     } else {
-                        $serviceCols['svc_' . $svc->id] = '-';
+                        $serviceCols['svc_' . $svc->id] = '<span class="text-muted">' . number_format($totalCuttingQty, 0) . '</span>';
                     }
                 }
 
@@ -3837,6 +4168,9 @@ class ProductionReportController extends Controller
             'employee:id,name,emp_id',
             'service:id,service_name,service_code,operation_stage_id',
             'task.jobCard.brand',
+            'task.jobCard.style',
+            'task.jobCard.item.style',
+            'task.jobCard.fabricDetails:id,job_card_entry_id,stock_entry_id,art_no',
             'task.stage',
         ])->where(function ($q) use ($stageId) {
             $q->whereHas('service', function ($sq) use ($stageId) {
@@ -3955,6 +4289,174 @@ class ProductionReportController extends Controller
         }
         $recordsFiltered = count($rows);
 
+        if ($request->get('view_mode') === 'register') {
+            $fabricArtNos = [];
+            $fabricSeIds = [];
+            foreach ($assignments as $a) {
+                $jc = $a->task ? $a->task->jobCard : null;
+                if ($jc && !$jc->style && (!$jc->item || !$jc->item->style)) {
+                    foreach ($jc->fabricDetails as $fd) {
+                        if (!empty($fd->art_no)) {
+                            $fabricArtNos[] = trim($fd->art_no);
+                        }
+                        if (!empty($fd->stock_entry_id)) {
+                            $fabricSeIds[] = $fd->stock_entry_id;
+                        }
+                    }
+                }
+            }
+
+            $artStyleMap = [];
+            $seStyleMap = [];
+            if (!empty($fabricArtNos) || !empty($fabricSeIds)) {
+                $stockItemsQuery = StockEntryItem::with('style:id,style_name,code')
+                    ->whereNotNull('style_id')
+                    ->where(function ($q) use ($fabricArtNos, $fabricSeIds) {
+                        if (!empty($fabricArtNos)) {
+                            $q->whereIn('art_no', array_unique($fabricArtNos));
+                        }
+                        if (!empty($fabricSeIds)) {
+                            $q->orWhereIn('stock_entry_id', array_unique($fabricSeIds));
+                        }
+                    });
+                foreach ($stockItemsQuery->get() as $si) {
+                    if ($si->style) {
+                        $sVal = $si->style->style_name ?? ($si->style->code ?? null);
+                        if ($sVal) {
+                            if (!empty($si->art_no)) {
+                                $artStyleMap[strtolower(trim($si->art_no))] = $sVal;
+                            }
+                            if (!empty($si->stock_entry_id)) {
+                                $seStyleMap[$si->stock_entry_id] = $sVal;
+                            }
+                        }
+                    }
+                }
+            }
+
+            $registerGroups = [];
+            $uniqueEmployees = [];
+            foreach ($assignments as $a) {
+                $emp = $a->employee;
+                $empName = $emp ? $emp->name : 'N/A';
+                $workName = $a->service ? $a->service->service_name : 'N/A';
+                $jc = $a->task ? $a->task->jobCard : null;
+                $cutNo = $a->task ? ($a->task->job_card_no ?? ($jc ? $jc->job_card_no : '-')) : '-';
+                $brandName = ($jc && $jc->brand) ? ($jc->brand->brand_name ?? ($jc->brand->code ?? '-')) : '-';
+
+                $styleName = '-';
+                if ($jc && $jc->style) {
+                    $styleName = $jc->style->style_name ?? ($jc->style->code ?? '-');
+                } elseif ($jc && $jc->item && $jc->item->style) {
+                    $styleName = $jc->item->style->style_name ?? ($jc->item->style->code ?? '-');
+                } elseif ($jc && $jc->fabricDetails->isNotEmpty()) {
+                    $resolvedStyles = [];
+                    foreach ($jc->fabricDetails as $fd) {
+                        $artKey = strtolower(trim($fd->art_no ?? ''));
+                        if (!empty($fd->stock_entry_id) && isset($seStyleMap[$fd->stock_entry_id])) {
+                            $resolvedStyles[] = $seStyleMap[$fd->stock_entry_id];
+                        } elseif ($artKey !== '' && isset($artStyleMap[$artKey])) {
+                            $resolvedStyles[] = $artStyleMap[$artKey];
+                        }
+                    }
+                    $resolvedStyles = array_values(array_unique(array_filter($resolvedStyles)));
+                    if (!empty($resolvedStyles)) {
+                        $styleName = implode(', ', $resolvedStyles);
+                    }
+                }
+
+                $jcQty = $jc ? (float) ($jc->grand_total_qty ?? 0) : (float) $a->issue_qty;
+
+                $issueQty = (float) $a->issue_qty;
+                $finishQty = (float) $a->completed_qty;
+                $pendingQty = max(0, $issueQty - $finishQty - (float) ($a->wastage_qty ?? 0));
+
+                if ($search !== '') {
+                    $haystack = strtolower(implode(' ', [$empName, $workName, $cutNo, $brandName, $styleName, $a->remarks ?? '']));
+                    if (strpos($haystack, strtolower($search)) === false) {
+                        continue;
+                    }
+                }
+
+                $uniqueEmployees[$empName] = true;
+
+                $serviceKey = $workName;
+                if (!isset($registerGroups[$serviceKey])) {
+                    $registerGroups[$serviceKey] = [
+                        'work' => $workName,
+                        'employees' => [],
+                        'total_issue' => 0,
+                        'total_finish' => 0,
+                        'total_pending' => 0,
+                    ];
+                }
+
+                if (!isset($registerGroups[$serviceKey]['employees'][$empName])) {
+                    $registerGroups[$serviceKey]['employees'][$empName] = [
+                        'employee' => $empName,
+                        'total_issue' => 0,
+                        'total_finish' => 0,
+                        'total_pending' => 0,
+                        'items' => [],
+                    ];
+                }
+
+                $registerGroups[$serviceKey]['total_issue'] += $issueQty;
+                $registerGroups[$serviceKey]['total_finish'] += $finishQty;
+                $registerGroups[$serviceKey]['total_pending'] += $pendingQty;
+
+                $registerGroups[$serviceKey]['employees'][$empName]['total_issue'] += $issueQty;
+                $registerGroups[$serviceKey]['employees'][$empName]['total_finish'] += $finishQty;
+                $registerGroups[$serviceKey]['employees'][$empName]['total_pending'] += $pendingQty;
+                $registerGroups[$serviceKey]['employees'][$empName]['items'][] = [
+                    'cut_no' => $cutNo,
+                    'brand' => $brandName,
+                    'style' => $styleName,
+                    'qty' => $jcQty > 0 ? number_format($jcQty, 0) : '-',
+                    'issue' => number_format($issueQty, 0),
+                    'finish' => number_format($finishQty, 0),
+                    'pending' => number_format($pendingQty, 0),
+                ];
+            }
+
+            $formattedGroups = array_values(array_map(function ($g) {
+                $empList = array_values(array_map(function ($eg) {
+                    $eg['total_issue_fmt'] = number_format($eg['total_issue'], 0);
+                    $eg['total_finish_fmt'] = number_format($eg['total_finish'], 0);
+                    $eg['total_pending_fmt'] = number_format($eg['total_pending'], 0);
+                    return $eg;
+                }, $g['employees']));
+
+                return [
+                    'work' => $g['work'],
+                    'employee' => implode(', ', array_column($empList, 'employee')),
+                    'employees' => $empList,
+                    'total_issue' => $g['total_issue'],
+                    'total_finish' => $g['total_finish'],
+                    'total_pending' => $g['total_pending'],
+                    'total_issue_fmt' => number_format($g['total_issue'], 0),
+                    'total_finish_fmt' => number_format($g['total_finish'], 0),
+                    'total_pending_fmt' => number_format($g['total_pending'], 0),
+                ];
+            }, $registerGroups));
+
+            return response()->json([
+                'register_groups' => $formattedGroups,
+                'meta' => [
+                    'stage_id' => $stageId,
+                    'stage_name' => $stageName,
+                    'total_employees' => count($uniqueEmployees),
+                    'total_hours' => number_format($totalHours, 1),
+                    'total_plan' => number_format($totalPlan, 0),
+                    'total_issue' => number_format($totalIssue, 0),
+                    'total_finish' => number_format($totalFinish, 0),
+                    'total_pending' => number_format($totalPending, 0),
+                    'from_date' => date('d-m-Y', strtotime($fromDate)),
+                    'to_date' => date('d-m-Y', strtotime($toDate)),
+                ]
+            ]);
+        }
+
         if ($isExport) {
             $pageData = $rows;
         } else {
@@ -4003,5 +4505,280 @@ class ProductionReportController extends Controller
             }
             return false;
         }));
+    }
+
+    public function getEmployeeServiceMatrixData(Request $request)
+    {
+        $searchVal = $request->search;
+        $search = is_array($searchVal) ? ($searchVal['value'] ?? '') : (is_string($searchVal) ? $searchVal : '');
+        $search = trim($search);
+
+        $fromDate = $this->parseReportDate($request->from_date);
+        $toDate = $this->parseReportDate($request->to_date);
+
+        if (!$fromDate && !$toDate) {
+            $fromDate = Carbon::today()->format('Y-m-d');
+            $toDate = Carbon::today()->format('Y-m-d');
+        } elseif (!$fromDate) {
+            $fromDate = $toDate;
+        } elseif (!$toDate) {
+            $toDate = $fromDate;
+        }
+
+        $stageId = intval($request->get('stage_id', 0));
+        $departmentId = intval($request->get('department_id', 0));
+        $unitId = $request->unit_id;
+        $brandId = $request->brand_id;
+
+        $currentStage = $stageId > 0 ? OperationStage::find($stageId) : null;
+        $stageName = $currentStage ? strtoupper($currentStage->operation_stage_name) : 'ALL STAGES';
+
+        $currentDept = $departmentId > 0 ? Department::find($departmentId) : null;
+        $departmentName = $currentDept ? strtoupper($currentDept->department) : 'ALL DEPARTMENTS';
+
+        $assignQuery = TaskAssignEmployee::with([
+            'employee:id,name,emp_id,department_id',
+            'service:id,service_name,service_code,operation_stage_id,sequence',
+        ])->where(function ($q) use ($fromDate, $toDate) {
+            $q->whereBetween('issue_date', [$fromDate, $toDate])
+              ->orWhere(function ($sub) use ($fromDate, $toDate) {
+                  $sub->whereNull('issue_date')
+                      ->whereDate('created_at', '>=', $fromDate)
+                      ->whereDate('created_at', '<=', $toDate);
+              });
+        });
+
+        if ($stageId > 0) {
+            $assignQuery->where(function ($q) use ($stageId) {
+                $q->whereHas('service', function ($sq) use ($stageId) {
+                    $sq->where('operation_stage_id', $stageId);
+                })->orWhereHas('task.stage', function ($sq) use ($stageId) {
+                    $sq->where('operation_stage_id', $stageId);
+                });
+            });
+        }
+
+        if ($departmentId > 0) {
+            $assignQuery->whereHas('employee', function ($eq) use ($departmentId) {
+                $eq->where('department_id', $departmentId);
+            });
+        }
+
+        if ($unitId) {
+            $assignQuery->whereHas('task.jobCard', function ($jq) use ($unitId) {
+                $jq->where('service_provider_id', $unitId);
+            });
+        }
+
+        if ($brandId) {
+            $assignQuery->whereHas('task.jobCard', function ($jq) use ($brandId) {
+                $jq->where('brand_id', $brandId);
+            });
+        }
+
+        $assignments = $assignQuery->orderBy('id', 'asc')->get();
+
+        // Dynamic columns: services present on the selected date & stage
+        $servicesMap = [];
+        foreach ($assignments as $a) {
+            if ($a->service && !isset($servicesMap[$a->service->id])) {
+                $servicesMap[$a->service->id] = $a->service;
+            }
+        }
+        uasort($servicesMap, function ($a, $b) {
+            $seqA = (int) ($a->sequence ?? 999999);
+            $seqB = (int) ($b->sequence ?? 999999);
+            if ($seqA === $seqB) {
+                return $a->id <=> $b->id;
+            }
+            return $seqA <=> $seqB;
+        });
+
+        $columns = [];
+        $colTotals = [];
+        foreach ($servicesMap as $svc) {
+            $columns[] = [
+                'id' => $svc->id,
+                'name' => $svc->service_code ?: $svc->service_name,
+                'full_name' => $svc->service_name,
+            ];
+            $colTotals[$svc->id] = 0;
+        }
+
+        // Rows: all active employees in selected department, or assigned employees if All Departments
+        $employeeMap = [];
+        if ($departmentId > 0) {
+            $deptUsers = User::where('status', 'Active')
+                ->whereNull('deleted_at')
+                ->where('department_id', $departmentId)
+                ->orderBy('name', 'asc')
+                ->get(['id', 'name', 'emp_id']);
+
+            foreach ($deptUsers as $u) {
+                $employeeMap[$u->id] = [
+                    'id' => $u->id,
+                    'name' => $u->name,
+                    'emp_id' => $u->emp_id ?? '',
+                    'services' => [],
+                    'row_total' => 0,
+                ];
+            }
+        }
+
+        foreach ($assignments as $a) {
+            $emp = $a->employee;
+            $empId = $emp ? $emp->id : ($a->issued_to ?: 0);
+            if (!$empId) {
+                continue;
+            }
+            if (!isset($employeeMap[$empId])) {
+                $employeeMap[$empId] = [
+                    'id' => $empId,
+                    'name' => $emp ? $emp->name : 'N/A',
+                    'emp_id' => $emp ? ($emp->emp_id ?? '') : '',
+                    'services' => [],
+                    'row_total' => 0,
+                ];
+            }
+
+            $svcId = $a->service_id;
+            $qty = (float) ($a->completed_qty ?? 0);
+            if ($svcId && isset($colTotals[$svcId])) {
+                if (!isset($employeeMap[$empId]['services'][$svcId])) {
+                    $employeeMap[$empId]['services'][$svcId] = 0;
+                }
+                $employeeMap[$empId]['services'][$svcId] += $qty;
+                $employeeMap[$empId]['row_total'] += $qty;
+                $colTotals[$svcId] += $qty;
+            }
+        }
+
+        if ($departmentId <= 0) {
+            uasort($employeeMap, function ($a, $b) {
+                return strcasecmp($a['name'], $b['name']);
+            });
+        }
+
+        if ($search !== '') {
+            $lowerSearch = strtolower($search);
+            $employeeMap = array_filter($employeeMap, function ($e) use ($lowerSearch) {
+                return strpos(strtolower($e['name'] . ' ' . $e['emp_id']), $lowerSearch) !== false;
+            });
+            foreach ($colTotals as $k => $v) {
+                $colTotals[$k] = 0;
+            }
+            foreach ($employeeMap as $e) {
+                foreach ($e['services'] as $sId => $qVal) {
+                    if (isset($colTotals[$sId])) {
+                        $colTotals[$sId] += $qVal;
+                    }
+                }
+            }
+        }
+
+        $rows = [];
+        $sNo = 1;
+        $grandTotal = 0;
+        foreach ($employeeMap as $e) {
+            $formattedServices = [];
+            foreach ($columns as $col) {
+                $val = (float) ($e['services'][$col['id']] ?? 0);
+                $formattedServices[$col['id']] = $val > 0 ? number_format($val, 0) : '';
+            }
+            $grandTotal += $e['row_total'];
+            $rows[] = [
+                's_no' => $sNo++,
+                'id' => $e['id'],
+                'name' => $e['name'],
+                'emp_id' => $e['emp_id'],
+                'services' => $formattedServices,
+                'services_raw' => $e['services'],
+                'row_total' => $e['row_total'],
+                'row_total_fmt' => $e['row_total'] > 0 ? number_format($e['row_total'], 0) : '',
+            ];
+        }
+
+        $formattedColTotals = [];
+        foreach ($colTotals as $sId => $val) {
+            $formattedColTotals[$sId] = $val > 0 ? number_format($val, 0) : '0';
+        }
+
+        return response()->json([
+            'columns' => $columns,
+            'rows' => $rows,
+            'totals' => [
+                'services' => $formattedColTotals,
+                'grand_total' => $grandTotal,
+                'grand_total_fmt' => number_format($grandTotal, 0),
+            ],
+            'meta' => [
+                'stage_id' => $stageId,
+                'stage_name' => $stageName,
+                'department_id' => $departmentId,
+                'department_name' => $departmentName,
+                'total_employees' => count($rows),
+                'total_services' => count($columns),
+                'grand_total' => number_format($grandTotal, 0),
+                'from_date' => date('d-m-Y', strtotime($fromDate)),
+                'to_date' => date('d-m-Y', strtotime($toDate)),
+            ],
+        ]);
+    }
+
+    public function exportEmployeeServiceMatrixPdf(Request $request)
+    {
+        $payload = $this->getEmployeeServiceMatrixData($request)->getData(true);
+        $columns = $payload['columns'] ?? [];
+        $rows = $payload['rows'] ?? [];
+        $totals = $payload['totals'] ?? [];
+        $meta = $payload['meta'] ?? [];
+
+        $title = 'Employee Service Report';
+        $fileName = 'Employee_Service_Report_' . date('Ymd_His') . '.pdf';
+
+        $pdf = Pdf::loadView('reports.production_report._employee_service_matrix_pdf', [
+            'title' => $title,
+            'columns' => $columns,
+            'rows' => $rows,
+            'totals' => $totals,
+            'meta' => $meta,
+            'filters' => [
+                'from_date' => $request->get('from_date'),
+                'to_date' => $request->get('to_date'),
+                'search' => is_array($request->search) ? ($request->search['value'] ?? '') : $request->get('search', ''),
+            ],
+        ]);
+
+        $pdf->setPaper('A4', 'landscape');
+
+        return $pdf->download($fileName);
+    }
+
+    public function exportEmployeeServiceMatrixExcel(Request $request)
+    {
+        $payload = $this->getEmployeeServiceMatrixData($request)->getData(true);
+        $columns = $payload['columns'] ?? [];
+        $rows = $payload['rows'] ?? [];
+        $totals = $payload['totals'] ?? [];
+        $meta = $payload['meta'] ?? [];
+
+        $title = 'Employee Service Report';
+        $fileName = 'Employee_Service_Report_' . date('Ymd_His') . '.xlsx';
+
+        return Excel::download(
+            new EmployeeServiceMatrixExport(
+                $title,
+                $columns,
+                $rows,
+                $totals,
+                $meta,
+                [
+                    'from_date' => $request->get('from_date'),
+                    'to_date' => $request->get('to_date'),
+                    'search' => is_array($request->search) ? ($request->search['value'] ?? '') : $request->get('search', ''),
+                ]
+            ),
+            $fileName
+        );
     }
 }

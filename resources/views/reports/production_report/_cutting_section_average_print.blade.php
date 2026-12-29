@@ -213,6 +213,7 @@
                 <th rowspan="2" class="bg-light-yellow fw-bold" style="min-width: 50px;">CUTTING BUNDLEING QTY</th>
                 <th rowspan="2" class="bg-light-yellow fw-bold" style="min-width: 45px;">FUSING QTY</th>
                 <th rowspan="2" class="bg-light-yellow fw-bold" style="min-width: 40px;">LOGO QTY</th>
+                <th rowspan="2" class="bg-light-yellow fw-bold" style="min-width: 45px;">STORE STOCK</th>
                 <th colspan="{{ count($cuttingPlants) + 1 }}" class="bg-yellow fw-bold">CUTTING ISSUE</th>
                 <th rowspan="2" class="bg-peach fw-bold" style="min-width: 50px;">EFFICIENCY</th>
                 <th rowspan="2" class="bg-peach fw-bold" style="min-width: 40px;">1hr OT</th>
@@ -242,6 +243,7 @@
                     <td>{{ $row['cutting_bundleing_qty'] ?? '-' }}</td>
                     <td>{{ $row['fusing_qty'] ?? '-' }}</td>
                     <td>{{ $row['logo_qty'] ?? '-' }}</td>
+                    <td>{{ $row['store_stock'] ?? '-' }}</td>
                     @foreach($cuttingPlants as $plant)
                         <td>{{ $row['plant_' . $plant->id] ?? '-' }}</td>
                     @endforeach
@@ -272,6 +274,7 @@
                 <td>{{ $totalRow['cutting_bundleing_qty'] ?? '-' }}</td>
                 <td>{{ $totalRow['fusing_qty'] ?? '-' }}</td>
                 <td>{{ $totalRow['logo_qty'] ?? '-' }}</td>
+                <td>{{ $totalRow['store_stock'] ?? '-' }}</td>
                 @foreach($cuttingPlants as $plant)
                     <td>{{ $totalRow['plant_' . $plant->id] ?? '-' }}</td>
                 @endforeach
@@ -290,6 +293,7 @@
                 <td>{{ $avgRow['cutting_bundleing_qty'] ?? '-' }}</td>
                 <td>{{ $avgRow['fusing_qty'] ?? '-' }}</td>
                 <td>{{ $avgRow['logo_qty'] ?? '-' }}</td>
+                <td>{{ $avgRow['store_stock'] ?? '-' }}</td>
                 @foreach($cuttingPlants as $plant)
                     <td>{{ $avgRow['plant_' . $plant->id] ?? '-' }}</td>
                 @endforeach
