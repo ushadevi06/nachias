@@ -22,6 +22,7 @@ class Payment extends Model
         'amount',
         'discount',
         'other_deduction',
+        'credit_note_amount',
         'payment_date',
         'status',
         'transaction_no',
@@ -40,6 +41,7 @@ class Payment extends Model
         'amount' => 'decimal:2',
         'discount' => 'decimal:2',
         'other_deduction' => 'decimal:2',
+        'credit_note_amount' => 'decimal:2',
     ];
 
     public function customer()
@@ -65,5 +67,10 @@ class Payment extends Model
     public function references()
     {
         return $this->hasMany(PaymentReference::class, 'payment_id');
+    }
+
+    public function creditNotes()
+    {
+        return $this->hasMany(PaymentCreditNote::class, 'payment_id');
     }
 }

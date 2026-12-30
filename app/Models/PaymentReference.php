@@ -17,12 +17,14 @@ class PaymentReference extends Model
         'amount',
         'discount',
         'other_deduction',
+        'credit_note_amount',
     ];
 
     protected $casts = [
         'amount' => 'decimal:2',
         'discount' => 'decimal:2',
         'other_deduction' => 'decimal:2',
+        'credit_note_amount' => 'decimal:2',
     ];
 
     public function payment()

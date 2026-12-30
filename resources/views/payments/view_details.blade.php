@@ -106,7 +106,7 @@
                                     <p class="font-medium text-dark h6 mb-0">{{ $payment->customer?->name ?? $payment->supplier?->name ?? '-' }}</p>
                                 </div>
                                 @endif
-                                @if(($payment->discount ?? 0) > 0 || ($payment->other_deduction ?? 0) > 0)
+                                @if(($payment->discount ?? 0) > 0 || ($payment->other_deduction ?? 0) > 0 || ($payment->credit_note_amount ?? 0) > 0)
                                 <div class="col-md-3">
                                     <label class="text-muted small d-block mb-1">Discount</label>
                                     <p class="font-medium text-dark h6 mb-0">₹{{ number_format($payment->discount ?? 0, 2) }}</p>
@@ -115,6 +115,17 @@
                                     <label class="text-muted small d-block mb-1">Other Deduction by Customer</label>
                                     <p class="font-medium text-dark h6 mb-0">₹{{ number_format($payment->other_deduction ?? 0, 2) }}</p>
                                 </div>
+                                @if(($payment->credit_note_amount ?? 0) > 0)
+                                <div class="col-md-6">
+                                    <label class="text-muted small d-block mb-1">Credit Note Adjusted</label>
+                                    <p class="font-medium text-dark h6 mb-0">
+                                        ₹{{ number_format($payment->credit_note_amount, 2) }}
+                                        @if($payment->creditNotes && $payment->creditNotes->isNotEmpty())
+                                            <small class="text-primary">({{ $payment->creditNotes->pluck('credit_note_no')->implode(', ') }})</small>
+                                        @endif
+                                    </p>
+                                </div>
+                                @endif
                                 @endif
                             </div>
                         </div>
@@ -200,12 +211,19 @@
                 <div class="col-xl-4">
                     <div class="card border-0 bg-primary text-white shadow-lg sticky-top" style="top: 2rem; z-index: 10;">
                         <div class="card-body p-4 text-center">
+                            @php
+                                $totalSettledSnapshot = (float) $payment->amount + (float) ($payment->discount ?? 0) + (float) ($payment->other_deduction ?? 0) + (float) ($payment->credit_note_amount ?? 0);
+                                $hasAdjustments = (($payment->discount ?? 0) > 0 || ($payment->other_deduction ?? 0) > 0 || ($payment->credit_note_amount ?? 0) > 0);
+                            @endphp
                             <div class="mb-4">
                                 <div class="bg-opacity-10 d-inline-flex p-3 rounded-circle mb-3">
                                     <i class="ri ri-wallet-3-line ri-2x text-white"></i>
                                 </div>
-                                <h6 class="text-white text-uppercase small tracking-widest">Total Amount</h6>
-                                <h2 class="text-white font-bold mb-0">₹{{ number_format($payment->amount, 2) }}</h2>
+                                <h6 class="text-white text-uppercase small tracking-widest">{{ $hasAdjustments ? 'Total Settled' : 'Total Amount' }}</h6>
+                                <h2 class="text-white font-bold mb-0">₹{{ number_format($hasAdjustments ? $totalSettledSnapshot : $payment->amount, 2) }}</h2>
+                                @if($hasAdjustments)
+                                    <small class="text-white-50 d-block mt-1">Amount Paid: ₹{{ number_format($payment->amount, 2) }}</small>
+                                @endif
                             </div>
                             <hr class="border-white opacity-10">
                             <div class="text-start">

@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use Illuminate\Http\Request;
 use App\Models\Payment;
 use App\Models\PaymentReference;
+use App\Models\PaymentCreditNote;
 use App\Models\PurchaseInvoice;
 use App\Models\SalesInvoice;
 use App\Models\DebitNote;
@@ -110,13 +111,18 @@ class PaymentController extends Controller
 
                 $reference = $this->formatDataTableReference($row);
 
+                $amtDisplay = '₹' . number_format($row->amount, 2);
+                if ((float) $row->amount <= 0 && (float) ($row->credit_note_amount ?? 0) > 0) {
+                    $amtDisplay = '₹' . number_format($row->credit_note_amount, 2) . ' <small class="text-primary d-block">(Credit Note)</small>';
+                }
+
                 $data[] = [
                     'DT_RowIndex' => $i++,
                     'payment_no' => $payment_no,
                     'payment_type' => $row->payment_type,
                     'reference' => $reference,
                     'payment_mode' => $row->payment_mode,
-                    'amount' => '₹' . number_format($row->amount, 2),
+                    'amount' => $amtDisplay,
                     'payment_date' => date('d-m-Y', strtotime($row->payment_date)),
                     'status' => $statusHtml,
                     'action' => $action,
@@ -140,7 +146,7 @@ class PaymentController extends Controller
             if (auth()->id() != 1 && !auth()->user()->can('edit manage-payments')) {
                 return unauthorizedRedirect();
             }
-            $payment = Payment::with('references')->findOrFail($id);
+            $payment = Payment::with(['references', 'creditNotes'])->findOrFail($id);
             if (!in_array($payment->status, ['Draft', 'Pending'])) {
                 return redirect('payments')->with('danger', 'Only Draft or Pending payments can be edited.');
             }
@@ -198,10 +204,46 @@ class PaymentController extends Controller
             $amountPaidTotal = round((float) ($request->amount_paid ?? 0), 2);
             $discountTotal = round((float) ($request->discount ?? 0), 2);
             $otherDeductionTotal = round((float) ($request->other_deduction ?? 0), 2);
-            $settlementTotal = round($amountPaidTotal + $discountTotal + $otherDeductionTotal, 2);
+
+            $creditNoteItems = [];
+            $creditNoteTotal = 0.0;
+            if ($request->payment_type === 'Customer Collection' && $request->reference_document === 'so-invoice' && is_array($request->credit_notes)) {
+                $excludePayId = $id ? (int) $id : null;
+                foreach ($request->credit_notes as $cnRow) {
+                    if (empty($cnRow['selected']) || empty($cnRow['credit_note_id'])) {
+                        continue;
+                    }
+                    $cnId = (int) $cnRow['credit_note_id'];
+                    $cnAmt = round((float) ($cnRow['amount'] ?? 0), 2);
+                    if ($cnAmt <= 0) {
+                        continue;
+                    }
+                    $cn = CreditNote::where('id', $cnId)
+                        ->where('customer_id', $request->customer_id)
+                        ->where('status', 'Approved')
+                        ->whereNull('deleted_at')
+                        ->first();
+                    if (!$cn) {
+                        return redirect()->back()->with('danger', 'Selected Credit Note is invalid or not approved for this customer.')->withInput();
+                    }
+                    $cnUsed = $this->getCreditNoteUsedAmount($cn->id, $excludePayId);
+                    $cnAvail = max(0, round((float) $cn->grand_total - $cnUsed, 2));
+                    if ($cnAmt > round($cnAvail + 0.01, 2)) {
+                        return redirect()->back()->with('danger', "Credit Note {$cn->note_no} deduction (₹" . number_format($cnAmt, 2) . ") exceeds available balance (₹" . number_format($cnAvail, 2) . ").")->withInput();
+                    }
+                    $creditNoteItems[] = [
+                        'credit_note_id' => $cn->id,
+                        'credit_note_no' => $cn->note_no,
+                        'amount' => $cnAmt,
+                    ];
+                    $creditNoteTotal = round($creditNoteTotal + $cnAmt, 2);
+                }
+            }
+
+            $settlementTotal = round($amountPaidTotal + $discountTotal + $otherDeductionTotal + $creditNoteTotal, 2);
 
             if ($settlementTotal <= 0) {
-                return redirect()->back()->with('danger', 'Please enter Amount Paid, Discount, or Other Deduction greater than 0.')->withInput();
+                return redirect()->back()->with('danger', 'Please enter Amount Paid, Discount, Other Deduction, or Credit Note Deduction greater than 0.')->withInput();
             }
 
             $isOnAccount = ($request->reference_document === 'on-account');
@@ -291,6 +333,7 @@ class PaymentController extends Controller
                 $remAmt = $amountPaidTotal;
                 $remDisc = $discountTotal;
                 $remDed = $otherDeductionTotal;
+                $remCn = $creditNoteTotal;
                 $allocations = [];
 
                 foreach ($targetEntries as $entry) {
@@ -309,8 +352,12 @@ class PaymentController extends Controller
 
                     $takeDed = min($remDed, $capLeft);
                     $remDed = round($remDed - $takeDed, 2);
+                    $capLeft = round($capLeft - $takeDed, 2);
 
-                    $settledForThis = round($takeAmt + $takeDisc + $takeDed, 2);
+                    $takeCn = min($remCn, $capLeft);
+                    $remCn = round($remCn - $takeCn, 2);
+
+                    $settledForThis = round($takeAmt + $takeDisc + $takeDed + $takeCn, 2);
                     if ($settledForThis <= 0) {
                         continue;
                     }
@@ -321,6 +368,7 @@ class PaymentController extends Controller
                         'amount' => $takeAmt,
                         'discount' => $takeDisc,
                         'other_deduction' => $takeDed,
+                        'credit_note_amount' => $takeCn,
                         'settled' => $settledForThis,
                     ];
                 }
@@ -339,6 +387,7 @@ class PaymentController extends Controller
                         $this->revertPaymentSettlements($payment);
                     }
                     $payment->references()->delete();
+                    $payment->creditNotes()->delete();
                     $paymentNo = $payment->payment_no;
                     $payment->updated_by = auth()->id();
                 } else {
@@ -358,6 +407,7 @@ class PaymentController extends Controller
                 $payment->amount = $amountPaidTotal;
                 $payment->discount = $discountTotal;
                 $payment->other_deduction = $otherDeductionTotal;
+                $payment->credit_note_amount = $creditNoteTotal;
                 $payment->payment_date = date('Y-m-d', strtotime($request->payment_date));
                 $payment->status = $newStatus;
                 $payment->transaction_no = $request->transaction_no;
@@ -379,6 +429,7 @@ class PaymentController extends Controller
                         'amount' => $alloc['amount'],
                         'discount' => $alloc['discount'],
                         'other_deduction' => $alloc['other_deduction'],
+                        'credit_note_amount' => $alloc['credit_note_amount'],
                     ]);
 
                     if ($shouldSettle) {
@@ -389,6 +440,15 @@ class PaymentController extends Controller
                             $alloc['settled']
                         );
                     }
+                }
+
+                foreach ($creditNoteItems as $cnItem) {
+                    PaymentCreditNote::create([
+                        'payment_id' => $payment->id,
+                        'credit_note_id' => $cnItem['credit_note_id'],
+                        'credit_note_no' => $cnItem['credit_note_no'],
+                        'amount' => $cnItem['amount'],
+                    ]);
                 }
 
                 if ($id) {
@@ -418,7 +478,7 @@ class PaymentController extends Controller
         if (auth()->id() != 1 && !auth()->user()->can('view_details manage-payments')) {
             return unauthorizedRedirect();
         }
-        $payment = $id ? Payment::with(['references', 'customer', 'supplier'])->findOrFail($id) : null;
+        $payment = $id ? Payment::with(['references', 'creditNotes', 'customer', 'supplier'])->findOrFail($id) : null;
         $referenceBalances = $payment ? $this->getPaymentReferenceBalances($payment) : [];
         return view('payments/view_details', compact('payment', 'referenceBalances'));
     }
@@ -429,11 +489,18 @@ class PaymentController extends Controller
         $docType = $request->doc_type;
         $customerId = $request->customer_id;
         $supplierId = $request->supplier_id;
+        $includeIds = array_values(array_filter(array_map('intval', (array) ($request->include_ids ?? []))));
         $references = [];
 
         if ($paymentType == 'Supplier Payment') {
             if ($docType == 'po-invoice') {
-                $q = PurchaseInvoice::whereIn('invoice_status', ['Unpaid/Credit', 'Partially Paid'])->whereNull('deleted_at');
+                $q = PurchaseInvoice::whereNull('deleted_at')
+                    ->where(function ($sub) use ($includeIds) {
+                        $sub->whereIn('invoice_status', ['Unpaid/Credit', 'Partially Paid']);
+                        if (!empty($includeIds)) {
+                            $sub->orWhereIn('id', $includeIds);
+                        }
+                    });
                 if ($supplierId) {
                     $q->where('supplier_id', $supplierId);
                 }
@@ -461,7 +528,13 @@ class PaymentController extends Controller
         }
         elseif ($paymentType == 'Customer Collection') {
             if ($docType == 'so-invoice') {
-                $q = SalesInvoice::whereIn('invoice_status', ['Unpaid/Credit', 'Partially Paid'])->whereNull('deleted_at');
+                $q = SalesInvoice::whereNull('deleted_at')
+                    ->where(function ($sub) use ($includeIds) {
+                        $sub->whereIn('invoice_status', ['Unpaid/Credit', 'Partially Paid']);
+                        if (!empty($includeIds)) {
+                            $sub->orWhereIn('id', $includeIds);
+                        }
+                    });
                 if ($customerId) {
                     $q->where('customer_id', $customerId);
                 }
@@ -611,7 +684,7 @@ class PaymentController extends Controller
 
         try {
             DB::beginTransaction();
-            $payment = Payment::with('references')->findOrFail($id);
+            $payment = Payment::with(['references', 'creditNotes'])->findOrFail($id);
 
             if ($payment->status === 'Approved') {
                 DB::rollBack();
@@ -701,9 +774,12 @@ class PaymentController extends Controller
         if (auth()->id() != 1 && !auth()->user()->can('view_details manage-payments')) {
             return unauthorizedRedirect();
         }
-        $payment = Payment::with(['references', 'customer', 'supplier'])->findOrFail($id);
+        $payment = Payment::with(['references', 'creditNotes', 'customer', 'supplier'])->findOrFail($id);
         $setting = Setting::first();
-        $totalInWords = numberToWords($payment->amount);
+        $wordsBase = (float) $payment->amount > 0
+            ? (float) $payment->amount
+            : ((float) $payment->amount + (float) ($payment->discount ?? 0) + (float) ($payment->other_deduction ?? 0) + (float) ($payment->credit_note_amount ?? 0));
+        $totalInWords = numberToWords($wordsBase);
         $referenceBalances = $this->getPaymentReferenceBalances($payment);
         $is_print = true;
 
@@ -715,9 +791,12 @@ class PaymentController extends Controller
         if (auth()->id() != 1 && !auth()->user()->can('view_details manage-payments')) {
             return unauthorizedRedirect();
         }
-        $payment = Payment::with(['references', 'customer', 'supplier'])->findOrFail($id);
+        $payment = Payment::with(['references', 'creditNotes', 'customer', 'supplier'])->findOrFail($id);
         $setting = Setting::first();
-        $totalInWords = numberToWords($payment->amount);
+        $wordsBase = (float) $payment->amount > 0
+            ? (float) $payment->amount
+            : ((float) $payment->amount + (float) ($payment->discount ?? 0) + (float) ($payment->other_deduction ?? 0) + (float) ($payment->credit_note_amount ?? 0));
+        $totalInWords = numberToWords($wordsBase);
         $referenceBalances = $this->getPaymentReferenceBalances($payment);
 
         $pdf = Pdf::loadView('payments.payment_pdf', compact('payment', 'setting', 'totalInWords', 'referenceBalances'));
@@ -837,7 +916,7 @@ class PaymentController extends Controller
         }
 
         $childSum = (float) $childQuery
-            ->selectRaw('COALESCE(SUM(pr.amount + COALESCE(pr.discount, 0) + COALESCE(pr.other_deduction, 0)), 0) as settled')
+            ->selectRaw('COALESCE(SUM(pr.amount + COALESCE(pr.discount, 0) + COALESCE(pr.other_deduction, 0) + COALESCE(pr.credit_note_amount, 0)), 0) as settled')
             ->value('settled');
 
         $legacyQuery = Payment::where('reference_type', $referenceType)
@@ -858,7 +937,7 @@ class PaymentController extends Controller
         }
 
         $legacySum = (float) $legacyQuery
-            ->selectRaw('COALESCE(SUM(amount + COALESCE(discount, 0) + COALESCE(other_deduction, 0)), 0) as settled')
+            ->selectRaw('COALESCE(SUM(amount + COALESCE(discount, 0) + COALESCE(other_deduction, 0) + COALESCE(credit_note_amount, 0)), 0) as settled')
             ->value('settled');
 
         return $childSum + $legacySum;
@@ -868,7 +947,7 @@ class PaymentController extends Controller
     {
         if ($payment->references && $payment->references->isNotEmpty()) {
             foreach ($payment->references as $ref) {
-                $refSettled = (float) $ref->amount + (float) ($ref->discount ?? 0) + (float) ($ref->other_deduction ?? 0);
+                $refSettled = (float) $ref->amount + (float) ($ref->discount ?? 0) + (float) ($ref->other_deduction ?? 0) + (float) ($ref->credit_note_amount ?? 0);
                 $this->applyInvoiceSettlement(
                     (string) $ref->reference_type,
                     (string) $payment->payment_type,
@@ -877,7 +956,7 @@ class PaymentController extends Controller
                 );
             }
         } elseif ($payment->reference_id) {
-            $totalSettled = (float) $payment->amount + (float) ($payment->discount ?? 0) + (float) ($payment->other_deduction ?? 0);
+            $totalSettled = (float) $payment->amount + (float) ($payment->discount ?? 0) + (float) ($payment->other_deduction ?? 0) + (float) ($payment->credit_note_amount ?? 0);
             $this->applyInvoiceSettlement(
                 (string) $payment->reference_type,
                 (string) $payment->payment_type,
@@ -891,7 +970,7 @@ class PaymentController extends Controller
     {
         if ($payment->references && $payment->references->isNotEmpty()) {
             foreach ($payment->references as $ref) {
-                $refSettled = (float) $ref->amount + (float) ($ref->discount ?? 0) + (float) ($ref->other_deduction ?? 0);
+                $refSettled = (float) $ref->amount + (float) ($ref->discount ?? 0) + (float) ($ref->other_deduction ?? 0) + (float) ($ref->credit_note_amount ?? 0);
                 $this->applyInvoiceSettlement(
                     (string) $ref->reference_type,
                     (string) $payment->payment_type,
@@ -900,7 +979,7 @@ class PaymentController extends Controller
                 );
             }
         } elseif ($payment->reference_id) {
-            $totalSettled = (float) $payment->amount + (float) ($payment->discount ?? 0) + (float) ($payment->other_deduction ?? 0);
+            $totalSettled = (float) $payment->amount + (float) ($payment->discount ?? 0) + (float) ($payment->other_deduction ?? 0) + (float) ($payment->credit_note_amount ?? 0);
             $this->applyInvoiceSettlement(
                 (string) $payment->reference_type,
                 (string) $payment->payment_type,
@@ -908,6 +987,82 @@ class PaymentController extends Controller
                 -$totalSettled
             );
         }
+    }
+
+    public function getCustomerCreditNotes(Request $request)
+    {
+        $customerId = $request->customer_id;
+        if (!$customerId) {
+            return response()->json([]);
+        }
+        $excludePaymentId = $request->filled('exclude_payment_id') ? (int) $request->exclude_payment_id : null;
+
+        $creditNotes = CreditNote::where('customer_id', $customerId)
+            ->where('status', 'Approved')
+            ->whereNull('deleted_at')
+            ->orderBy('id', 'desc')
+            ->get();
+
+        $result = [];
+        foreach ($creditNotes as $cn) {
+            $used = $this->getCreditNoteUsedAmount($cn->id, $excludePaymentId);
+            $available = max(0, round((float) $cn->grand_total - $used, 2));
+            if ($available <= 0.01) {
+                continue;
+            }
+
+            $invNos = [];
+            if (!empty($cn->reference_no)) {
+                $invNos[] = $cn->reference_no;
+            }
+            $invIds = [];
+            if (!empty($cn->sales_invoice_id)) {
+                $invIds[] = (int) $cn->sales_invoice_id;
+            }
+            if (!empty($cn->sales_invoice_ids)) {
+                $decoded = is_array($cn->sales_invoice_ids) ? $cn->sales_invoice_ids : json_decode((string) $cn->sales_invoice_ids, true);
+                if (is_array($decoded)) {
+                    foreach ($decoded as $did) {
+                        $invIds[] = (int) $did;
+                    }
+                }
+            }
+            $invIds = array_values(array_unique(array_filter($invIds)));
+            if (!empty($invIds)) {
+                $fetchedNos = SalesInvoice::whereIn('id', $invIds)->pluck('inv_no')->toArray();
+                $invNos = array_values(array_unique(array_merge($invNos, $fetchedNos)));
+            }
+
+            $result[] = [
+                'id' => $cn->id,
+                'note_no' => $cn->note_no,
+                'note_date' => $cn->note_date ? date('d-m-Y', strtotime($cn->note_date)) : '-',
+                'invoice_no' => !empty($invNos) ? implode(', ', $invNos) : '-',
+                'grand_total' => round((float) $cn->grand_total, 2),
+                'used_amount' => round($used, 2),
+                'available' => $available,
+            ];
+        }
+
+        return response()->json($result);
+    }
+
+    private function getCreditNoteUsedAmount(int $creditNoteId, ?int $excludePaymentId = null): float
+    {
+        $adjustedQuery = DB::table('payment_credit_notes as pcn')
+            ->join('payments as p', 'pcn.payment_id', '=', 'p.id')
+            ->where('pcn.credit_note_id', $creditNoteId)
+            ->whereNotIn('p.status', ['Draft', 'Cancelled'])
+            ->whereNull('p.deleted_at');
+
+        if ($excludePaymentId !== null) {
+            $adjustedQuery->where('p.id', '!=', $excludePaymentId);
+        }
+
+        $adjusted = (float) $adjustedQuery->sum('pcn.amount');
+        $direct = $this->getSettledAmountForReference('Customer Collection', 'Credit Note', $creditNoteId, $excludePaymentId);
+
+        return round($adjusted + $direct, 2);
     }
 
     private function applyInvoiceSettlement(string $referenceType, string $paymentType, ?int $referenceId, float $delta): void

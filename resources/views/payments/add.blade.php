@@ -215,6 +215,33 @@
                                 @enderror
                             </div>
 
+                            <div class="col-12 d-none" id="credit_notes_adjust_section">
+                                <div class="border rounded p-3 bg-light">
+                                    <div class="d-flex justify-content-between align-items-center mb-2">
+                                        <h6 class="mb-0 text-primary fw-bold"><i class="ri ri-coupon-3-line me-1"></i> Adjust from Customer Credit Notes</h6>
+                                        <span class="badge bg-label-primary" id="cn_total_adjusted_badge">Total Deducted: ₹0.00</span>
+                                    </div>
+                                    <div class="table-responsive" style="max-height: 260px; overflow-y: auto;">
+                                        <table class="table table-sm table-bordered bg-white mb-0">
+                                            <thead class="table-light">
+                                                <tr>
+                                                    <th style="width: 40px;" class="text-center">
+                                                        <input type="checkbox" class="form-check-input" id="cn_select_all_cb" title="Select All">
+                                                    </th>
+                                                    <th>Credit Note No</th>
+                                                    <th>Date</th>
+                                                    <th>Credit Note Invoice</th>
+                                                    <th class="text-end">Total</th>
+                                                    <th class="text-end">Available</th>
+                                                    <th style="width: 170px;" class="text-end">Deduct Amount</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody id="credit_notes_adjust_body"></tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            </div>
+
                             <div class="col-md-4">
                                 <div class="form-floating form-floating-outline">
                                     <input type="text" class="form-control font-bold @error('amount_paid') is-invalid @enderror" id="amount_paid" name="amount_paid" placeholder="Enter Amount Paid" value="{{ old('amount_paid', $isEdit ? $payment->amount : '') }}">
@@ -310,12 +337,88 @@
         });
 
         var baseOutstanding = 0;
+        var savedCreditNotes = @json($isEdit ? $payment->creditNotes->mapWithKeys(fn($c) => [(string)$c->credit_note_id => (float)$c->amount])->all() : []);
+
+        function getSelectedCreditNoteTotal() {
+            var total = 0;
+            $('#credit_notes_adjust_body .cn-use-cb:checked').each(function() {
+                var $tr = $(this).closest('tr');
+                total += parseFloat($tr.find('.cn-deduct-input').val()) || 0;
+            });
+            return Math.round(total * 100) / 100;
+        }
 
         function updateNetBalanceDisplay() {
             var disc = parseFloat($('#discount').val()) || 0;
             var ded = parseFloat($('#other_deduction').val()) || 0;
-            var netBal = Math.max(0, baseOutstanding - disc - ded);
+            var cnTotal = getSelectedCreditNoteTotal();
+            $('#cn_total_adjusted_badge').text('Total Deducted: ₹' + cnTotal.toFixed(2));
+            var netBal = Math.max(0, baseOutstanding - disc - ded - cnTotal);
             $('#balance').val(netBal.toFixed(2));
+        }
+
+        var cnLoadedCustomerId = null;
+
+        function loadCustomerCreditNotesForAdjustment(forceReload) {
+            var paymentType = $('#payment_type').val();
+            var docType = $('#reference_document').val();
+            var customerId = $('#customer_id').val();
+
+            if (paymentType !== 'Customer Collection' || docType !== 'so-invoice' || !customerId) {
+                cnLoadedCustomerId = null;
+                $('#credit_notes_adjust_section').addClass('d-none');
+                $('#credit_notes_adjust_body').empty();
+                $('#cn_select_all_cb').prop('checked', false);
+                updateNetBalanceDisplay();
+                return;
+            }
+
+            if (!forceReload && cnLoadedCustomerId === String(customerId) && $('#credit_notes_adjust_body tr').length > 0) {
+                return;
+            }
+            cnLoadedCustomerId = String(customerId);
+
+            $.ajax({
+                url: "{{ url('payments/customer_credit_notes') }}",
+                method: 'GET',
+                data: {
+                    customer_id: customerId,
+                    exclude_payment_id: "{{ $isEdit ? $payment->id : '' }}"
+                },
+                success: function(list) {
+                    var $body = $('#credit_notes_adjust_body');
+                    $body.empty();
+                    $('#cn_select_all_cb').prop('checked', false);
+                    if (!list || list.length === 0) {
+                        $('#credit_notes_adjust_section').addClass('d-none');
+                        updateNetBalanceDisplay();
+                        return;
+                    }
+
+                    list.forEach(function(cn, idx) {
+                        var savedAmt = savedCreditNotes[String(cn.id)] || 0;
+                        var isChecked = savedAmt > 0;
+                        var rowHtml = '<tr>'
+                            + '<td class="text-center">'
+                            + '<input type="hidden" name="credit_notes[' + idx + '][credit_note_id]" value="' + cn.id + '">'
+                            + '<input type="checkbox" class="form-check-input cn-use-cb" name="credit_notes[' + idx + '][selected]" value="1" ' + (isChecked ? 'checked' : '') + '>'
+                            + '</td>'
+                            + '<td class="fw-semibold text-primary">' + $('<div>').text(cn.note_no).html() + '</td>'
+                            + '<td>' + $('<div>').text(cn.note_date).html() + '</td>'
+                            + '<td>' + $('<div>').text(cn.invoice_no).html() + '</td>'
+                            + '<td class="text-end">₹' + parseFloat(cn.grand_total).toFixed(2) + '</td>'
+                            + '<td class="text-end text-success fw-semibold">₹' + parseFloat(cn.available).toFixed(2) + '</td>'
+                            + '<td>'
+                            + '<input type="text" inputmode="decimal" class="form-control form-control-sm text-end cn-deduct-input" name="credit_notes[' + idx + '][amount]" data-available="' + cn.available + '" value="' + (isChecked ? savedAmt.toFixed(2) : '0') + '" ' + (isChecked ? '' : 'readonly') + '>'
+                            + '</td>'
+                            + '</tr>';
+                        $body.append(rowHtml);
+                    });
+
+                    $('#credit_notes_adjust_section').removeClass('d-none');
+                    updateNetBalanceDisplay();
+                }
+            });
         }
 
         function syncPartyType(paymentType) {
@@ -368,7 +471,8 @@
                         payment_type: paymentType,
                         doc_type: docType,
                         customer_id: customerId,
-                        supplier_id: supplierId
+                        supplier_id: supplierId,
+                        include_ids: oldRefs
                     },
                     success: function(data) {
                         data.forEach(function(item) {
@@ -390,10 +494,12 @@
 
         $('#customer_id, #supplier_id').on('change', function() {
             loadFilteredReferences();
+            loadCustomerCreditNotesForAdjustment(true);
         });
 
         $('#reference_document').on('change', function() {
             loadFilteredReferences();
+            loadCustomerCreditNotesForAdjustment(false);
         });
 
         $('#reference_no').on('change', function() {
@@ -414,12 +520,53 @@
                         $('#paid_till_date').val(parseFloat(data.paid || 0).toFixed(2));
                         baseOutstanding = parseFloat(data.outstanding || 0);
                         updateNetBalanceDisplay();
+                        loadCustomerCreditNotesForAdjustment();
                     }
                 });
             } else {
                 baseOutstanding = 0;
                 $('#invoice_amt, #paid_till_date, #balance').val('0.00');
+                loadCustomerCreditNotesForAdjustment();
             }
+        });
+
+        $(document).on('change', '#cn_select_all_cb', function() {
+            var checked = $(this).is(':checked');
+            $('#credit_notes_adjust_body .cn-use-cb').each(function() {
+                if ($(this).is(':checked') !== checked) {
+                    $(this).prop('checked', checked).trigger('change');
+                }
+            });
+        });
+
+        $(document).on('change', '.cn-use-cb', function() {
+            var $tr = $(this).closest('tr');
+            var $inp = $tr.find('.cn-deduct-input');
+            var avail = parseFloat($inp.data('available')) || 0;
+            if ($(this).is(':checked')) {
+                var currentRem = parseFloat($('#balance').val()) || 0;
+                var suggest = currentRem > 0 ? Math.min(avail, currentRem) : avail;
+                $inp.prop('readonly', false).val(suggest.toFixed(2));
+            } else {
+                $inp.prop('readonly', true).val('0');
+            }
+            updateNetBalanceDisplay();
+        });
+
+        $(document).on('input', '.cn-deduct-input', function() {
+            var val = $(this).val().replace(/[^0-9.]/g, '');
+            var parts = val.split('.');
+            if (parts.length > 2) {
+                val = parts[0] + '.' + parts.slice(1).join('');
+            }
+            var avail = parseFloat($(this).data('available')) || 0;
+            if (parseFloat(val) > avail) {
+                val = avail.toFixed(2);
+            }
+            if ($(this).val() !== val) {
+                $(this).val(val);
+            }
+            updateNetBalanceDisplay();
         });
 
         $('#discount, #other_deduction').on('input', function() {

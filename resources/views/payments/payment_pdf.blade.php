@@ -100,8 +100,17 @@
             </table>
 
             <div class="amount-section">
-                <div class="amount-row">Amount Paid: ₹{{ number_format($payment->amount, 2) }}</div>
-                @if(($payment->discount ?? 0) > 0 || ($payment->other_deduction ?? 0) > 0)
+                @php
+                    $pdfTotalSettled = (float) $payment->amount + (float) ($payment->discount ?? 0) + (float) ($payment->other_deduction ?? 0) + (float) ($payment->credit_note_amount ?? 0);
+                    $pdfHasAdj = (($payment->discount ?? 0) > 0 || ($payment->other_deduction ?? 0) > 0 || ($payment->credit_note_amount ?? 0) > 0);
+                @endphp
+                <div class="amount-row">
+                    Amount Paid: ₹{{ number_format($payment->amount, 2) }}
+                    @if($pdfHasAdj)
+                        &nbsp;|&nbsp; Total Settled: ₹{{ number_format($pdfTotalSettled, 2) }}
+                    @endif
+                </div>
+                @if(($payment->discount ?? 0) > 0 || ($payment->other_deduction ?? 0) > 0 || ($payment->credit_note_amount ?? 0) > 0)
                     <div style="font-size: 11px; margin-bottom: 6px;">
                         @if(($payment->discount ?? 0) > 0)
                             <strong>Discount:</strong> ₹{{ number_format($payment->discount, 2) }}
@@ -111,6 +120,15 @@
                         @endif
                         @if(($payment->other_deduction ?? 0) > 0)
                             <strong>Other Deduction:</strong> ₹{{ number_format($payment->other_deduction, 2) }}
+                        @endif
+                        @if(($payment->credit_note_amount ?? 0) > 0)
+                            @if(($payment->discount ?? 0) > 0 || ($payment->other_deduction ?? 0) > 0)
+                                &nbsp;|&nbsp;
+                            @endif
+                            <strong>Credit Note Adjusted:</strong> ₹{{ number_format($payment->credit_note_amount, 2) }}
+                            @if($payment->creditNotes && $payment->creditNotes->isNotEmpty())
+                                ({{ $payment->creditNotes->pluck('credit_note_no')->implode(', ') }})
+                            @endif
                         @endif
                     </div>
                 @endif
