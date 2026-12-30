@@ -105,7 +105,10 @@ class ProductionReportController extends Controller
                         'operations.serviceProvider',
                         'tasks.stage.serviceProvider',
                         'tasks.assignments'
-                    ])->where('grand_total_qty', '>', 0);
+                    ])->where('grand_total_qty', '>', 0)
+                        ->where(function ($q) {
+                            $q->whereNull('status')->orWhere('status', '!=', 'Closed');
+                        });
 
                     if ($unitId) {
                         $wipQuery->where(function ($q) use ($unitId) {
@@ -1359,7 +1362,8 @@ class ProductionReportController extends Controller
                         'item.style',
                         'fabricDetails',
                         'fabricType',
-                        'tasks.assignments.service'
+                        'tasks.assignments.service',
+                        'operations.operationStage'
                     ]);
 
                     if ($unitId) {
@@ -1414,6 +1418,11 @@ class ProductionReportController extends Controller
                         $jcNo = $jc->job_card_no ?? 'N/A';
                         $issueDateStr = $jc->job_card_date ? date('d-M-Y', strtotime($jc->job_card_date)) : '-';
                         $deliveryDateStr = $jc->delivery_date ? date('d-M-Y', strtotime($jc->delivery_date)) : '-';
+                        $cuttingOp = $jc->operations->first(function ($op) {
+                            return $op->operationStage && stripos($op->operationStage->operation_stage_name, 'cut') !== false;
+                        });
+                        $inwardDateStr = ($cuttingOp && $cuttingOp->inward_date) ? date('d-M-Y', strtotime($cuttingOp->inward_date)) : '-';
+                        $outwardDateStr = ($cuttingOp && $cuttingOp->outward_date) ? date('d-M-Y', strtotime($cuttingOp->outward_date)) : '-';
                         $ageDays = ($jc->no_of_days !== null && $jc->no_of_days !== '') ? intval($jc->no_of_days) : ($jc->job_card_date ? Carbon::parse($jc->job_card_date)->diffInDays(Carbon::now()) : 0);
                         $brandName = $jc->brand->brand_name ?? 'N/A';
                         $seasonName = $jc->season->name ?? '-';
@@ -1474,7 +1483,7 @@ class ProductionReportController extends Controller
                                 }
                             }
                         }
-                        $estQty = ($styleAvgCons > 0) ? round($styleAvgCons / 1.5) : 0;
+                        $estQty = ($styleAvgCons > 0) ? round($issueMts / $styleAvgCons) : 0;
                         $cutQty = floatval($jc->issueItems->sum('produced_qty'));
                         $bundledQty = 0;
                         if ($jc->tasks->isNotEmpty()) {
@@ -1532,6 +1541,8 @@ class ProductionReportController extends Controller
                             'job_card_no' => '<strong>' . htmlspecialchars($jcNo) . '</strong>',
                             'issue_date' => $issueDateStr,
                             'delivery_date' => $deliveryDateStr,
+                            'inward_date' => $inwardDateStr,
+                            'outward_date' => $outwardDateStr,
                             'age_days' => $ageDays,
                             'brand' => htmlspecialchars($brandName),
                             'season' => htmlspecialchars($seasonName),
@@ -1555,6 +1566,8 @@ class ProductionReportController extends Controller
                                 $jcNo,
                                 $issueDateStr,
                                 $deliveryDateStr,
+                                $inwardDateStr,
+                                $outwardDateStr,
                                 $ageDays,
                                 $brandName,
                                 $seasonName,
@@ -2366,6 +2379,18 @@ class ProductionReportController extends Controller
         $cuttingEmployees = $this->getCuttingEmployees();
         $cuttingPlants = $this->getCuttingPlants();
 
+        $visiblePlantsParam = trim((string) $request->get('visible_plants', ''));
+        if ($visiblePlantsParam !== '') {
+            if ($visiblePlantsParam === 'none') {
+                $cuttingPlants = collect();
+            } else {
+                $allowedPlantIds = array_map('intval', array_filter(explode(',', $visiblePlantsParam)));
+                $cuttingPlants = $cuttingPlants->filter(function ($p) use ($allowedPlantIds) {
+                    return in_array((int) $p->id, $allowedPlantIds, true);
+                })->values();
+            }
+        }
+
         // Store Stock (Stage 1 - Cutting): Production Movements outward_qty where not issued to next stage (> 1)
         $jcIdsForStore = $jobCards->pluck('id')->all();
         $storeMovementsMap = [];
@@ -2758,6 +2783,22 @@ class ProductionReportController extends Controller
         }
         $allAssignments = $assignQuery->get();
 
+        $finishingTaskQuery = Task::whereBetween('issue_date', [$calcFromDate, $calcToDate])
+            ->whereHas('stage', function ($sq) use ($stageId) {
+                $sq->where('operation_stage_id', $stageId);
+            });
+
+        if ($unitId) {
+            $finishingTaskQuery->whereHas('jobCard', function ($jq) use ($unitId) {
+                $jq->where('service_provider_id', $unitId);
+            });
+        }
+
+        $dailyIroningPacking = $finishingTaskQuery->get()
+            ->groupBy(fn($t) => Carbon::parse($t->issue_date)->format('Y-m-d'))
+            ->map(fn($group) => (float) $group->sum('issue_qty'))
+            ->toArray();
+
         $receiptQuery = DB::table('production_receipts')
             ->join('production_receipt_items', 'production_receipts.id', '=', 'production_receipt_items.production_receipt_id')
             ->whereBetween('production_receipts.receipt_date', [$calcFromDate, $calcToDate])
@@ -2803,6 +2844,7 @@ class ProductionReportController extends Controller
             'trimming' => 0,
             'checking' => 0,
             'ironing' => 0,
+            'ironing_packing' => 0,
             'despatch' => 0,
             'delivery' => 0,
             'target' => 0,
@@ -2838,13 +2880,14 @@ class ProductionReportController extends Controller
                 }
             }
 
+            $ironingPackingQty = (float) ($dailyIroningPacking[$dateStr] ?? 0);
             $deliveryQty = (float) ($dailyDeliveries[$dateStr] ?? 0);
 
             $hasOt = isset($otDates[$dateStr]);
             $targetPerDay = $hasOt ? $otDailyTarget : $defaultDailyTarget;
 
             $effPercent = $targetPerDay > 0 ? round(($despatchQty / $targetPerDay) * 100, 1) : 0;
-            if ($ironingQty > 0 || $despatchQty > 0) {
+            if ($ironingQty > 0 || $ironingPackingQty > 0 || $despatchQty > 0) {
                 $countSeq += 2;
                 $displayCount = $countSeq;
                 $workedDaysCount++;
@@ -2855,6 +2898,7 @@ class ProductionReportController extends Controller
             $summaryColTotals['trimming'] += $trimmingQty;
             $summaryColTotals['checking'] += $checkingQty;
             $summaryColTotals['ironing'] += $ironingQty;
+            $summaryColTotals['ironing_packing'] += $ironingPackingQty;
             $summaryColTotals['despatch'] += $despatchQty;
             $summaryColTotals['delivery'] += $deliveryQty;
             $summaryColTotals['target'] += $targetPerDay;
@@ -2864,6 +2908,7 @@ class ProductionReportController extends Controller
                 'trimming' => $trimmingQty > 0 ? number_format($trimmingQty, 0) : '-',
                 'checking' => $checkingQty > 0 ? number_format($checkingQty, 0) : '-',
                 'ironing' => $ironingQty > 0 ? number_format($ironingQty, 0) : '-',
+                'ironing_packing' => $ironingPackingQty > 0 ? number_format($ironingPackingQty, 0) : '-',
                 'despatch' => $despatchQty > 0 ? number_format($despatchQty, 0) : '-',
                 'delivery' => $deliveryQty > 0 ? number_format($deliveryQty, 0) : '-',
                 'efficiency' => $despatchQty > 0 ? ($effPercent . '%') : '-',
@@ -2878,6 +2923,8 @@ class ProductionReportController extends Controller
                     number_format($checkingQty, 0),
                     $ironingQty,
                     number_format($ironingQty, 0),
+                    $ironingPackingQty,
+                    number_format($ironingPackingQty, 0),
                     $despatchQty,
                     number_format($despatchQty, 0),
                     $deliveryQty,
@@ -2898,6 +2945,7 @@ class ProductionReportController extends Controller
             'trimming' => $summaryColTotals['trimming'] > 0 ? number_format($summaryColTotals['trimming'], 0) : '-',
             'checking' => $summaryColTotals['checking'] > 0 ? number_format($summaryColTotals['checking'], 0) : '-',
             'ironing' => number_format($summaryColTotals['ironing'], 0),
+            'ironing_packing' => number_format($summaryColTotals['ironing_packing'], 0),
             'despatch' => number_format($summaryColTotals['despatch'], 0),
             'delivery' => number_format($summaryColTotals['delivery'], 0),
             'efficiency' => $overallEfficiency . '%',
@@ -2911,6 +2959,7 @@ class ProductionReportController extends Controller
             'trimming' => $summaryColTotals['trimming'] > 0 ? number_format(round($summaryColTotals['trimming'] / $effectiveDays), 0) : '-',
             'checking' => $summaryColTotals['checking'] > 0 ? number_format(round($summaryColTotals['checking'] / $effectiveDays), 0) : '-',
             'ironing' => number_format(round($summaryColTotals['ironing'] / $effectiveDays), 0),
+            'ironing_packing' => number_format(round($summaryColTotals['ironing_packing'] / $effectiveDays), 0),
             'despatch' => number_format(round($summaryColTotals['despatch'] / $effectiveDays), 0),
             'delivery' => number_format(round($summaryColTotals['delivery'] / $effectiveDays), 0),
             'efficiency' => '-',
@@ -3473,7 +3522,7 @@ class ProductionReportController extends Controller
         ]);
         $pdf->setPaper('A3', 'landscape');
 
-        return $pdf->stream($fileName);
+        return $pdf->download($fileName);
     }
 
     public function exportCuttingSectionAveragePrint(Request $request)
@@ -3656,6 +3705,25 @@ class ProductionReportController extends Controller
         $jcQuery = JobCardEntry::query()
             ->where('grand_total_qty', '>', 0)
             ->whereNull('deleted_at')
+            ->where(function ($q) {
+                $q->whereNull('status')->orWhere('status', '!=', 'Closed');
+            })
+            ->where(function ($q) use ($stageId) {
+                $q->whereHas('operations', function ($oq) use ($stageId) {
+                    $oq->where('operation_stage_id', $stageId);
+                })
+                ->orWhereExists(function ($tsub) use ($stageId) {
+                    $tsub->select(DB::raw(1))
+                        ->from('tasks')
+                        ->leftJoin('process_schedules', 'tasks.stage_id', '=', 'process_schedules.id')
+                        ->whereColumn('tasks.job_card_entry_id', 'job_card_entries.id')
+                        ->whereNull('tasks.deleted_at')
+                        ->where(function ($sq) use ($stageId) {
+                            $sq->where('tasks.stage_id', $stageId)
+                               ->orWhere('process_schedules.operation_stage_id', $stageId);
+                        });
+                });
+            })
             ->whereNotExists(function ($sub) use ($stageId) {
                 $sub->select(DB::raw(1))
                     ->from('tasks')
@@ -3672,13 +3740,57 @@ class ProductionReportController extends Controller
                             ->from('production_receipts')
                             ->whereColumn('production_receipts.job_card_id', 'job_card_entries.id');
                     });
+            })
+            ->whereNotExists(function ($laterSub) use ($stageId) {
+                $laterSub->select(DB::raw(1))
+                    ->from('tasks')
+                    ->leftJoin('process_schedules', 'tasks.stage_id', '=', 'process_schedules.id')
+                    ->whereColumn('tasks.job_card_entry_id', 'job_card_entries.id')
+                    ->whereNull('tasks.deleted_at')
+                    ->whereRaw('COALESCE(process_schedules.operation_stage_id, tasks.stage_id) > ?', [$stageId]);
             });
 
-        if ($fromDate) {
-            $jcQuery->where('job_card_date', '>=', $fromDate);
+        if ((int) $stageId > 1) {
+            $jcQuery->where(function ($readyQ) use ($stageId) {
+                $readyQ->whereExists(function ($curTask) use ($stageId) {
+                    $curTask->select(DB::raw(1))
+                        ->from('tasks')
+                        ->leftJoin('process_schedules', 'tasks.stage_id', '=', 'process_schedules.id')
+                        ->whereColumn('tasks.job_card_entry_id', 'job_card_entries.id')
+                        ->whereNull('tasks.deleted_at')
+                        ->whereRaw('COALESCE(process_schedules.operation_stage_id, tasks.stage_id) = ?', [$stageId]);
+                })
+                ->orWhereExists(function ($curOp) use ($stageId) {
+                    $curOp->select(DB::raw(1))
+                        ->from('job_card_operations')
+                        ->whereColumn('job_card_operations.job_card_entry_id', 'job_card_entries.id')
+                        ->where('job_card_operations.operation_stage_id', $stageId)
+                        ->whereNotNull('job_card_operations.inward_date');
+                });
+            });
         }
-        if ($toDate) {
-            $jcQuery->where('job_card_date', '<=', $toDate);
+
+        $dateType = $request->get('date_type', 'issue_date');
+        if ($fromDate || $toDate) {
+            if ($dateType === 'inward_date') {
+                $jcQuery->whereHas('operations', function ($oq) use ($stageId, $fromDate, $toDate) {
+                    $oq->where('operation_stage_id', $stageId)
+                       ->whereNotNull('inward_date');
+                    if ($fromDate) {
+                        $oq->where('inward_date', '>=', $fromDate);
+                    }
+                    if ($toDate) {
+                        $oq->where('inward_date', '<=', $toDate);
+                    }
+                });
+            } else {
+                if ($fromDate) {
+                    $jcQuery->where('job_card_date', '>=', $fromDate);
+                }
+                if ($toDate) {
+                    $jcQuery->where('job_card_date', '<=', $toDate);
+                }
+            }
         }
         if ($brandId) {
             $jcQuery->where('brand_id', $brandId);
@@ -3745,6 +3857,9 @@ class ProductionReportController extends Controller
                     'brand:id,brand_name,code',
                     'fabricDetails:id,job_card_entry_id,stock_entry_id,art_no,mtr,fs_qty,hs_qty',
                     'fabricDetails.layMarks:id,job_card_fabric_detail_id,lay_mark_meter,no_of_lay',
+                    'operations' => function ($q) use ($stageId) {
+                        $q->where('operation_stage_id', $stageId);
+                    },
                 ]);
             if (!$isExport) {
                 $pageQuery->skip($start)->take($length);
@@ -3771,12 +3886,23 @@ class ProductionReportController extends Controller
                         ->groupBy('stock_entry_id');
                 }
 
-                $nextSchedules = DB::table('process_schedules')
-                    ->whereIn('job_card_entry_id', $pageJobCardIds)
-                    ->where('operation_stage_id', '>', $stageId)
-                    ->whereNotNull('start_date')
-                    ->where('start_date', '!=', '0000-00-00')
-                    ->orderBy('operation_stage_id', 'asc')
+                $nextSchedules = DB::table('process_schedules as ps')
+                    ->leftJoin('service_providers as sp', 'ps.scheduled_to', '=', 'sp.id')
+                    ->whereIn('ps.job_card_entry_id', $pageJobCardIds)
+                    ->where('ps.operation_stage_id', '>', $stageId)
+                    ->whereNotNull('ps.start_date')
+                    ->where('ps.start_date', '!=', '0000-00-00')
+                    ->orderBy('ps.operation_stage_id', 'asc')
+                    ->select('ps.*', 'sp.name as scheduled_unit_name')
+                    ->get()
+                    ->groupBy('job_card_entry_id');
+
+                $nextOperations = DB::table('job_card_operations as jco')
+                    ->leftJoin('service_providers as sp', 'jco.service_provider_id', '=', 'sp.id')
+                    ->whereIn('jco.job_card_entry_id', $pageJobCardIds)
+                    ->where('jco.operation_stage_id', '>', $stageId)
+                    ->orderBy('jco.operation_stage_id', 'asc')
+                    ->select('jco.job_card_entry_id', 'jco.operation_stage_id', 'sp.name as unit_name')
                     ->get()
                     ->groupBy('job_card_entry_id');
 
@@ -3785,13 +3911,10 @@ class ProductionReportController extends Controller
                     ->whereIn('production_receipts.job_card_id', $pageJobCardIds)
                     ->whereNotExists(function ($sub) use ($stageId) {
                         $sub->select(DB::raw(1))
-                            ->from('tasks as nt')
-                            ->leftJoin('process_schedules as nps', 'nt.stage_id', '=', 'nps.id')
-                            ->join('task_assign_employees as ntae', 'ntae.task_id', '=', 'nt.id')
-                            ->whereColumn('nt.job_card_entry_id', 'production_receipts.job_card_id')
-                            ->whereNull('nt.deleted_at')
-                            ->whereNull('ntae.deleted_at')
-                            ->whereRaw('COALESCE(nps.operation_stage_id, nt.stage_id) > ?', [$stageId]);
+                            ->from('job_card_operations as jco')
+                            ->whereColumn('jco.job_card_entry_id', 'production_receipts.job_card_id')
+                            ->where('jco.operation_stage_id', '>=', $stageId)
+                            ->whereNotNull('jco.outward_date');
                     })
                     ->select('production_receipts.job_card_id', DB::raw('SUM(production_receipt_items.completed_qty) as total_received'))
                     ->groupBy('production_receipts.job_card_id')
@@ -3804,13 +3927,10 @@ class ProductionReportController extends Controller
                     ->whereNull('deleted_at')
                     ->whereNotExists(function ($sub) use ($stageId) {
                         $sub->select(DB::raw(1))
-                            ->from('tasks as nt')
-                            ->leftJoin('process_schedules as nps', 'nt.stage_id', '=', 'nps.id')
-                            ->join('task_assign_employees as ntae', 'ntae.task_id', '=', 'nt.id')
-                            ->whereColumn('nt.job_card_entry_id', 'production_movements.job_card_id')
-                            ->whereNull('nt.deleted_at')
-                            ->whereNull('ntae.deleted_at')
-                            ->whereRaw('COALESCE(nps.operation_stage_id, nt.stage_id) > ?', [$stageId]);
+                            ->from('job_card_operations as jco')
+                            ->whereColumn('jco.job_card_entry_id', 'production_movements.job_card_id')
+                            ->where('jco.operation_stage_id', '>=', $stageId)
+                            ->whereNotNull('jco.outward_date');
                     })
                     ->select('job_card_id', DB::raw('SUM(outward_qty) as total_outward'))
                     ->groupBy('job_card_id')
@@ -3859,13 +3979,10 @@ class ProductionReportController extends Controller
                     ->whereIn('production_receipts.job_card_id', $idChunk)
                     ->whereNotExists(function ($sub) use ($stageId) {
                         $sub->select(DB::raw(1))
-                            ->from('tasks as nt')
-                            ->leftJoin('process_schedules as nps', 'nt.stage_id', '=', 'nps.id')
-                            ->join('task_assign_employees as ntae', 'ntae.task_id', '=', 'nt.id')
-                            ->whereColumn('nt.job_card_entry_id', 'production_receipts.job_card_id')
-                            ->whereNull('nt.deleted_at')
-                            ->whereNull('ntae.deleted_at')
-                            ->whereRaw('COALESCE(nps.operation_stage_id, nt.stage_id) > ?', [$stageId]);
+                            ->from('job_card_operations as jco')
+                            ->whereColumn('jco.job_card_entry_id', 'production_receipts.job_card_id')
+                            ->where('jco.operation_stage_id', '>=', $stageId)
+                            ->whereNotNull('jco.outward_date');
                     })
                     ->sum('production_receipt_items.completed_qty');
 
@@ -3978,6 +4095,8 @@ class ProductionReportController extends Controller
 
             foreach ($pageJobCards as $jc) {
                 $dateStr = $jc->job_card_date ? date('d-m-Y', strtotime($jc->job_card_date)) : '-';
+                $stageOp = $jc->operations->first();
+                $inwardDateStr = ($stageOp && $stageOp->inward_date) ? date('d-m-Y', strtotime($stageOp->inward_date)) : '-';
                 $cutNo = $jc->job_card_no ?? $jc->reference_no ?? '-';
                 $totalMtrs = 0.0;
                 foreach ($jc->fabricDetails as $fd) {
@@ -4053,6 +4172,11 @@ class ProductionReportController extends Controller
                 $nextSched = isset($nextSchedules[$jc->id]) ? $nextSchedules[$jc->id]->first() : null;
                 $cuttingSentDate = ($nextSched && $nextSched->start_date) ? date('d-m-Y', strtotime($nextSched->start_date)) : '-';
                 $daysTaken = ($nextSched && $nextSched->start_date && $jc->job_card_date) ? Carbon::parse($jc->job_card_date)->diffInDays(Carbon::parse($nextSched->start_date)) : '-';
+                $outwardDateStr = ($stageOp && $stageOp->outward_date) ? date('d-m-Y', strtotime($stageOp->outward_date)) : '-';
+                $nextOp = isset($nextOperations[$jc->id]) ? $nextOperations[$jc->id]->first() : null;
+                $outwardUnit = ($nextOp && !empty($nextOp->unit_name))
+                    ? $nextOp->unit_name
+                    : (($nextSched && !empty($nextSched->scheduled_unit_name)) ? $nextSched->scheduled_unit_name : '-');
 
                 $stStock = isset($receipts[$jc->id]) ? (float) $receipts[$jc->id] : (isset($movements[$jc->id]) ? (float) $movements[$jc->id] : 0);
 
@@ -4080,6 +4204,7 @@ class ProductionReportController extends Controller
                 $rows[] = array_merge([
                     's_no' => $index++,
                     'date' => $dateStr,
+                    'inward_date' => $inwardDateStr,
                     'cut_no' => '<strong>' . htmlspecialchars($cutNo) . '</strong>',
                     'mtrs' => number_format($totalMtrs, 1),
                     'style' => htmlspecialchars($styleDisplay),
@@ -4092,6 +4217,8 @@ class ProductionReportController extends Controller
                     'is_over_5_days' => $daysInWip > 5,
                     'cutting_sent_date' => $cuttingSentDate,
                     'days_taken' => $daysTaken,
+                    'outward_date' => $outwardDateStr,
+                    'outward_unit' => htmlspecialchars($outwardUnit),
                     'store_stock' => $stStock > 0 ? number_format($stStock, 0) : '-',
                 ]);
             }
@@ -4178,6 +4305,10 @@ class ProductionReportController extends Controller
             })->orWhereHas('task.stage', function ($sq) use ($stageId) {
                 $sq->where('operation_stage_id', $stageId);
             });
+        });
+
+        $assignQuery->whereHas('task.jobCard', function ($jq) {
+            $jq->whereNull('status')->orWhere('status', '!=', 'Closed');
         });
 
         $assignQuery->where(function ($q) use ($fromDate, $toDate) {
@@ -4919,5 +5050,157 @@ class ProductionReportController extends Controller
         $pdf->setPaper('A4', 'landscape');
 
         return $pdf->download($fileName);
+    }
+
+    public function exportEmployeeEfficiencyExcel(Request $request)
+    {
+        if (auth()->id() != 1 && !auth()->user()->can('view production-report')) {
+            return unauthorizedRedirect();
+        }
+
+        $fromDate = $this->parseReportDate($request->get('from_date'));
+        $toDate = $this->parseReportDate($request->get('to_date'));
+        $unitId = $request->get('unit_id');
+        $brandId = $request->get('brand_id');
+
+        $query = DB::table('task_assign_employees as tae')
+            ->join('users as u', function ($join) {
+                $join->on('tae.issued_to', '=', 'u.id')
+                    ->whereNull('u.deleted_at');
+            })
+            ->leftJoin('tasks as t', function ($join) {
+                $join->on('tae.task_id', '=', 't.id')
+                    ->whereNull('t.deleted_at');
+            })
+            ->leftJoin('job_card_entries as jc', function ($join) {
+                $join->on('t.job_card_entry_id', '=', 'jc.id')
+                    ->whereNull('jc.deleted_at');
+            })
+            ->leftJoin('process_groups as pg', 'jc.process_group_id', '=', 'pg.id')
+            ->leftJoin('process_schedules as ps', 't.stage_id', '=', 'ps.id')
+            ->leftJoin('operation_stages as os', function ($join) {
+                $join->on('ps.operation_stage_id', '=', 'os.id')
+                    ->whereNull('os.deleted_at');
+            })
+            ->leftJoin('production_services as svc', 'tae.service_id', '=', 'svc.id')
+            ->whereNull('tae.deleted_at')
+            ->whereNotNull('tae.issued_to');
+
+        if ($fromDate) {
+            $query->where(function ($q) use ($fromDate) {
+                $q->where('tae.issue_date', '>=', $fromDate)
+                    ->orWhere(function ($sub) use ($fromDate) {
+                        $sub->whereNull('tae.issue_date')->whereDate('tae.created_at', '>=', $fromDate);
+                    });
+            });
+        }
+        if ($toDate) {
+            $query->where(function ($q) use ($toDate) {
+                $q->where('tae.issue_date', '<=', $toDate)
+                    ->orWhere(function ($sub) use ($toDate) {
+                        $sub->whereNull('tae.issue_date')->whereDate('tae.created_at', '<=', $toDate);
+                    });
+            });
+        }
+        if ($unitId) {
+            $query->where(function ($q) use ($unitId) {
+                $q->where('jc.service_provider_id', $unitId)
+                    ->orWhere('u.service_provider_id', $unitId);
+            });
+        }
+        if ($brandId) {
+            $query->where('jc.brand_id', $brandId);
+        }
+
+        $records = $query
+            ->orderByRaw('COALESCE(tae.issue_date, DATE(tae.created_at)) ASC')
+            ->orderBy('u.name', 'ASC')
+            ->select(
+                'tae.issue_date',
+                'tae.created_at',
+                'tae.total_hrs',
+                'tae.issue_qty',
+                'tae.completed_qty',
+                'tae.unit_rate as tae_unit_rate',
+                'tae.status as tae_status',
+                'tae.remarks',
+                'u.id as emp_id_num',
+                'u.name as emp_name',
+                'u.gross_salary',
+                'u.fixed_gross',
+                'os.operation_stage_name as section_name',
+                'os.working_days as stage_working_days',
+                'svc.service_name',
+                'svc.cost as svc_cost',
+                'svc.timing as svc_timing',
+                'svc.pcs as svc_pcs',
+                'pg.name as process_group_name'
+            )
+            ->get();
+
+        $workedSundaysByEmpMonth = [];
+        $sundayRows = DB::table('task_assign_employees')
+            ->whereNull('deleted_at')
+            ->whereNotNull('issued_to')
+            ->whereRaw('DAYOFWEEK(COALESCE(issue_date, DATE(created_at))) = 1')
+            ->selectRaw('issued_to, DATE_FORMAT(COALESCE(issue_date, DATE(created_at)), "%Y-%m") as ym, COUNT(DISTINCT COALESCE(issue_date, DATE(created_at))) as sun_cnt')
+            ->groupBy('issued_to', 'ym')
+            ->get();
+        foreach ($sundayRows as $sr) {
+            $workedSundaysByEmpMonth[$sr->issued_to . '|' . $sr->ym] = (int) $sr->sun_cnt;
+        }
+
+        $exportRows = [];
+        foreach ($records as $r) {
+            $rawDate = $r->issue_date ?: ($r->created_at ? date('Y-m-d', strtotime($r->created_at)) : null);
+            $dateFormatted = $rawDate ? date('d-m-Y', strtotime($rawDate)) : '-';
+
+            $pcs = (float) ($r->svc_pcs ?? 0);
+            $timing = trim((string) ($r->svc_timing ?? ''));
+            $targetLabel = ($timing !== '' && $pcs > 0) ? "{$timing}/{$pcs}" : ($pcs > 0 ? "1hr/{$pcs}" : '-');
+
+            $cost = (float) ($r->svc_cost ?: $r->tae_unit_rate ?: 0);
+            $finishedQty = (float) ($r->completed_qty ?? 0);
+            if ($finishedQty <= 0 && $r->tae_status === 'Completed') {
+                $finishedQty = (float) ($r->issue_qty ?? 0);
+            }
+
+            $grossSalary = (float) ($r->fixed_gross ?: $r->gross_salary ?: 0);
+            if ($rawDate) {
+                $dt = \Carbon\Carbon::parse($rawDate);
+                $daysInMonth = $dt->daysInMonth;
+                $workingDays = 0;
+                for ($d = 1; $d <= $daysInMonth; $d++) {
+                    if ($dt->copy()->day($d)->dayOfWeek !== \Carbon\Carbon::SUNDAY) {
+                        $workingDays++;
+                    }
+                }
+                $ymKey = $r->emp_id_num . '|' . $dt->format('Y-m');
+                $workingDays += (int) ($workedSundaysByEmpMonth[$ymKey] ?? 0);
+            } else {
+                $workingDays = 26;
+            }
+            $perDaySalary = ($grossSalary > 0 && $workingDays > 0) ? ($grossSalary / $workingDays) : 0;
+
+            $exportRows[] = [
+                'date' => $dateFormatted,
+                'name' => $r->emp_name ?? '-',
+                'section' => $r->section_name ?? '-',
+                'service' => $r->service_name ?? '-',
+                'style' => $r->process_group_name ?? '-',
+                'target_label' => $targetLabel,
+                'pcs' => $pcs,
+                'cost' => $cost,
+                'hours_worked' => (float) ($r->total_hrs ?? 0),
+                'issue_qty' => (float) ($r->issue_qty ?? 0),
+                'finished_qty' => $finishedQty,
+                'per_day_salary' => $perDaySalary,
+                'remarks' => !empty($r->remarks) ? $r->remarks : ($r->tae_status ?? '-'),
+            ];
+        }
+
+        $fileName = 'Employee_Performance_Report_' . date('Y-m-d') . '.xlsx';
+
+        return \Maatwebsite\Excel\Facades\Excel::download(new \App\Exports\EmployeePerformanceExport($exportRows), $fileName);
     }
 }

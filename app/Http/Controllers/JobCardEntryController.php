@@ -3898,14 +3898,12 @@ class JobCardEntryController extends Controller
             });
 
             $alreadyIssued = (float) ($issuedQtys[$artNo] ?? 0);
-            if ($alreadyIssued <= 0) {
-                $savedMtrSum = (float) ($savedFabricMtrs[$artNo] ?? 0);
-                $totalDeducted = (float) $items->sum('qty_out') + $totalPriorShortage;
-                if ($savedMtrSum > 0 && $totalDeducted > 0) {
-                    $alreadyIssued = min($savedMtrSum, $totalDeducted);
-                }
+            $savedMtrSum = (float) ($savedFabricMtrs[$artNo] ?? 0);
+            $totalDeducted = (float) $items->sum('qty_out') + $totalPriorShortage;
+            if ($savedMtrSum > 0 && $totalDeducted > 0) {
+                $alreadyIssued = max($alreadyIssued, min($savedMtrSum, $totalDeducted));
             }
-
+            
             $savedDetail = $savedFabricDetails->get($artNo);
             $savedStockTotalQty = $savedDetail ? $savedDetail->stock_total_qty : null;
             $savedMtr = $savedDetail ? $savedDetail->mtr : null;

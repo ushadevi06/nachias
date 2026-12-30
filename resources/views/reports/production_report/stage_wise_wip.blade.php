@@ -5,7 +5,12 @@
             <h5 class="mb-0 fw-bold text-dark text-uppercase" id="stageWipHeaderTitle" style="letter-spacing: 0.5px;">
                 HO CUTTING SECTION OPENING STOCK & W.I.P REPORT
             </h5>
-            <div class="d-flex align-items-center gap-2">
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+                <label class="small text-muted mb-0 fw-semibold">Date Type:</label>
+                <select id="stage_wip_date_type" class="form-select form-select-sm" style="width: 140px; font-weight: 600;">
+                    <option value="issue_date">Issue Date</option>
+                    <option value="inward_date">Inward Date</option>
+                </select>
                 <label class="small text-muted mb-0 fw-semibold">Stage:</label>
                 <select id="stage_wip_stage_select" class="form-select form-select-sm" style="width: 180px; font-weight: 600;">
                     @foreach($operationStages ?? [] as $stg)
@@ -123,6 +128,7 @@ window.initStageWiseWipTable = function() {
             type: 'GET',
             data: {
                 operation_stage_id: stageId,
+                date_type: $('#stage_wip_date_type').val() || 'issue_date',
                 from_date: fromDate,
                 to_date: toDate,
                 brand_id: brandId,
@@ -155,6 +161,7 @@ function buildStageWipHeaders(services, stageName) {
     var theadHtml = '<tr>';
     theadHtml += '<th class="text-center" style="background-color: #e0f2fe; width: 45px;">S. No</th>';
     theadHtml += '<th class="text-center" style="background-color: #e0f2fe; min-width: 85px;">Date</th>';
+    theadHtml += '<th class="text-center" style="background-color: #e0f2fe; min-width: 85px;">Inward Date</th>';
     theadHtml += '<th class="text-center" style="background-color: #e0f2fe; min-width: 95px;">CUT NO</th>';
     theadHtml += '<th class="text-center" style="background-color: #e0f2fe; min-width: 80px;">UOM / MTRS</th>';
     theadHtml += '<th class="text-center" style="background-color: #e0f2fe; min-width: 110px;">STYLE</th>';
@@ -174,6 +181,8 @@ function buildStageWipHeaders(services, stageName) {
     theadHtml += '<th class="text-center" style="background-color: #fed7aa; min-width: 75px;">Days in WIP</th>';
     theadHtml += '<th class="text-center" style="background-color: #fed7aa; min-width: 95px;">' + (stageName || 'Cutting') + ' sent Date</th>';
     theadHtml += '<th class="text-center" style="background-color: #fed7aa; min-width: 75px;">Days taken</th>';
+    theadHtml += '<th class="text-center" style="background-color: #fed7aa; min-width: 95px;">Outward Date</th>';
+    theadHtml += '<th class="text-center" style="background-color: #fed7aa; min-width: 110px;">Outward Unit</th>';
     theadHtml += '<th class="text-center" style="background-color: #bbf7d0; min-width: 85px;">Store Stock</th>';
     theadHtml += '</tr>';
 
@@ -182,6 +191,7 @@ function buildStageWipHeaders(services, stageName) {
     // Build 1-to-1 matching tfoot for robust DataTables visibility toggle
     var tfootHtml = '<tr class="bg-light fw-bold text-center">';
     tfootHtml += '<th class="text-end">TOTAL</th>';
+    tfootHtml += '<th>-</th>';
     tfootHtml += '<th>-</th>';
     tfootHtml += '<th>-</th>';
     tfootHtml += '<th id="foot_mtrs" class="text-center text-primary">-</th>';
@@ -195,6 +205,8 @@ function buildStageWipHeaders(services, stageName) {
         tfootHtml += '<th id="foot_svc_' + s.id + '" class="text-center">-</th>';
     });
 
+    tfootHtml += '<th>-</th>';
+    tfootHtml += '<th>-</th>';
     tfootHtml += '<th>-</th>';
     tfootHtml += '<th>-</th>';
     tfootHtml += '<th>-</th>';
@@ -234,6 +246,7 @@ function initStageWipDataTable(services, stageId) {
     var columns = [
         { data: 's_no', className: 'text-center' },
         { data: 'date', className: 'text-center text-nowrap' },
+        { data: 'inward_date', className: 'text-center text-nowrap' },
         { data: 'cut_no', className: 'text-center' },
         { data: 'mtrs', className: 'text-center' },
         {
@@ -279,6 +292,8 @@ function initStageWipDataTable(services, stageId) {
     });
     columns.push({ data: 'cutting_sent_date', className: 'text-center text-nowrap' });
     columns.push({ data: 'days_taken', className: 'text-center' });
+    columns.push({ data: 'outward_date', className: 'text-center text-nowrap' });
+    columns.push({ data: 'outward_unit', className: 'text-center text-nowrap' });
     columns.push({ data: 'store_stock', className: 'text-center fw-bold text-success' });
 
     window.stageWiseWipDt = $('#stageWiseWipTable').DataTable({
@@ -528,6 +543,7 @@ function initStageWipDataTable(services, stageId) {
                     }
                     var params = $.param({
                         operation_stage_id: $('#stage_wip_stage_select').val() || stageId,
+                        date_type: $('#stage_wip_date_type').val() || 'issue_date',
                         from_date: $('.start_date').val() || '',
                         to_date: $('.end_date').val() || '',
                         brand_id: $('select[name="brand_id"]').val() || '',
@@ -577,6 +593,7 @@ function initStageWipDataTable(services, stageId) {
             data: function(d) {
                 d._token = "{{ csrf_token() }}";
                 d.operation_stage_id = $('#stage_wip_stage_select').val() || stageId;
+                d.date_type = $('#stage_wip_date_type').val() || 'issue_date';
                 d.from_date = $('.start_date').val();
                 d.to_date = $('.end_date').val();
                 d.brand_id = $('select[name="brand_id"]').val();
@@ -728,8 +745,8 @@ function buildStageWipMatrix(matrixData) {
     }
 }
 
-// Re-fetch whenever stage changes inside the tab
-$(document).on('change', '#stage_wip_stage_select', function() {
+// Re-fetch whenever stage or date type changes inside the tab
+$(document).on('change', '#stage_wip_stage_select, #stage_wip_date_type', function() {
     if (typeof window.showReportLoading === 'function') {
         window.showReportLoading(true);
     }

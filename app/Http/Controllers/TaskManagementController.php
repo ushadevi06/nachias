@@ -1843,35 +1843,10 @@ class TaskManagementController extends Controller
         });
 
         $assignments = $stageTasks->flatMap->assignments;
+        $actualWastage = (float) $assignments->sum('wastage_qty');
+        $actualOutward = $this->calculateStageOutward($stageTasks);
 
-        $actualOutward = 0;
-        $actualWastage = 0;
-
-        if ($assignments->isNotEmpty()) {
-            $assignedServiceIds = $assignments->pluck('service_id')->unique()->filter()->toArray();
-            $actualWastage = (float) $assignments->sum('wastage_qty');
-            
-            if (empty($assignedServiceIds)) {
-                $actualOutward = (float) $assignments->sum('completed_qty');
-            } else {
-                $relevantServices = ProductionService::whereIn('id', $assignedServiceIds)->active()->get();
-                
-                if ($relevantServices->isNotEmpty()) {
-                    $serviceCompletions = $relevantServices->map(function ($service) use ($assignments) {
-                        $serviceAssignments = $assignments->where('service_id', $service->id);
-                        if ($serviceAssignments->isEmpty()) return 0;
-
-                        $isSequential = $serviceAssignments->count() > 1 && $serviceAssignments->max('issue_qty') >= $serviceAssignments->sum('issue_qty') * 0.9;
-                        return $isSequential ? (float) $serviceAssignments->min('completed_qty') : (float) $serviceAssignments->sum('completed_qty');
-                    });
-                    $actualOutward = $serviceCompletions->min();
-                } else {
-                    $actualOutward = (float) $assignments->sum('completed_qty');
-                }
-            }
-        }
-
-        if ($task->status == 'Completed' && $actualOutward < (float)$task->issue_qty) {
+        if ($assignments->isEmpty() && $task->status == 'Completed' && $actualOutward < (float)$task->issue_qty) {
             $actualOutward = (float)$task->issue_qty;
         }
 
@@ -1961,5 +1936,171 @@ class TaskManagementController extends Controller
         }
 
         return false;
+    }
+
+    private function calculateStageOutward($stageTasks, $plannedQty = null)
+    {
+        $assignments = $stageTasks->flatMap->assignments;
+        $actualOutward = 0.0;
+
+        if ($assignments->isNotEmpty()) {
+            $assignedServiceIds = $assignments->pluck('service_id')->unique()->filter()->toArray();
+
+            if (empty($assignedServiceIds)) {
+                $actualOutward = (float) $assignments->sum('completed_qty');
+            } else {
+                $relevantServices = ProductionService::whereIn('id', $assignedServiceIds)->active()->get();
+
+                if ($relevantServices->isNotEmpty()) {
+                    $serviceStats = $relevantServices->map(function ($service) use ($assignments) {
+                        $serviceAssignments = $assignments->where('service_id', $service->id);
+                        if ($serviceAssignments->isEmpty()) {
+                            return ['issued' => 0.0, 'completed' => 0.0];
+                        }
+
+                        $isSequential = $serviceAssignments->count() > 1 && $serviceAssignments->max('issue_qty') >= $serviceAssignments->sum('issue_qty') * 0.9;
+                        $issued = $isSequential ? (float) $serviceAssignments->max('issue_qty') : (float) $serviceAssignments->sum('issue_qty');
+                        $completed = $isSequential ? (float) $serviceAssignments->min('completed_qty') : (float) $serviceAssignments->sum('completed_qty');
+
+                        return ['issued' => $issued, 'completed' => $completed];
+                    });
+
+                    $maxIssued = (float) $serviceStats->max('issued');
+                    if ($maxIssued > 0) {
+                        $actualOutward = (float) $serviceStats->map(function ($stat) use ($maxIssued) {
+                            $pending = max(0.0, $stat['issued'] - $stat['completed']);
+                            return max(0.0, $maxIssued - $pending);
+                        })->min();
+                    } else {
+                        $actualOutward = (float) $serviceStats->min('completed');
+                    }
+                } else {
+                    $actualOutward = (float) $assignments->sum('completed_qty');
+                }
+            }
+        } elseif ($plannedQty !== null && $stageTasks->contains('status', 'Completed')) {
+            $actualOutward = (float) $plannedQty;
+        }
+
+        if ($plannedQty !== null && $plannedQty > 0 && $actualOutward > (float) $plannedQty) {
+            $actualOutward = (float) $plannedQty;
+        }
+
+        return $actualOutward;
+    }
+
+    /**
+     * One-time / admin route to re-sync over-synced automated production_movements
+     * without modifying created_at or updated_at timestamps.
+     */
+    public function resyncAllMovements()
+    {
+        if (auth()->id() != 1) {
+            abort(403, 'Unauthorized');
+        }
+
+        set_time_limit(0);
+
+        $overList = DB::table('production_movements as pm')
+            ->join('process_schedules as ps', 'pm.process_schedule_id', '=', 'ps.id')
+            ->whereNull('pm.deleted_at')
+            ->where('pm.outward_qty', '>', 0)
+            ->groupBy('pm.job_card_id', 'pm.process_schedule_id', 'ps.operation_stage_id', 'ps.planned_qty')
+            ->havingRaw('SUM(pm.outward_qty) > ps.planned_qty')
+            ->select('pm.job_card_id', 'pm.process_schedule_id', 'ps.operation_stage_id', 'ps.planned_qty')
+            ->get();
+
+        $fixedCount = 0;
+        $skippedCount = 0;
+
+        DB::transaction(function () use ($overList, &$fixedCount, &$skippedCount) {
+            foreach ($overList as $item) {
+                $jcId = $item->job_card_id;
+                $psId = $item->process_schedule_id;
+                $stageId = $item->operation_stage_id;
+
+                $stageTasks = Task::with(['assignments', 'stage'])
+                    ->where('job_card_entry_id', $jcId)
+                    ->whereHas('stage', function ($q) use ($stageId) {
+                        $q->withTrashed()->where('operation_stage_id', $stageId);
+                    })
+                    ->get();
+
+                $actualOutward = $this->calculateStageOutward($stageTasks, $item->planned_qty);
+
+                $autoOutRows = DB::table('production_movements')
+                    ->where('job_card_id', $jcId)
+                    ->where('process_schedule_id', $psId)
+                    ->where('remarks', 'Automated progress sync')
+                    ->whereNull('deleted_at')
+                    ->orderBy('id')
+                    ->get();
+
+                if ($autoOutRows->isEmpty()) {
+                    $skippedCount++;
+                    continue;
+                }
+
+                DB::table('production_movements')
+                    ->where('id', $autoOutRows->first()->id)
+                    ->update(['outward_qty' => $actualOutward]);
+
+                $extraOutIds = $autoOutRows->slice(1)->pluck('id')->all();
+                if (!empty($extraOutIds)) {
+                    DB::table('production_movements')
+                        ->whereIn('id', $extraOutIds)
+                        ->update(['outward_qty' => 0]);
+                }
+
+                $nextSchedule = DB::table('process_schedules')
+                    ->where('job_card_entry_id', $jcId)
+                    ->where('id', '>', $psId)
+                    ->orderBy('id', 'asc')
+                    ->first();
+
+                if ($nextSchedule) {
+                    $autoInRows = DB::table('production_movements')
+                        ->where('job_card_id', $jcId)
+                        ->where('process_schedule_id', $nextSchedule->id)
+                        ->where('remarks', 'Automated inward from Previous Stage')
+                        ->whereNull('deleted_at')
+                        ->orderBy('id')
+                        ->get();
+
+                    if ($autoInRows->isNotEmpty()) {
+                        DB::table('production_movements')
+                            ->where('id', $autoInRows->first()->id)
+                            ->update(['inward_qty' => $actualOutward]);
+
+                        $extraInIds = $autoInRows->slice(1)->pluck('id')->all();
+                        if (!empty($extraInIds)) {
+                            DB::table('production_movements')
+                                ->whereIn('id', $extraInIds)
+                                ->update(['inward_qty' => 0]);
+                        }
+                    }
+                }
+
+                $fixedCount++;
+            }
+        });
+
+        $remaining = DB::table('production_movements as pm')
+            ->join('process_schedules as ps', 'pm.process_schedule_id', '=', 'ps.id')
+            ->whereNull('pm.deleted_at')
+            ->where('pm.outward_qty', '>', 0)
+            ->groupBy('pm.job_card_id', 'pm.process_schedule_id', 'ps.planned_qty')
+            ->havingRaw('SUM(pm.outward_qty) > ps.planned_qty')
+            ->select('pm.job_card_id')
+            ->get()
+            ->count();
+
+        return response()->json([
+            'status' => true,
+            'fixed_count' => $fixedCount,
+            'skipped_count' => $skippedCount,
+            'remaining_over_synced' => $remaining,
+            'message' => "Re-synced {$fixedCount} stage movements (timestamps preserved).",
+        ]);
     }
 }

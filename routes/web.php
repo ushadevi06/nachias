@@ -786,6 +786,7 @@ Route::middleware(['auth.admin', 'auth.session', 'role.active', 'employee.active
     Route::get('task_management/get_logs/{id}', [AjaxController::class, 'getTaskLogs'])->name('task_management.get_logs');
 
     Route::get('task_management/get-stage-consumables/{id}', [TaskManagementController::class, 'getStageConsumables']);
+    Route::get('task_management/resync-movements', [TaskManagementController::class, 'resyncAllMovements'])->name('task_management.resync_movements');
 
     /* Task Adjustment */
     Route::post('task_adjustments/add/{id?}', [TaskManagementController::class, 'adjustment_add'])->name('task_adjustments.add');
@@ -983,6 +984,7 @@ Route::middleware(['auth.admin', 'auth.session', 'role.active', 'employee.active
     Route::get('production_reports', [ProductionReportController::class, 'index']);
     Route::match(['get', 'post'], 'production_reports/ajax/{type}', [ProductionReportController::class, 'ajaxReportData']);
     Route::get('production_reports/export/cutting-section-average/excel', [ProductionReportController::class, 'exportCuttingSectionAverageExcel']);
+    Route::get('production_reports/export/employee-efficiency/excel', [ProductionReportController::class, 'exportEmployeeEfficiencyExcel']);
     Route::get('production_reports/export/cutting-section-average/pdf', [ProductionReportController::class, 'exportCuttingSectionAveragePdf']);
     Route::get('production_reports/export/cutting-section-average/print', [ProductionReportController::class, 'exportCuttingSectionAveragePrint']);
     Route::get('production_reports/export/stage-wise-wip/pdf', [ProductionReportController::class, 'exportStageWiseWipPdf']);

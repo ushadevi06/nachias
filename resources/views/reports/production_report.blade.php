@@ -43,7 +43,7 @@
                             <option value="department-efficiency">📈 Department Wise Efficiency Report</option>
                             <option value="employee-efficiency">👥 Employee Wise Efficiency Report</option>
                             <option value="performance-report">🎯 Performance Individual</option>
-                            <option value="process-wise">⚙️ Production Report Section Wise</option>
+                            {{-- <option value="process-wise">⚙️ Production Report Section Wise</option> --}}
                             <option value="completion-report">📅 Job Card Completed Date</option>
                             <option value="brand-production">🏷️ Brand Wise Unit Production</option>
                         </select>
@@ -169,6 +169,8 @@
                                         <th>Job Card</th>
                                         <th>Issue Date</th>
                                         <th>Delivery Date</th>
+                                        <th>Inward Date</th>
+                                        <th>Outward Date</th>
                                         <th class="text-center">Age (Days)</th>
                                         <th>Brand</th>
                                         <th>Season</th>
@@ -190,7 +192,7 @@
                                 <tbody></tbody>
                                 <tfoot class="bg-light fw-bold border-top">
                                     <tr>
-                                        <th colspan="8" class="text-end text-uppercase">Total:</th>
+                                        <th colspan="10" class="text-end text-uppercase">Total:</th>
                                         <th class="text-center text-primary" id="casino_total_issue_mts">0</th>
                                         <th class="text-center text-primary" id="casino_total_est_qty">0</th>
                                         <th class="text-center text-success" id="casino_total_cut_qty">0</th>
@@ -1146,6 +1148,8 @@
                         { data: 'job_card_no', name: 'job_card_no' },
                         { data: 'issue_date', name: 'issue_date' },
                         { data: 'delivery_date', name: 'delivery_date' },
+                        { data: 'inward_date', name: 'inward_date' },
+                        { data: 'outward_date', name: 'outward_date' },
                         { data: 'age_days', name: 'age_days', className: 'text-center' },
                         { data: 'brand', name: 'brand' },
                         { data: 'season', name: 'season' },
@@ -3085,15 +3089,55 @@
                         return;
                     }
                 }
+                if ($('#report_type_select').val() === 'employee-efficiency' && $('#employeeDetailView').hasClass('d-none')) {
+                    setExportButtonLoading('excel', true);
+                    let fromDate = $('.start_date').val() || '';
+                    let toDate = $('.end_date').val() || '';
+                    let unitId = $('select[name="unit_id"]').val() || '';
+                    let brandId = $('select[name="brand_id"]').val() || '';
+                    let exportUrl = "{{ url('production_reports/export/employee-efficiency/excel') }}"
+                        + "?from_date=" + encodeURIComponent(fromDate)
+                        + "&to_date=" + encodeURIComponent(toDate)
+                        + "&unit_id=" + encodeURIComponent(unitId)
+                        + "&brand_id=" + encodeURIComponent(brandId);
+
+                    fetch(exportUrl, { credentials: 'same-origin' })
+                        .then(function (response) {
+                            if (!response.ok) throw new Error('Export failed');
+                            let disp = response.headers.get('Content-Disposition') || '';
+                            let match = disp.match(/filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/);
+                            let fileName = match && match[1] ? match[1].replace(/['"]/g, '') : 'Employee_Performance_Report.xlsx';
+                            return response.blob().then(function (blob) { return { blob: blob, fileName: fileName }; });
+                        })
+                        .then(function (res) {
+                            let url = window.URL.createObjectURL(res.blob);
+                            let a = document.createElement('a');
+                            a.href = url;
+                            a.download = res.fileName;
+                            document.body.appendChild(a);
+                            a.click();
+                            a.remove();
+                            window.URL.revokeObjectURL(url);
+                        })
+                        .catch(function () {
+                            alert('Failed to export Excel. Please try again.');
+                        })
+                        .finally(function () {
+                            setExportButtonLoading('excel', false);
+                        });
+                    return;
+                }
                 if ($('#report_type_select').val() === 'cutting-section-average') {
                     setExportButtonLoading('excel', true);
                     let fromDate = $('.start_date').val() || '';
                     let toDate = $('.end_date').val() || '';
                     let unitId = $('select[name="unit_id"]').val() || '';
+                    let visiblePlants = getVisibleCuttingPlantIdsParam();
                     let exportUrl = "{{ url('production_reports/export/cutting-section-average/excel') }}"
                         + "?from_date=" + encodeURIComponent(fromDate)
                         + "&to_date=" + encodeURIComponent(toDate)
-                        + "&unit_id=" + encodeURIComponent(unitId);
+                        + "&unit_id=" + encodeURIComponent(unitId)
+                        + "&visible_plants=" + encodeURIComponent(visiblePlants);
                     window.location.href = exportUrl;
                     setTimeout(function () { setExportButtonLoading('excel', false); }, 2000);
                     return;
@@ -3200,11 +3244,13 @@
                     let fromDate = $('.start_date').val() || '';
                     let toDate = $('.end_date').val() || '';
                     let unitId = $('select[name="unit_id"]').val() || '';
+                    let visiblePlants = getVisibleCuttingPlantIdsParam();
                     let exportUrl = "{{ url('production_reports/export/cutting-section-average/pdf') }}"
                         + "?from_date=" + encodeURIComponent(fromDate)
                         + "&to_date=" + encodeURIComponent(toDate)
-                        + "&unit_id=" + encodeURIComponent(unitId);
-                    window.open(exportUrl, '_blank');
+                        + "&unit_id=" + encodeURIComponent(unitId)
+                        + "&visible_plants=" + encodeURIComponent(visiblePlants);
+                    window.location.href = exportUrl;
                     setTimeout(function () { setExportButtonLoading('pdf', false); }, 2000);
                     return;
                 }
@@ -3213,6 +3259,19 @@
                     activeTable.DataTable().button('.buttons-pdf').trigger();
                 }
             });
+            function getVisibleCuttingPlantIdsParam() {
+                var $toggles = $('.cutting-issue-unit-toggle');
+                if (!$toggles.length) return '';
+                var ids = [];
+                $toggles.filter(':checked').each(function () {
+                    var pid = $(this).data('plant-id');
+                    if (pid !== undefined && pid !== null && pid !== '') {
+                        ids.push(pid);
+                    }
+                });
+                return ids.length ? ids.join(',') : 'none';
+            }
+
             function syncCuttingIssueUnitColumns(redraw) {
                 var $toggles = $('.cutting-issue-unit-toggle');
                 if (!$toggles.length) return;
@@ -3311,10 +3370,12 @@
                     let fromDate = $('.start_date').val() || '';
                     let toDate = $('.end_date').val() || '';
                     let unitId = $('select[name="unit_id"]').val() || '';
+                    let visiblePlants = getVisibleCuttingPlantIdsParam();
                     let printUrl = "{{ url('production_reports/export/cutting-section-average/print') }}"
                         + "?from_date=" + encodeURIComponent(fromDate)
                         + "&to_date=" + encodeURIComponent(toDate)
-                        + "&unit_id=" + encodeURIComponent(unitId);
+                        + "&unit_id=" + encodeURIComponent(unitId)
+                        + "&visible_plants=" + encodeURIComponent(visiblePlants);
                     window.open(printUrl, '_blank', 'width=1400,height=900');
                     return;
                 }

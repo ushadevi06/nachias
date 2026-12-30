@@ -11,13 +11,14 @@
         <table class="datatables-products table table-hover align-middle text-nowrap" id="finalFinishingAverageTable" style="width: 100%;">
             <thead class="table-light text-center align-middle">
                 <tr>
-                    <th class="fw-bold text-dark" style="width: 14%;">DATE</th>
-                    <th class="fw-bold text-dark" style="width: 14%;">IRONING</th>
-                    <th class="fw-bold text-dark" style="width: 14%;">DESPATCH</th>
-                    <th class="fw-bold text-dark" style="width: 14%;">DELIVERY</th>
-                    <th class="fw-bold text-dark" style="width: 14%;">EFFICIENCY</th>
-                    <th class="fw-bold text-dark" style="width: 16%;">TARGET PER DAY</th>
-                    <th class="fw-bold text-dark" style="width: 14%;">COUNT</th>
+                    <th class="fw-bold text-dark" style="width: 12%;">DATE</th>
+                    <th class="fw-bold text-dark" style="width: 12%;">IRONING</th>
+                    <th class="fw-bold text-dark" style="width: 14%;">IRONING &amp; PACKING</th>
+                    <th class="fw-bold text-dark" style="width: 12%;">DESPATCH</th>
+                    <th class="fw-bold text-dark" style="width: 12%;">DELIVERY</th>
+                    <th class="fw-bold text-dark" style="width: 12%;">EFFICIENCY</th>
+                    <th class="fw-bold text-dark" style="width: 14%;">TARGET PER DAY</th>
+                    <th class="fw-bold text-dark" style="width: 12%;">COUNT</th>
                 </tr>
             </thead>
             <tbody></tbody>
@@ -26,6 +27,7 @@
                 <tr class="table-light border-top" id="finishingFooterTotalRow">
                     <th class="text-center fw-bold text-dark">TOTAL</th>
                     <th class="text-center" id="foot_finish_ironing">-</th>
+                    <th class="text-center" id="foot_finish_ironing_packing">-</th>
                     <th class="text-center" id="foot_finish_despatch">-</th>
                     <th class="text-center" id="foot_finish_delivery">-</th>
                     <th class="text-center" id="foot_finish_efficiency">-</th>
@@ -36,6 +38,7 @@
                 <tr class="table-light" id="finishingFooterAvgRow">
                     <th class="text-center fw-bold text-dark">AVERAGE</th>
                     <th class="text-center" id="avg_finish_ironing">-</th>
+                    <th class="text-center" id="avg_finish_ironing_packing">-</th>
                     <th class="text-center" id="avg_finish_despatch">-</th>
                     <th class="text-center" id="avg_finish_delivery">-</th>
                     <th class="text-center">-</th>
@@ -134,13 +137,14 @@ window.initFinalFinishingAverageTable = function() {
             }
         },
         columns: [
-            { data: 'date', className: 'text-center text-nowrap fw-semibold', width: '14%' },
-            { data: 'ironing', className: 'text-center', width: '14%' },
-            { data: 'despatch', className: 'text-center', width: '14%' },
-            { data: 'delivery', className: 'text-center', width: '14%' },
-            { data: 'efficiency', className: 'text-center', width: '14%' },
-            { data: 'target_per_day', className: 'text-center', width: '16%' },
-            { data: 'count', className: 'text-center text-muted', width: '14%' }
+            { data: 'date', className: 'text-center text-nowrap fw-semibold', width: '12%' },
+            { data: 'ironing', className: 'text-center', width: '12%' },
+            { data: 'ironing_packing', className: 'text-center', width: '14%' },
+            { data: 'despatch', className: 'text-center', width: '12%' },
+            { data: 'delivery', className: 'text-center', width: '12%' },
+            { data: 'efficiency', className: 'text-center', width: '12%' },
+            { data: 'target_per_day', className: 'text-center', width: '14%' },
+            { data: 'count', className: 'text-center text-muted', width: '12%' }
         ],
         drawCallback: function(settings) {
             var json = settings.json;
@@ -153,6 +157,7 @@ window.initFinalFinishingAverageTable = function() {
                 if (m.total_row) {
                     var t = m.total_row;
                     $('#foot_finish_ironing').text(t.ironing);
+                    $('#foot_finish_ironing_packing').text(t.ironing_packing);
                     $('#foot_finish_despatch').text(t.despatch);
                     $('#foot_finish_delivery').text(t.delivery);
                     $('#foot_finish_efficiency').text(t.efficiency);
@@ -160,6 +165,7 @@ window.initFinalFinishingAverageTable = function() {
                 if (m.average_row) {
                     var a = m.average_row;
                     $('#avg_finish_ironing').text(a.ironing);
+                    $('#avg_finish_ironing_packing').text(a.ironing_packing);
                     $('#avg_finish_despatch').text(a.despatch);
                     $('#avg_finish_delivery').text(a.delivery);
                 }

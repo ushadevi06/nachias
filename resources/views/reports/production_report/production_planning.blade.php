@@ -518,7 +518,7 @@ window.printProductionPlanningRegister = function() {
         window.print();
         return;
     }
-    printWin.document.write('<!DOCTYPE html><html><head><title>' + title + '</title>'
+    printWin.document.write('<!DOCTYPE html><html><head><title>' + title + '<' + '/title>'
         + '<style>'
         + 'body { font-family: Arial, sans-serif; margin: 16px; color: #111; }'
         + 'h3 { text-align: center; margin: 0 0 4px 0; font-size: 16px; }'
@@ -530,11 +530,11 @@ window.printProductionPlanningRegister = function() {
         + '.bg-light td { background: #fafafa; font-weight: bold; }'
         + '.text-center { text-align: center; } .text-end { text-align: right; } .text-start { text-align: left; }'
         + '@media print { @page { size: A4 portrait; margin: 10mm; } }'
-        + '</style></head><body>'
-        + '<h3>' + title + '</h3>'
-        + '<div class="date-sub">Date: ' + dateText + '</div>'
+        + '<' + '/style><' + '/head><body>'
+        + '<h3>' + title + '<' + '/h3>'
+        + '<div class="date-sub">Date: ' + dateText + '<' + '/div>'
         + tableHtml
-        + '</body></html>');
+        + '<' + '/body><' + '/html>');
     printWin.document.close();
     printWin.focus();
     setTimeout(function() { printWin.print(); }, 300);

@@ -634,8 +634,8 @@
                                             <th>Rate *</th>
                                             <th>Issue Date *</th>
                                             <th>Deadline Date *</th>
-                                            <th class="d-none">Inward Date</th>
-                                            <th class="d-none">Outward Date</th>
+                                            <th>Inward Date</th>
+                                            <th>Outward Date</th>
                                             <th>Remarks</th>
                                             <th>Action</th>
                                         </tr>
@@ -706,11 +706,11 @@
                                                         <input type="text" name="production_stages[{{ $index }}][deadline_date]" class="form-control {{ $hasTask ? 'bg-light' : 'deadline-date' }}" value="{{ $deadlineDateVal }}" placeholder="Enter Deadline Date" {{ $hasTask ? 'readonly data-locked=true style=background-color:#e9ecef;cursor:not-allowed;pointer-events:none;font-size:12.5px;height:38px; tabindex=-1' : 'style=font-size:12.5px;height:38px;' }}>
                                                         @error('production_stages.' . $index . '.deadline_date') <span class="text-danger small">{{ $message }}</span> @enderror
                                                     </td>
-                                                    <td class="d-none">
+                                                    <td>
                                                         <input type="text" name="production_stages[{{ $index }}][inward_date]" class="form-control inward-date" value="{{ $inwardDateVal }}" placeholder="Enter Inward Date" style="font-size: 12.5px; height: 38px; min-width: 115px;">
                                                         @error('production_stages.' . $index . '.inward_date') <span class="text-danger small">{{ $message }}</span> @enderror
                                                     </td>
-                                                    <td class="d-none">
+                                                    <td>
                                                         <input type="text" name="production_stages[{{ $index }}][outward_date]" class="form-control outward-date" value="{{ $outwardDateVal }}" placeholder="Enter Outward Date" style="font-size: 12.5px; height: 38px; min-width: 115px;">
                                                         @error('production_stages.' . $index . '.outward_date') <span class="text-danger small">{{ $message }}</span> @enderror
                                                     </td>
@@ -782,11 +782,11 @@
                                                     <input type="text" name="production_stages[0][deadline_date]" class="form-control deadline-date" value="" placeholder="Enter Deadline Date">
                                                     @error('production_stages.0.deadline_date') <span class="text-danger small">{{ $message }}</span> @enderror
                                                 </td>
-                                                <td class="d-none">
+                                                <td>
                                                     <input type="text" name="production_stages[0][inward_date]" class="form-control inward-date" value="" placeholder="Enter Inward Date" style="min-width: 115px;">
                                                     @error('production_stages.0.inward_date') <span class="text-danger small">{{ $message }}</span> @enderror
                                                 </td>
-                                                <td class="d-none">
+                                                <td>
                                                     <input type="text" name="production_stages[0][outward_date]" class="form-control outward-date" value="" placeholder="Enter Outward Date" style="min-width: 115px;">
                                                     @error('production_stages.0.outward_date') <span class="text-danger small">{{ $message }}</span> @enderror
                                                 </td>
@@ -4806,10 +4806,10 @@
                 <td>
                     <input type="text" name="production_stages[${stageRowIndex}][deadline_date]" class="form-control deadline-date" value="" placeholder="Enter Deadline Date">
                 </td>
-                <td class="d-none">
+                <td>
                     <input type="text" name="production_stages[${stageRowIndex}][inward_date]" class="form-control inward-date" value="" placeholder="Enter Inward Date" style="min-width: 115px;">
                 </td>
-                <td class="d-none">
+                <td>
                     <input type="text" name="production_stages[${stageRowIndex}][outward_date]" class="form-control outward-date" value="" placeholder="Enter Outward Date" style="min-width: 115px;">
                 </td>
                 <td>
