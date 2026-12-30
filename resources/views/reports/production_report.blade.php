@@ -1278,6 +1278,14 @@
             }
             window.showReportLoading = showReportLoading;
 
+            var _exportDecodeEl = document.createElement('textarea');
+            function cleanExportText(data) {
+                if (typeof data !== 'string') return data;
+                var stripped = data.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ');
+                _exportDecodeEl.innerHTML = stripped;
+                return _exportDecodeEl.value.replace(/\s+/g, ' ').trim();
+            }
+
             // Universal Server-side Export Action to export all records
             function serverSideExportAction(e, dt, button, config) {
                 var self = this;
@@ -1636,7 +1644,7 @@
                                 footer: true,
                                 format: {
                                     header: function (data, columnIdx) {
-                                        var clean = (typeof data === 'string') ? data.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim() : data;
+                                        var clean = cleanExportText(data);
                                         if (config.type === 'cutting-section-average') {
                                             if (clean === 'TOTAL QTY') return 'CUTTING MASTER TOTAL';
                                             if (clean === 'TOTAL') return 'CUTTING ISSUE TOTAL';
@@ -1644,16 +1652,10 @@
                                         return clean;
                                     },
                                     body: function (data, row, column, node) {
-                                        if (typeof data === 'string') {
-                                            return data.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
-                                        }
-                                        return data;
+                                        return cleanExportText(data);
                                     },
                                     footer: function (data, row, column, node) {
-                                        if (typeof data === 'string') {
-                                            return data.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
-                                        }
-                                        return data;
+                                        return cleanExportText(data);
                                     }
                                 }
                             },
@@ -1678,7 +1680,7 @@
                                 footer: true,
                                 format: {
                                     header: function (data, columnIdx) {
-                                        var clean = (typeof data === 'string') ? data.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim() : data;
+                                        var clean = cleanExportText(data);
                                         if (config.type === 'cutting-section-average') {
                                             if (clean === 'TOTAL QTY') return 'CUTTING MASTER TOTAL';
                                             if (clean === 'TOTAL') return 'CUTTING ISSUE TOTAL';
@@ -1686,16 +1688,10 @@
                                         return clean;
                                     },
                                     body: function (data, row, column, node) {
-                                        if (typeof data === 'string') {
-                                            return data.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
-                                        }
-                                        return data;
+                                        return cleanExportText(data);
                                     },
                                     footer: function (data, row, column, node) {
-                                        if (typeof data === 'string') {
-                                            return data.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
-                                        }
-                                        return data;
+                                        return cleanExportText(data);
                                     }
                                 }
                             },
@@ -3166,9 +3162,27 @@
                         return;
                     }
                 }
-                if ($('#report_type_select').val() === 'department-efficiency' && !$('#deptEfficiencyDetailView').hasClass('d-none')) {
-                    if (detailTasksDataTable) {
-                        detailTasksDataTable.button('.detail-buttons-pdf').trigger();
+                if ($('#report_type_select').val() === 'department-efficiency') {
+                    if (!$('#deptEfficiencyDetailView').hasClass('d-none')) {
+                        if (detailTasksDataTable) {
+                            detailTasksDataTable.button('.detail-buttons-pdf').trigger();
+                            return;
+                        }
+                    } else {
+                        setExportButtonLoading('pdf', true);
+                        let fromDate = $('.start_date').val() || '';
+                        let toDate = $('.end_date').val() || '';
+                        let unitId = $('select[name="unit_id"]').val() || '';
+                        let searchVal = $.fn.DataTable.isDataTable('#departmentEfficiencyTable')
+                            ? ($('#departmentEfficiencyTable').DataTable().search() || '')
+                            : '';
+                        let exportUrl = "{{ url('production_reports/export/department-efficiency/pdf') }}"
+                            + "?from_date=" + encodeURIComponent(fromDate)
+                            + "&to_date=" + encodeURIComponent(toDate)
+                            + "&unit_id=" + encodeURIComponent(unitId)
+                            + "&search=" + encodeURIComponent(searchVal);
+                        window.open(exportUrl, '_blank');
+                        setTimeout(function () { setExportButtonLoading('pdf', false); }, 2000);
                         return;
                     }
                 }

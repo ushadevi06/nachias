@@ -17,41 +17,48 @@
     </div>
 
     <!-- KPI Summary Cards -->
-    <div class="row g-3 mb-4">
-        <div class="col-lg-2 col-md-4 col-6">
-            <div class="p-3 border rounded-3 text-center bg-white">
+    <div class="row row-cols-2 row-cols-md-4 row-cols-lg-7 g-2 mb-4">
+        <div class="col">
+            <div class="p-3 border rounded-3 text-center bg-white h-100">
                 <span class="small fw-semibold d-block text-muted text-uppercase" style="font-size: 0.72rem;">Total Employees</span>
                 <h5 class="mb-0 fw-bold mt-1 text-primary" id="ppSummaryEmployees">0</h5>
             </div>
         </div>
-        <div class="col-lg-2 col-md-4 col-6">
-            <div class="p-3 border rounded-3 text-center bg-white">
+        <div class="col">
+            <div class="p-3 border rounded-3 text-center bg-white h-100">
                 <span class="small fw-semibold d-block text-muted text-uppercase" style="font-size: 0.72rem;">Working Hours</span>
                 <h5 class="mb-0 fw-bold mt-1 text-info" id="ppSummaryHours">0.0</h5>
             </div>
         </div>
-        <div class="col-lg-2 col-md-4 col-6">
-            <div class="p-3 border rounded-3 text-center bg-white">
+        <div class="col">
+            <div class="p-3 border rounded-3 text-center bg-white h-100">
                 <span class="small fw-semibold d-block text-muted text-uppercase" style="font-size: 0.72rem;">Plan Qty</span>
                 <h5 class="mb-0 fw-bold mt-1 text-dark" id="ppSummaryPlan">0</h5>
             </div>
         </div>
-        <div class="col-lg-2 col-md-4 col-6">
-            <div class="p-3 border rounded-3 text-center bg-white">
+        <div class="col">
+            <div class="p-3 border rounded-3 text-center bg-white h-100">
                 <span class="small fw-semibold d-block text-muted text-uppercase" style="font-size: 0.72rem;">Issue Qty</span>
                 <h5 class="mb-0 fw-bold mt-1 text-secondary" id="ppSummaryIssue">0</h5>
             </div>
         </div>
-        <div class="col-lg-2 col-md-4 col-6">
-            <div class="p-3 border rounded-3 text-center bg-white">
+        <div class="col">
+            <div class="p-3 border rounded-3 text-center bg-white h-100">
                 <span class="small fw-semibold d-block text-muted text-uppercase" style="font-size: 0.72rem;">Finish Qty</span>
                 <h5 class="mb-0 fw-bold mt-1 text-success" id="ppSummaryFinish">0</h5>
             </div>
         </div>
-        <div class="col-lg-2 col-md-4 col-6">
-            <div class="p-3 border rounded-3 text-center bg-white">
+        <div class="col">
+            <div class="p-3 border rounded-3 text-center bg-white h-100">
                 <span class="small fw-semibold d-block text-muted text-uppercase" style="font-size: 0.72rem;">Pending Qty</span>
                 <h5 class="mb-0 fw-bold mt-1 text-danger" id="ppSummaryPending">0</h5>
+            </div>
+        </div>
+        <div class="col">
+            <div class="p-3 border rounded-3 text-center bg-white h-100">
+                <span class="small fw-semibold d-block text-muted text-uppercase" style="font-size: 0.72rem;">Target Qty</span>
+                <h5 class="mb-0 fw-bold mt-1 text-warning" id="ppSummaryTarget">-</h5>
+                <small class="d-block mt-1 fw-semibold" id="ppSummaryTargetStatus"></small>
             </div>
         </div>
     </div>
@@ -136,15 +143,17 @@
                     <table class="table table-bordered table-sm align-middle mb-0" id="ppServiceSummaryTable" style="font-size: 0.85rem;">
                         <thead class="table-light text-center align-middle">
                             <tr>
-                                <th class="text-start" style="width: 34%;">Service</th>
-                                <th style="width: 14%;">Employees</th>
-                                <th class="text-end" style="width: 17%;">Issue</th>
-                                <th class="text-end" style="width: 17%;">Finish</th>
-                                <th class="text-end" style="width: 18%;">Pending</th>
+                                <th class="text-start" style="width: 26%;">Service</th>
+                                <th style="width: 10%;">Employees</th>
+                                <th class="text-end" style="width: 12%;">Issue</th>
+                                <th class="text-end" style="width: 12%;">Finish</th>
+                                <th class="text-end" style="width: 12%;">Pending</th>
+                                <th class="text-end" style="width: 12%;">Target</th>
+                                <th class="text-center" style="width: 16%;">Status</th>
                             </tr>
                         </thead>
                         <tbody id="ppServiceSummaryBody">
-                            <tr><td colspan="5" class="text-center text-muted py-4">No records found for selected filters.</td></tr>
+                            <tr><td colspan="7" class="text-center text-muted py-4">No records found for selected filters.</td></tr>
                         </tbody>
                         <tfoot id="ppServiceSummaryFoot"></tfoot>
                     </table>
@@ -167,6 +176,16 @@ window.updatePpSummaryMeta = function(m) {
     $('#ppSummaryIssue').text(m.total_issue || 0);
     $('#ppSummaryFinish').text(m.total_finish || 0);
     $('#ppSummaryPending').text(m.total_pending || 0);
+    $('#ppSummaryTarget').text(m.total_target || '-');
+
+    var $statusEl = $('#ppSummaryTargetStatus');
+    if (m.target_status_key === 'achieved') {
+        $statusEl.attr('class', 'd-block mt-1 fw-semibold text-success').text(m.target_status + ' (' + m.target_pct + '%)');
+    } else if (m.target_status_key === 'below') {
+        $statusEl.attr('class', 'd-block mt-1 fw-semibold text-danger').text(m.target_status + ' (' + m.target_pct + '%)');
+    } else {
+        $statusEl.attr('class', 'd-block mt-1 fw-semibold text-muted').text('');
+    }
 
     if (m.from_date && m.to_date) {
         $('#prodPlanningDateBadge').text(m.from_date === m.to_date ? m.from_date : (m.from_date + ' to ' + m.to_date));
@@ -184,13 +203,23 @@ window.escapePpHtml = function(str) {
 
 window.ppServiceSummaryDt = null;
 
+window.formatPpTargetBadge = function(statusKey, statusText, pct) {
+    if (statusKey === 'achieved') {
+        return '<span class="badge bg-label-success">' + window.escapePpHtml(statusText) + ' (' + pct + '%)</span>';
+    }
+    if (statusKey === 'below') {
+        return '<span class="badge bg-label-danger">' + window.escapePpHtml(statusText) + ' (' + pct + '%)</span>';
+    }
+    return '<span class="text-muted small">No Target</span>';
+};
+
 window.renderPpServiceSummary = function(groups) {
     if ($.fn.DataTable && $.fn.DataTable.isDataTable('#ppServiceSummaryTable')) {
         $('#ppServiceSummaryTable').DataTable().destroy();
     }
 
     if (!groups || !groups.length) {
-        $('#ppServiceSummaryBody').html('<tr><td colspan="5" class="text-center text-muted py-4">No records found for selected filters.</td></tr>');
+        $('#ppServiceSummaryBody').html('<tr><td colspan="7" class="text-center text-muted py-4">No records found for selected filters.</td></tr>');
         $('#ppServiceSummaryFoot').html('');
         return;
     }
@@ -198,6 +227,7 @@ window.renderPpServiceSummary = function(groups) {
     var sumIssue = 0;
     var sumFinish = 0;
     var sumPending = 0;
+    var sumTarget = 0;
     var html = '';
 
     groups.forEach(function(g) {
@@ -205,10 +235,14 @@ window.renderPpServiceSummary = function(groups) {
         var issueVal = Number(g.total_issue || 0);
         var finishVal = Number(g.total_finish || 0);
         var pendingVal = Number(g.total_pending || 0);
+        var targetVal = Number(g.target || 0);
 
         sumIssue += issueVal;
         sumFinish += finishVal;
         sumPending += pendingVal;
+        sumTarget += targetVal;
+
+        var statusHtml = window.formatPpTargetBadge(g.target_status_key, g.target_status, g.target_pct);
 
         html += '<tr>'
             + '<td class="fw-semibold text-start">' + window.escapePpHtml(g.work) + '</td>'
@@ -216,8 +250,17 @@ window.renderPpServiceSummary = function(groups) {
             + '<td class="text-end" data-order="' + issueVal + '">' + window.escapePpHtml(g.total_issue_fmt || issueVal.toLocaleString('en-IN')) + '</td>'
             + '<td class="text-end text-success fw-semibold" data-order="' + finishVal + '">' + window.escapePpHtml(g.total_finish_fmt || finishVal.toLocaleString('en-IN')) + '</td>'
             + '<td class="text-end text-danger" data-order="' + pendingVal + '">' + window.escapePpHtml(g.total_pending_fmt || pendingVal.toLocaleString('en-IN')) + '</td>'
+            + '<td class="text-end fw-semibold" data-order="' + targetVal + '">' + window.escapePpHtml(g.target_fmt || (targetVal > 0 ? targetVal.toLocaleString('en-IN') : '-')) + '</td>'
+            + '<td class="text-center">' + statusHtml + '</td>'
             + '</tr>';
     });
+
+    var overallStatusHtml = '<span class="text-muted small">No Target</span>';
+    if (sumTarget > 0) {
+        var overallPct = Math.round((sumFinish / sumTarget) * 1000) / 10;
+        var overallAchieved = sumFinish >= sumTarget;
+        overallStatusHtml = window.formatPpTargetBadge(overallAchieved ? 'achieved' : 'below', overallAchieved ? 'Achieved' : 'Below Target', overallPct);
+    }
 
     var footHtml = '<tr class="table-secondary fw-bold">'
         + '<td class="text-start">TOTAL</td>'
@@ -225,6 +268,8 @@ window.renderPpServiceSummary = function(groups) {
         + '<td class="text-end">' + sumIssue.toLocaleString('en-IN') + '</td>'
         + '<td class="text-end text-success">' + sumFinish.toLocaleString('en-IN') + '</td>'
         + '<td class="text-end text-danger">' + sumPending.toLocaleString('en-IN') + '</td>'
+        + '<td class="text-end">' + (sumTarget > 0 ? sumTarget.toLocaleString('en-IN') : '-') + '</td>'
+        + '<td class="text-center">' + overallStatusHtml + '</td>'
         + '</tr>';
 
     $('#ppServiceSummaryBody').html(html);
@@ -277,16 +322,23 @@ window.buildRegisterRowsHtml = function(groups) {
                     + '</tr>';
             });
 
+            var egTargetText = (eg.target > 0)
+                ? ('Target: ' + window.escapePpHtml(eg.target_fmt) + ' | ' + window.formatPpTargetBadge(eg.target_status_key, eg.target_status, eg.target_pct))
+                : '';
+
             html += '<tr class="bg-light">'
-                + '<td colspan="5" class="text-end text-muted small"></td>'
+                + '<td colspan="5" class="text-end text-muted small">' + egTargetText + '</td>'
                 + '<td class="text-end fw-bold text-dark border-top border-dark">' + window.escapePpHtml(eg.total_finish_fmt) + '</td>'
                 + '<td></td>'
                 + '</tr>';
         });
 
         if (empGroups.length > 1) {
+            var gTargetText = (g.target > 0)
+                ? ('Target: ' + window.escapePpHtml(g.target_fmt) + ' | ' + window.formatPpTargetBadge(g.target_status_key, g.target_status, g.target_pct))
+                : '';
             html += '<tr class="table-secondary">'
-                + '<td colspan="4"></td>'
+                + '<td colspan="4" class="text-end small">' + gTargetText + '</td>'
                 + '<td class="text-end fw-bold text-dark">' + window.escapePpHtml(g.work) + ' TOTAL</td>'
                 + '<td class="text-end fw-bold text-dark border-top border-dark">' + window.escapePpHtml(g.total_finish_fmt) + '</td>'
                 + '<td></td>'
@@ -405,28 +457,42 @@ window.printProductionPlanningRegister = function() {
         var sumIssue = 0;
         var sumFinish = 0;
         var sumPending = 0;
+        var sumTarget = 0;
         var sumRowsHtml = '';
         window.ppRegisterGroups.forEach(function(g) {
             var empCount = (g.employees && g.employees.length) ? g.employees.length : 1;
             var issueVal = Number(g.total_issue || 0);
             var finishVal = Number(g.total_finish || 0);
             var pendingVal = Number(g.total_pending || 0);
+            var targetVal = Number(g.target || 0);
             sumIssue += issueVal;
             sumFinish += finishVal;
             sumPending += pendingVal;
+            sumTarget += targetVal;
+            var statusLabel = (g.target > 0) ? (g.target_status + ' (' + g.target_pct + '%)') : 'No Target';
+            var statusColor = g.target_status_key === 'achieved' ? '#15803d' : (g.target_status_key === 'below' ? '#b91c1c' : '#64748b');
             sumRowsHtml += '<tr>'
                 + '<td class="text-start fw-bold">' + window.escapePpHtml(g.work) + '</td>'
                 + '<td class="text-center">' + empCount + '</td>'
                 + '<td class="text-end">' + window.escapePpHtml(g.total_issue_fmt || issueVal.toLocaleString('en-IN')) + '</td>'
                 + '<td class="text-end text-success fw-bold">' + window.escapePpHtml(g.total_finish_fmt || finishVal.toLocaleString('en-IN')) + '</td>'
                 + '<td class="text-end text-danger">' + window.escapePpHtml(g.total_pending_fmt || pendingVal.toLocaleString('en-IN')) + '</td>'
+                + '<td class="text-end fw-bold">' + window.escapePpHtml(g.target_fmt || '-') + '</td>'
+                + '<td class="text-center fw-bold" style="color:' + statusColor + ';">' + window.escapePpHtml(statusLabel) + '</td>'
                 + '</tr>';
         });
+        var ovStatusLabel = 'No Target';
+        var ovStatusColor = '#64748b';
+        if (sumTarget > 0) {
+            var ovPct = Math.round((sumFinish / sumTarget) * 1000) / 10;
+            ovStatusLabel = (sumFinish >= sumTarget ? 'Achieved' : 'Below Target') + ' (' + ovPct + '%)';
+            ovStatusColor = sumFinish >= sumTarget ? '#15803d' : '#b91c1c';
+        }
         summaryHtml = '<h4 style="margin: 14px 0 6px 0; font-size: 13px;">SERVICE SUMMARY</h4>'
             + '<table>'
-            + '<thead><tr><th class="text-start">Service</th><th class="text-center">Employees</th><th class="text-end">Issue</th><th class="text-end">Finish</th><th class="text-end">Pending</th></tr></thead>'
+            + '<thead><tr><th class="text-start">Service</th><th class="text-center">Employees</th><th class="text-end">Issue</th><th class="text-end">Finish</th><th class="text-end">Pending</th><th class="text-end">Target</th><th class="text-center">Status</th></tr></thead>'
             + '<tbody>' + sumRowsHtml + '</tbody>'
-            + '<tfoot><tr class="table-secondary"><td class="text-start">TOTAL</td><td class="text-center">-</td><td class="text-end">' + sumIssue.toLocaleString('en-IN') + '</td><td class="text-end">' + sumFinish.toLocaleString('en-IN') + '</td><td class="text-end">' + sumPending.toLocaleString('en-IN') + '</td></tr></tfoot>'
+            + '<tfoot><tr class="table-secondary"><td class="text-start">TOTAL</td><td class="text-center">-</td><td class="text-end">' + sumIssue.toLocaleString('en-IN') + '</td><td class="text-end">' + sumFinish.toLocaleString('en-IN') + '</td><td class="text-end">' + sumPending.toLocaleString('en-IN') + '</td><td class="text-end">' + (sumTarget > 0 ? sumTarget.toLocaleString('en-IN') : '-') + '</td><td class="text-center" style="color:' + ovStatusColor + ';">' + window.escapePpHtml(ovStatusLabel) + '</td></tr></tfoot>'
             + '</table>';
     }
     var tableHtml = '<table>' + theadHtml + '<tbody>' + allRowsHtml + '</tbody></table>' + summaryHtml;

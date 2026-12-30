@@ -63,7 +63,7 @@
             padding: 5px 6px;
             text-align: center;
             background-color: #f8fafc;
-            width: 16.66%;
+            width: 14.28%;
         }
 
         .kpi-label {
@@ -193,6 +193,15 @@
                 <span class="kpi-label">Pending Qty</span>
                 <span class="kpi-value text-danger">{{ $meta['total_pending'] ?? 0 }}</span>
             </td>
+            <td>
+                <span class="kpi-label">Target Qty</span>
+                <span class="kpi-value">{{ $meta['total_target'] ?? '-' }}</span>
+                @if(!empty($meta['target_status_key']) && $meta['target_status_key'] !== 'none')
+                    <div style="font-size: 7px; font-weight: bold;" class="{{ $meta['target_status_key'] === 'achieved' ? 'text-success' : 'text-danger' }}">
+                        {{ $meta['target_status'] }} ({{ $meta['target_pct'] }}%)
+                    </div>
+                @endif
+            </td>
         </tr>
     </table>
 
@@ -239,14 +248,28 @@
                         </tr>
                     @endforeach
                     <tr class="group-total-row">
-                        <td colspan="5"></td>
+                        <td colspan="5" class="text-end" style="font-weight: normal; font-size: 7.5px; color: #475569;">
+                            @if(($eg['target'] ?? 0) > 0)
+                                Target: <strong>{{ $eg['target_fmt'] }}</strong> |
+                                <span class="{{ ($eg['target_status_key'] ?? '') === 'achieved' ? 'text-success' : 'text-danger' }} fw-bold">
+                                    {{ $eg['target_status'] }} ({{ $eg['target_pct'] }}%)
+                                </span>
+                            @endif
+                        </td>
                         <td class="text-end fw-bold">{{ $eg['total_finish_fmt'] ?? '0' }}</td>
                         <td></td>
                     </tr>
                 @endforeach
                 @if(count($empGroups) > 1)
                     <tr class="group-header-row">
-                        <td colspan="4"></td>
+                        <td colspan="4" class="text-end" style="font-weight: normal; font-size: 7.5px; color: #334155;">
+                            @if(($g['target'] ?? 0) > 0)
+                                Target: <strong>{{ $g['target_fmt'] }}</strong> |
+                                <span class="{{ ($g['target_status_key'] ?? '') === 'achieved' ? 'text-success' : 'text-danger' }} fw-bold">
+                                    {{ $g['target_status'] }} ({{ $g['target_pct'] }}%)
+                                </span>
+                            @endif
+                        </td>
                         <td class="text-end fw-bold">{{ $g['work'] ?? '' }} TOTAL</td>
                         <td class="text-end fw-bold">{{ $g['total_finish_fmt'] ?? '0' }}</td>
                         <td></td>
@@ -265,16 +288,19 @@
             $sumIssue = 0;
             $sumFinish = 0;
             $sumPending = 0;
+            $sumTarget = 0;
         @endphp
         <div style="font-size: 10px; font-weight: bold; color: #0f172a; margin: 10px 0 4px 0; text-transform: uppercase;">Service Summary</div>
         <table class="report-table" style="margin-bottom: 0;">
             <thead>
                 <tr>
-                    <th class="text-start" style="width: 34%;">SERVICE</th>
-                    <th class="text-center" style="width: 14%;">EMPLOYEES</th>
-                    <th class="text-end" style="width: 17%;">ISSUE</th>
-                    <th class="text-end" style="width: 17%;">FINISH</th>
-                    <th class="text-end" style="width: 18%;">PENDING</th>
+                    <th class="text-start" style="width: 24%;">SERVICE</th>
+                    <th class="text-center" style="width: 10%;">EMPLOYEES</th>
+                    <th class="text-end" style="width: 13%;">ISSUE</th>
+                    <th class="text-end" style="width: 13%;">FINISH</th>
+                    <th class="text-end" style="width: 12%;">PENDING</th>
+                    <th class="text-end" style="width: 13%;">TARGET</th>
+                    <th class="text-center" style="width: 15%;">STATUS</th>
                 </tr>
             </thead>
             <tbody>
@@ -284,6 +310,10 @@
                         $sumIssue += (float) ($g['total_issue'] ?? 0);
                         $sumFinish += (float) ($g['total_finish'] ?? 0);
                         $sumPending += (float) ($g['total_pending'] ?? 0);
+                        $sumTarget += (float) ($g['target'] ?? 0);
+                        $gStatusKey = $g['target_status_key'] ?? 'none';
+                        $gStatusClass = $gStatusKey === 'achieved' ? 'text-success' : ($gStatusKey === 'below' ? 'text-danger' : '');
+                        $gStatusText = ($g['target'] ?? 0) > 0 ? (($g['target_status'] ?? '') . ' (' . ($g['target_pct'] ?? 0) . '%)') : 'No Target';
                     @endphp
                     <tr class="item-row">
                         <td class="text-start fw-bold">{{ $g['work'] ?? '' }}</td>
@@ -291,14 +321,28 @@
                         <td class="text-end">{{ $g['total_issue_fmt'] ?? '0' }}</td>
                         <td class="text-end text-success fw-bold">{{ $g['total_finish_fmt'] ?? '0' }}</td>
                         <td class="text-end text-danger">{{ $g['total_pending_fmt'] ?? '0' }}</td>
+                        <td class="text-end fw-bold">{{ $g['target_fmt'] ?? '-' }}</td>
+                        <td class="text-center fw-bold {{ $gStatusClass }}">{{ $gStatusText }}</td>
                     </tr>
                 @endforeach
+                @php
+                    $ovStatusText = 'No Target';
+                    $ovStatusClass = '';
+                    if ($sumTarget > 0) {
+                        $ovPct = round(($sumFinish / $sumTarget) * 100, 1);
+                        $ovAchieved = $sumFinish >= $sumTarget;
+                        $ovStatusText = ($ovAchieved ? 'Achieved' : 'Below Target') . ' (' . $ovPct . '%)';
+                        $ovStatusClass = $ovAchieved ? 'text-success' : 'text-danger';
+                    }
+                @endphp
                 <tr class="group-header-row">
                     <td class="text-start">TOTAL</td>
                     <td class="text-center">-</td>
                     <td class="text-end">{{ number_format($sumIssue, 0) }}</td>
                     <td class="text-end text-success">{{ number_format($sumFinish, 0) }}</td>
                     <td class="text-end text-danger">{{ number_format($sumPending, 0) }}</td>
+                    <td class="text-end">{{ $sumTarget > 0 ? number_format($sumTarget, 0) : '-' }}</td>
+                    <td class="text-center {{ $ovStatusClass }}">{{ $ovStatusText }}</td>
                 </tr>
             </tbody>
         </table>

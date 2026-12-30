@@ -4166,7 +4166,7 @@ class ProductionReportController extends Controller
 
         $assignQuery = TaskAssignEmployee::with([
             'employee:id,name,emp_id',
-            'service:id,service_name,service_code,operation_stage_id',
+            'service:id,service_name,service_code,operation_stage_id,timing,pcs',
             'task.jobCard.brand',
             'task.jobCard.style',
             'task.jobCard.item.style',
@@ -4339,7 +4339,17 @@ class ProductionReportController extends Controller
             foreach ($assignments as $a) {
                 $emp = $a->employee;
                 $empName = $emp ? $emp->name : 'N/A';
+                $empCode = $emp ? $emp->emp_id : null;
                 $workName = $a->service ? $a->service->service_name : 'N/A';
+                $hourlyRate = $this->resolveServiceHourlyRate($a->service);
+                $assignDate = $a->issue_date ? date('Y-m-d', strtotime($a->issue_date)) : ($a->created_at ? $a->created_at->format('Y-m-d') : $fromDate);
+                $taskHrs = (float) ($a->total_hrs ?? 0);
+                if ($taskHrs > 0) {
+                    $empHrs = $taskHrs;
+                } else {
+                    $attHrs = ($empCode && isset($attendances[$empCode])) ? (float) ($attendances[$empCode]->first()->work_hours ?? 0) : 0;
+                    $empHrs = $attHrs > 0 ? $attHrs : 8.0;
+                }
                 $jc = $a->task ? $a->task->jobCard : null;
                 $cutNo = $a->task ? ($a->task->job_card_no ?? ($jc ? $jc->job_card_no : '-')) : '-';
                 $brandName = ($jc && $jc->brand) ? ($jc->brand->brand_name ?? ($jc->brand->code ?? '-')) : '-';
@@ -4384,6 +4394,7 @@ class ProductionReportController extends Controller
                 if (!isset($registerGroups[$serviceKey])) {
                     $registerGroups[$serviceKey] = [
                         'work' => $workName,
+                        'hourly_rate' => $hourlyRate,
                         'employees' => [],
                         'total_issue' => 0,
                         'total_finish' => 0,
@@ -4394,11 +4405,20 @@ class ProductionReportController extends Controller
                 if (!isset($registerGroups[$serviceKey]['employees'][$empName])) {
                     $registerGroups[$serviceKey]['employees'][$empName] = [
                         'employee' => $empName,
+                        'total_hours' => 0,
+                        '_counted_fallback_dates' => [],
                         'total_issue' => 0,
                         'total_finish' => 0,
                         'total_pending' => 0,
                         'items' => [],
                     ];
+                }
+
+                if ($taskHrs > 0) {
+                    $registerGroups[$serviceKey]['employees'][$empName]['total_hours'] += $empHrs;
+                } elseif (!isset($registerGroups[$serviceKey]['employees'][$empName]['_counted_fallback_dates'][$assignDate])) {
+                    $registerGroups[$serviceKey]['employees'][$empName]['total_hours'] += $empHrs;
+                    $registerGroups[$serviceKey]['employees'][$empName]['_counted_fallback_dates'][$assignDate] = true;
                 }
 
                 $registerGroups[$serviceKey]['total_issue'] += $issueQty;
@@ -4420,15 +4440,24 @@ class ProductionReportController extends Controller
             }
 
             $formattedGroups = array_values(array_map(function ($g) {
-                $empList = array_values(array_map(function ($eg) {
+                $hourlyRate = (float) ($g['hourly_rate'] ?? 0);
+                $empList = array_values(array_map(function ($eg) use ($hourlyRate) {
+                    unset($eg['_counted_fallback_dates']);
+                    $empTarget = $hourlyRate > 0 ? round($eg['total_hours'] * $hourlyRate) : 0;
+                    $comp = $this->buildTargetComparison((float) $eg['total_finish'], (float) $empTarget);
+                    $eg['total_hours_fmt'] = number_format($eg['total_hours'], 1);
                     $eg['total_issue_fmt'] = number_format($eg['total_issue'], 0);
                     $eg['total_finish_fmt'] = number_format($eg['total_finish'], 0);
                     $eg['total_pending_fmt'] = number_format($eg['total_pending'], 0);
-                    return $eg;
+                    return array_merge($eg, $comp);
                 }, $g['employees']));
 
-                return [
+                $serviceTarget = array_sum(array_column($empList, 'target'));
+                $serviceComp = $this->buildTargetComparison((float) $g['total_finish'], (float) $serviceTarget);
+
+                return array_merge([
                     'work' => $g['work'],
+                    'hourly_rate' => $hourlyRate,
                     'employee' => implode(', ', array_column($empList, 'employee')),
                     'employees' => $empList,
                     'total_issue' => $g['total_issue'],
@@ -4437,8 +4466,11 @@ class ProductionReportController extends Controller
                     'total_issue_fmt' => number_format($g['total_issue'], 0),
                     'total_finish_fmt' => number_format($g['total_finish'], 0),
                     'total_pending_fmt' => number_format($g['total_pending'], 0),
-                ];
+                ], $serviceComp);
             }, $registerGroups));
+
+            $overallTarget = array_sum(array_column($formattedGroups, 'target'));
+            $overallComp = $this->buildTargetComparison((float) $totalFinish, (float) $overallTarget);
 
             return response()->json([
                 'register_groups' => $formattedGroups,
@@ -4451,6 +4483,11 @@ class ProductionReportController extends Controller
                     'total_issue' => number_format($totalIssue, 0),
                     'total_finish' => number_format($totalFinish, 0),
                     'total_pending' => number_format($totalPending, 0),
+                    'total_target' => $overallComp['target_fmt'],
+                    'total_target_raw' => $overallTarget,
+                    'target_pct' => $overallComp['target_pct'],
+                    'target_status' => $overallComp['target_status'],
+                    'target_status_key' => $overallComp['target_status_key'],
                     'from_date' => date('d-m-Y', strtotime($fromDate)),
                     'to_date' => date('d-m-Y', strtotime($toDate)),
                 ]
@@ -4481,6 +4518,50 @@ class ProductionReportController extends Controller
                 'to_date' => date('d-m-Y', strtotime($toDate)),
             ]
         ]);
+    }
+
+    private function resolveServiceHourlyRate($service): float
+    {
+        if (!$service || !$service->pcs || (float) $service->pcs <= 0) {
+            return 0.0;
+        }
+        $timingHours = 1;
+        if (!empty($service->timing) && preg_match('/\d+/', (string) $service->timing, $matches)) {
+            $parsed = (int) $matches[0];
+            if ($parsed > 0) {
+                $timingHours = $parsed;
+            }
+        }
+        return (float) $service->pcs / $timingHours;
+    }
+
+    private function buildTargetComparison(float $finish, float $target): array
+    {
+        if ($target <= 0) {
+            return [
+                'target' => 0,
+                'target_fmt' => '-',
+                'target_pct' => null,
+                'target_diff' => null,
+                'target_diff_fmt' => '-',
+                'target_status' => 'No Target',
+                'target_status_key' => 'none',
+            ];
+        }
+
+        $pct = round(($finish / $target) * 100, 1);
+        $diff = $finish - $target;
+        $achieved = $finish >= $target;
+
+        return [
+            'target' => $target,
+            'target_fmt' => number_format($target, 0),
+            'target_pct' => $pct,
+            'target_diff' => $diff,
+            'target_diff_fmt' => ($diff > 0 ? '+' : '') . number_format($diff, 0),
+            'target_status' => $achieved ? 'Achieved' : 'Below Target',
+            'target_status_key' => $achieved ? 'achieved' : 'below',
+        ];
     }
 
     private function filterReportRows(array $rows, string $search): array
@@ -4780,5 +4861,44 @@ class ProductionReportController extends Controller
             ),
             $fileName
         );
+    }
+
+    public function exportDepartmentEfficiencyPdf(Request $request)
+    {
+        $request->merge([
+            'export' => 1,
+            'length' => -1,
+            'start' => 0,
+        ]);
+
+        $payload = $this->ajaxReportData($request, 'department-efficiency')->getData(true);
+        $rows = $payload['data'] ?? [];
+        $meta = $payload['meta'] ?? [];
+
+        $unitId = $request->get('unit_id');
+        $unitName = null;
+        if (!empty($unitId)) {
+            $unitName = ServiceProvider::where('id', $unitId)->value('name');
+        }
+
+        $title = 'Department Wise Efficiency Report';
+        $fileName = 'Department_Wise_Efficiency_Report_' . date('Y-m-d') . '.pdf';
+
+        $pdf = Pdf::loadView('reports.production_report._department_efficiency_pdf', [
+            'title' => $title,
+            'rows' => $rows,
+            'meta' => $meta,
+            'unitName' => $unitName,
+            'filters' => [
+                'from_date' => $request->get('from_date'),
+                'to_date' => $request->get('to_date'),
+                'unit_id' => $unitId,
+                'search' => is_array($request->search) ? ($request->search['value'] ?? '') : $request->get('search', ''),
+            ],
+        ]);
+
+        $pdf->setPaper('A4', 'landscape');
+
+        return $pdf->download($fileName);
     }
 }

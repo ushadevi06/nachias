@@ -996,6 +996,7 @@ Route::middleware(['auth.admin', 'auth.session', 'role.active', 'employee.active
     Route::get('production_reports/export/production-planning/excel', [ProductionReportController::class, 'exportProductionPlanningExcel']);
     Route::get('production_reports/export/employee-service-matrix/pdf', [ProductionReportController::class, 'exportEmployeeServiceMatrixPdf']);
     Route::get('production_reports/export/employee-service-matrix/excel', [ProductionReportController::class, 'exportEmployeeServiceMatrixExcel']);
+    Route::get('production_reports/export/department-efficiency/pdf', [ProductionReportController::class, 'exportDepartmentEfficiencyPdf']);
 
 
     /* Purchase Report */
