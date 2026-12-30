@@ -51,12 +51,12 @@
                                 <input type="hidden" id="payment_type" name="payment_type" value="{{ $curPaymentType }}">
                                 <div class="d-flex gap-4 pt-1">
                                     <div class="form-check">
-                                        <input class="form-check-input party-type-radio" type="radio" name="party_type_radio" id="party_customer" value="Customer Collection" {{ $curPaymentType == 'Customer Collection' ? 'checked' : '' }}>
-                                        <label class="form-check-label fw-medium" for="party_customer">Customer</label>
+                                        <input class="form-check-input party-type-radio" type="radio" name="party_type_radio" id="party_customer" value="Customer Collection" {{ $curPaymentType == 'Customer Collection' ? 'checked' : '' }} {{ $isEdit ? 'disabled' : '' }}>
+                                        <label class="form-check-label fw-medium {{ $isEdit ? 'text-muted' : '' }}" for="party_customer" @if($isEdit) style="cursor: not-allowed;" @endif>Customer</label>
                                     </div>
                                     <div class="form-check">
-                                        <input class="form-check-input party-type-radio" type="radio" name="party_type_radio" id="party_supplier" value="Supplier Payment" {{ $curPaymentType == 'Supplier Payment' ? 'checked' : '' }}>
-                                        <label class="form-check-label fw-medium" for="party_supplier">Supplier</label>
+                                        <input class="form-check-input party-type-radio" type="radio" name="party_type_radio" id="party_supplier" value="Supplier Payment" {{ $curPaymentType == 'Supplier Payment' ? 'checked' : '' }} {{ $isEdit ? 'disabled' : '' }}>
+                                        <label class="form-check-label fw-medium {{ $isEdit ? 'text-muted' : '' }}" for="party_supplier" @if($isEdit) style="cursor: not-allowed;" @endif>Supplier</label>
                                     </div>
                                 </div>
                                 @error('payment_type')
