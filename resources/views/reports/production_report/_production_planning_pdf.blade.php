@@ -226,7 +226,12 @@
                 @endphp
                 <tr class="group-header-row">
                     <td colspan="2"></td>
-                    <td colspan="2" class="text-start">{{ $g['work'] ?? '' }}</td>
+                    <td colspan="2" class="text-start">
+                        {{ $g['work'] ?? '' }}
+                        @if(!empty($g['work_target_label']))
+                            <span style="font-weight: normal; font-size: 7.5px; color: #475569;">{{ $g['work_target_label'] }}</span>
+                        @endif
+                    </td>
                     <td colspan="3" class="text-start text-primary">{{ count($empGroups) === 1 ? ($g['employee'] ?? '') : '' }}</td>
                 </tr>
                 @foreach($empGroups as $eg)
@@ -287,6 +292,7 @@
         @php
             $sumIssue = 0;
             $sumFinish = 0;
+            $sumFinishTargeted = 0;
             $sumPending = 0;
             $sumTarget = 0;
         @endphp
@@ -309,14 +315,22 @@
                         $empCount = !empty($g['employees']) ? count($g['employees']) : 1;
                         $sumIssue += (float) ($g['total_issue'] ?? 0);
                         $sumFinish += (float) ($g['total_finish'] ?? 0);
+                        if ((float) ($g['target'] ?? 0) > 0) {
+                            $sumFinishTargeted += (float) ($g['total_finish'] ?? 0);
+                        }
                         $sumPending += (float) ($g['total_pending'] ?? 0);
                         $sumTarget += (float) ($g['target'] ?? 0);
                         $gStatusKey = $g['target_status_key'] ?? 'none';
                         $gStatusClass = $gStatusKey === 'achieved' ? 'text-success' : ($gStatusKey === 'below' ? 'text-danger' : '');
-                        $gStatusText = ($g['target'] ?? 0) > 0 ? (($g['target_status'] ?? '') . ' (' . ($g['target_pct'] ?? 0) . '%)') : 'No Target';
+                        $gStatusText = ($g['target'] ?? 0) > 0 ? (($g['target_status'] ?? '') . ' (' . (!empty($g['target_diff_fmt']) && $g['target_diff_fmt'] !== '-' ? $g['target_diff_fmt'] . ' | ' : '') . ($g['target_pct'] ?? 0) . '%)') : 'No Target';
                     @endphp
                     <tr class="item-row">
-                        <td class="text-start fw-bold">{{ $g['work'] ?? '' }}</td>
+                        <td class="text-start fw-bold">
+                            {{ $g['work'] ?? '' }}
+                            @if(!empty($g['work_target_label']))
+                                <span style="font-weight: normal; font-size: 7.5px; color: #475569;">{{ $g['work_target_label'] }}</span>
+                            @endif
+                        </td>
                         <td class="text-center">{{ $empCount }}</td>
                         <td class="text-end">{{ $g['total_issue_fmt'] ?? '0' }}</td>
                         <td class="text-end text-success fw-bold">{{ $g['total_finish_fmt'] ?? '0' }}</td>
@@ -329,9 +343,11 @@
                     $ovStatusText = 'No Target';
                     $ovStatusClass = '';
                     if ($sumTarget > 0) {
-                        $ovPct = round(($sumFinish / $sumTarget) * 100, 1);
-                        $ovAchieved = $sumFinish >= $sumTarget;
-                        $ovStatusText = ($ovAchieved ? 'Achieved' : 'Below Target') . ' (' . $ovPct . '%)';
+                        $ovPct = round(($sumFinishTargeted / $sumTarget) * 100, 1);
+                        $ovDiff = $sumFinishTargeted - $sumTarget;
+                        $ovDiffFmt = ($ovDiff > 0 ? '+' : '') . number_format($ovDiff, 0);
+                        $ovAchieved = $sumFinishTargeted >= $sumTarget;
+                        $ovStatusText = ($ovAchieved ? 'Achieved' : 'Below Target') . ' (' . $ovDiffFmt . ' | ' . $ovPct . '%)';
                         $ovStatusClass = $ovAchieved ? 'text-success' : 'text-danger';
                     }
                 @endphp

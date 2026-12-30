@@ -4392,9 +4392,15 @@ class ProductionReportController extends Controller
 
                 $serviceKey = $workName;
                 if (!isset($registerGroups[$serviceKey])) {
+                    $rateFmt = $hourlyRate > 0
+                        ? (fmod($hourlyRate, 1) == 0.0 ? number_format($hourlyRate, 0) : number_format($hourlyRate, 1))
+                        : '';
+                    $targetLabel = $hourlyRate > 0 ? '(1 hr / ' . $rateFmt . ' pcs)' : '';
                     $registerGroups[$serviceKey] = [
                         'work' => $workName,
+                        'work_target_label' => $targetLabel,
                         'hourly_rate' => $hourlyRate,
+                        '_date_emp_hours' => [],
                         'employees' => [],
                         'total_issue' => 0,
                         'total_finish' => 0,
@@ -4416,9 +4422,13 @@ class ProductionReportController extends Controller
 
                 if ($taskHrs > 0) {
                     $registerGroups[$serviceKey]['employees'][$empName]['total_hours'] += $empHrs;
+                    $registerGroups[$serviceKey]['_date_emp_hours'][$assignDate][$empName] =
+                        ($registerGroups[$serviceKey]['_date_emp_hours'][$assignDate][$empName] ?? 0) + $empHrs;
                 } elseif (!isset($registerGroups[$serviceKey]['employees'][$empName]['_counted_fallback_dates'][$assignDate])) {
                     $registerGroups[$serviceKey]['employees'][$empName]['total_hours'] += $empHrs;
                     $registerGroups[$serviceKey]['employees'][$empName]['_counted_fallback_dates'][$assignDate] = true;
+                    $registerGroups[$serviceKey]['_date_emp_hours'][$assignDate][$empName] =
+                        max($registerGroups[$serviceKey]['_date_emp_hours'][$assignDate][$empName] ?? 0, $empHrs);
                 }
 
                 $registerGroups[$serviceKey]['total_issue'] += $issueQty;
@@ -4452,12 +4462,20 @@ class ProductionReportController extends Controller
                     return array_merge($eg, $comp);
                 }, $g['employees']));
 
-                $serviceTarget = array_sum(array_column($empList, 'target'));
+                $serviceHours = 0.0;
+                foreach (($g['_date_emp_hours'] ?? []) as $empHoursMap) {
+                    if (!empty($empHoursMap)) {
+                        $serviceHours += (float) max($empHoursMap);
+                    }
+                }
+                $serviceTarget = $hourlyRate > 0 ? round($serviceHours * $hourlyRate) : 0;
                 $serviceComp = $this->buildTargetComparison((float) $g['total_finish'], (float) $serviceTarget);
 
                 return array_merge([
                     'work' => $g['work'],
+                    'work_target_label' => $g['work_target_label'] ?? '',
                     'hourly_rate' => $hourlyRate,
+                    'service_hours' => $serviceHours,
                     'employee' => implode(', ', array_column($empList, 'employee')),
                     'employees' => $empList,
                     'total_issue' => $g['total_issue'],
@@ -4470,7 +4488,8 @@ class ProductionReportController extends Controller
             }, $registerGroups));
 
             $overallTarget = array_sum(array_column($formattedGroups, 'target'));
-            $overallComp = $this->buildTargetComparison((float) $totalFinish, (float) $overallTarget);
+            $targetedFinish = array_sum(array_map(fn($g) => ($g['target'] ?? 0) > 0 ? (float) $g['total_finish'] : 0, $formattedGroups));
+            $overallComp = $this->buildTargetComparison((float) $targetedFinish, (float) $overallTarget);
 
             return response()->json([
                 'register_groups' => $formattedGroups,

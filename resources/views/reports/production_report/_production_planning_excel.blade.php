@@ -53,7 +53,7 @@
             @endphp
             <tr>
                 <td colspan="2" style="background-color: #e2e8f0; border: 1px solid #cbd5e1;"></td>
-                <td colspan="2" style="background-color: #e2e8f0; color: #0f172a; font-weight: bold; text-align: left; border: 1px solid #cbd5e1;">{{ $g['work'] ?? '' }}</td>
+                <td colspan="2" style="background-color: #e2e8f0; color: #0f172a; font-weight: bold; text-align: left; border: 1px solid #cbd5e1;">{{ $g['work'] ?? '' }}{{ !empty($g['work_target_label']) ? ' ' . $g['work_target_label'] : '' }}</td>
                 <td colspan="3" style="background-color: #e2e8f0; color: #1d4ed8; font-weight: bold; text-align: left; border: 1px solid #cbd5e1;">{{ count($empGroups) === 1 ? ($g['employee'] ?? '') : '' }}</td>
             </tr>
             @foreach($empGroups as $eg)
@@ -107,6 +107,7 @@
         @php
             $sumIssue = 0;
             $sumFinish = 0;
+            $sumFinishTargeted = 0;
             $sumPending = 0;
             $sumTarget = 0;
         @endphp
@@ -131,15 +132,18 @@
                     $empCount = !empty($g['employees']) ? count($g['employees']) : 1;
                     $sumIssue += (float) ($g['total_issue'] ?? 0);
                     $sumFinish += (float) ($g['total_finish'] ?? 0);
+                    if ((float) ($g['target'] ?? 0) > 0) {
+                        $sumFinishTargeted += (float) ($g['total_finish'] ?? 0);
+                    }
                     $sumPending += (float) ($g['total_pending'] ?? 0);
                     $sumTarget += (float) ($g['target'] ?? 0);
                     $sBg = ($sIdx % 2 === 1) ? '#f8fafc' : '#ffffff';
                     $gStatusKey = $g['target_status_key'] ?? 'none';
                     $gStatusColor = $gStatusKey === 'achieved' ? '#15803d' : ($gStatusKey === 'below' ? '#b91c1c' : '#64748b');
-                    $gStatusText = ($g['target'] ?? 0) > 0 ? (($g['target_status'] ?? '') . ' (' . ($g['target_pct'] ?? 0) . '%)') : 'No Target';
+                    $gStatusText = ($g['target'] ?? 0) > 0 ? (($g['target_status'] ?? '') . ' (' . (!empty($g['target_diff_fmt']) && $g['target_diff_fmt'] !== '-' ? $g['target_diff_fmt'] . ' | ' : '') . ($g['target_pct'] ?? 0) . '%)') : 'No Target';
                 @endphp
                 <tr>
-                    <td style="background-color: {{ $sBg }}; font-weight: bold; text-align: left; border: 1px solid #cbd5e1;">{{ $g['work'] ?? '' }}</td>
+                    <td style="background-color: {{ $sBg }}; font-weight: bold; text-align: left; border: 1px solid #cbd5e1;">{{ $g['work'] ?? '' }}{{ !empty($g['work_target_label']) ? ' ' . $g['work_target_label'] : '' }}</td>
                     <td style="background-color: {{ $sBg }}; text-align: center; border: 1px solid #cbd5e1;">{{ $empCount }}</td>
                     <td style="background-color: {{ $sBg }}; text-align: right; border: 1px solid #cbd5e1;">{{ $g['total_issue_fmt'] ?? '0' }}</td>
                     <td style="background-color: {{ $sBg }}; color: #15803d; font-weight: bold; text-align: right; border: 1px solid #cbd5e1;">{{ $g['total_finish_fmt'] ?? '0' }}</td>
@@ -152,9 +156,11 @@
                 $ovStatusText = 'No Target';
                 $ovStatusColor = '#64748b';
                 if ($sumTarget > 0) {
-                    $ovPct = round(($sumFinish / $sumTarget) * 100, 1);
-                    $ovAchieved = $sumFinish >= $sumTarget;
-                    $ovStatusText = ($ovAchieved ? 'Achieved' : 'Below Target') . ' (' . $ovPct . '%)';
+                    $ovPct = round(($sumFinishTargeted / $sumTarget) * 100, 1);
+                    $ovDiff = $sumFinishTargeted - $sumTarget;
+                    $ovDiffFmt = ($ovDiff > 0 ? '+' : '') . number_format($ovDiff, 0);
+                    $ovAchieved = $sumFinishTargeted >= $sumTarget;
+                    $ovStatusText = ($ovAchieved ? 'Achieved' : 'Below Target') . ' (' . $ovDiffFmt . ' | ' . $ovPct . '%)';
                     $ovStatusColor = $ovAchieved ? '#15803d' : '#b91c1c';
                 }
             @endphp

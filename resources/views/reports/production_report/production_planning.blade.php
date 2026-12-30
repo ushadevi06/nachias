@@ -203,12 +203,13 @@ window.escapePpHtml = function(str) {
 
 window.ppServiceSummaryDt = null;
 
-window.formatPpTargetBadge = function(statusKey, statusText, pct) {
+window.formatPpTargetBadge = function(statusKey, statusText, pct, diffFmt) {
+    var detail = (diffFmt && diffFmt !== '-') ? (diffFmt + ' | ' + pct + '%') : (pct + '%');
     if (statusKey === 'achieved') {
-        return '<span class="badge bg-label-success">' + window.escapePpHtml(statusText) + ' (' + pct + '%)</span>';
+        return '<span class="badge bg-label-success">' + window.escapePpHtml(statusText) + ' (' + window.escapePpHtml(detail) + ')</span>';
     }
     if (statusKey === 'below') {
-        return '<span class="badge bg-label-danger">' + window.escapePpHtml(statusText) + ' (' + pct + '%)</span>';
+        return '<span class="badge bg-label-danger">' + window.escapePpHtml(statusText) + ' (' + window.escapePpHtml(detail) + ')</span>';
     }
     return '<span class="text-muted small">No Target</span>';
 };
@@ -226,6 +227,7 @@ window.renderPpServiceSummary = function(groups) {
 
     var sumIssue = 0;
     var sumFinish = 0;
+    var sumFinishTargeted = 0;
     var sumPending = 0;
     var sumTarget = 0;
     var html = '';
@@ -239,13 +241,16 @@ window.renderPpServiceSummary = function(groups) {
 
         sumIssue += issueVal;
         sumFinish += finishVal;
+        if (targetVal > 0) sumFinishTargeted += finishVal;
         sumPending += pendingVal;
         sumTarget += targetVal;
 
-        var statusHtml = window.formatPpTargetBadge(g.target_status_key, g.target_status, g.target_pct);
+        var statusHtml = window.formatPpTargetBadge(g.target_status_key, g.target_status, g.target_pct, g.target_diff_fmt);
+        var workLabel = window.escapePpHtml(g.work)
+            + (g.work_target_label ? ' <span class="text-muted fw-normal small">' + window.escapePpHtml(g.work_target_label) + '</span>' : '');
 
         html += '<tr>'
-            + '<td class="fw-semibold text-start">' + window.escapePpHtml(g.work) + '</td>'
+            + '<td class="fw-semibold text-start">' + workLabel + '</td>'
             + '<td class="text-center">' + empCount + '</td>'
             + '<td class="text-end" data-order="' + issueVal + '">' + window.escapePpHtml(g.total_issue_fmt || issueVal.toLocaleString('en-IN')) + '</td>'
             + '<td class="text-end text-success fw-semibold" data-order="' + finishVal + '">' + window.escapePpHtml(g.total_finish_fmt || finishVal.toLocaleString('en-IN')) + '</td>'
@@ -257,9 +262,11 @@ window.renderPpServiceSummary = function(groups) {
 
     var overallStatusHtml = '<span class="text-muted small">No Target</span>';
     if (sumTarget > 0) {
-        var overallPct = Math.round((sumFinish / sumTarget) * 1000) / 10;
-        var overallAchieved = sumFinish >= sumTarget;
-        overallStatusHtml = window.formatPpTargetBadge(overallAchieved ? 'achieved' : 'below', overallAchieved ? 'Achieved' : 'Below Target', overallPct);
+        var overallPct = Math.round((sumFinishTargeted / sumTarget) * 1000) / 10;
+        var overallDiff = sumFinishTargeted - sumTarget;
+        var overallDiffFmt = (overallDiff > 0 ? '+' : '') + overallDiff.toLocaleString('en-IN');
+        var overallAchieved = sumFinishTargeted >= sumTarget;
+        overallStatusHtml = window.formatPpTargetBadge(overallAchieved ? 'achieved' : 'below', overallAchieved ? 'Achieved' : 'Below Target', overallPct, overallDiffFmt);
     }
 
     var footHtml = '<tr class="table-secondary fw-bold">'
@@ -296,9 +303,12 @@ window.buildRegisterRowsHtml = function(groups) {
             ? g.employees
             : [{ employee: g.employee, items: g.items || [], total_finish_fmt: g.total_finish_fmt }];
 
+        var groupWorkTitle = window.escapePpHtml(g.work)
+            + (g.work_target_label ? ' <span class="text-muted fw-normal small">' + window.escapePpHtml(g.work_target_label) + '</span>' : '');
+
         html += '<tr class="table-secondary fw-bold">'
             + '<td colspan="2"></td>'
-            + '<td colspan="2" class="text-start text-dark">' + window.escapePpHtml(g.work) + '</td>'
+            + '<td colspan="2" class="text-start text-dark">' + groupWorkTitle + '</td>'
             + '<td colspan="3" class="text-start text-primary">' + (empGroups.length === 1 ? window.escapePpHtml(g.employee) : '') + '</td>'
             + '</tr>';
 
@@ -456,6 +466,7 @@ window.printProductionPlanningRegister = function() {
     if (window.ppRegisterGroups.length) {
         var sumIssue = 0;
         var sumFinish = 0;
+        var sumFinishTargeted = 0;
         var sumPending = 0;
         var sumTarget = 0;
         var sumRowsHtml = '';
@@ -467,12 +478,15 @@ window.printProductionPlanningRegister = function() {
             var targetVal = Number(g.target || 0);
             sumIssue += issueVal;
             sumFinish += finishVal;
+            if (targetVal > 0) sumFinishTargeted += finishVal;
             sumPending += pendingVal;
             sumTarget += targetVal;
-            var statusLabel = (g.target > 0) ? (g.target_status + ' (' + g.target_pct + '%)') : 'No Target';
+            var statusLabel = (g.target > 0) ? (g.target_status + ' (' + (g.target_diff_fmt && g.target_diff_fmt !== '-' ? g.target_diff_fmt + ' | ' : '') + g.target_pct + '%)') : 'No Target';
             var statusColor = g.target_status_key === 'achieved' ? '#15803d' : (g.target_status_key === 'below' ? '#b91c1c' : '#64748b');
+            var workPrintLabel = window.escapePpHtml(g.work)
+                + (g.work_target_label ? ' <span style="font-weight:normal; color:#475569;">' + window.escapePpHtml(g.work_target_label) + '</span>' : '');
             sumRowsHtml += '<tr>'
-                + '<td class="text-start fw-bold">' + window.escapePpHtml(g.work) + '</td>'
+                + '<td class="text-start fw-bold">' + workPrintLabel + '</td>'
                 + '<td class="text-center">' + empCount + '</td>'
                 + '<td class="text-end">' + window.escapePpHtml(g.total_issue_fmt || issueVal.toLocaleString('en-IN')) + '</td>'
                 + '<td class="text-end text-success fw-bold">' + window.escapePpHtml(g.total_finish_fmt || finishVal.toLocaleString('en-IN')) + '</td>'
@@ -484,9 +498,11 @@ window.printProductionPlanningRegister = function() {
         var ovStatusLabel = 'No Target';
         var ovStatusColor = '#64748b';
         if (sumTarget > 0) {
-            var ovPct = Math.round((sumFinish / sumTarget) * 1000) / 10;
-            ovStatusLabel = (sumFinish >= sumTarget ? 'Achieved' : 'Below Target') + ' (' + ovPct + '%)';
-            ovStatusColor = sumFinish >= sumTarget ? '#15803d' : '#b91c1c';
+            var ovPct = Math.round((sumFinishTargeted / sumTarget) * 1000) / 10;
+            var ovDiff = sumFinishTargeted - sumTarget;
+            var ovDiffFmt = (ovDiff > 0 ? '+' : '') + ovDiff.toLocaleString('en-IN');
+            ovStatusLabel = (sumFinishTargeted >= sumTarget ? 'Achieved' : 'Below Target') + ' (' + ovDiffFmt + ' | ' + ovPct + '%)';
+            ovStatusColor = sumFinishTargeted >= sumTarget ? '#15803d' : '#b91c1c';
         }
         summaryHtml = '<h4 style="margin: 14px 0 6px 0; font-size: 13px;">SERVICE SUMMARY</h4>'
             + '<table>'
