@@ -317,12 +317,12 @@ window.printCustOutstandingBills = function() {
             var footHtml = '<tfoot><tr><td colspan="3" class="text-end"><b>Grand Total :</b></td><td class="text-end"><b>' + formatDrZero(gt.pending_amount) + '</b></td><td class="text-end"><b>' + formatDr(gt.b_lt_30) + '</b></td><td class="text-end"><b>' + formatDr(gt.b_30_60) + '</b></td><td class="text-end"><b>' + formatDr(gt.b_60_90) + '</b></td><td class="text-end"><b>' + formatDr(gt.b_gt_90) + '</b></td><td></td></tr></tfoot>';
 
             var win = window.open('', '_blank');
-            win.document.write('<html><head><title>Customer Outstanding - ' + escHtml(data.zone_name) + '</title>');
-            win.document.write('<style>body{font-family:Arial,sans-serif;font-size:11px;margin:15px;} table{width:100%;border-collapse:collapse;} th,td{border:1px solid #cbd5e1;padding:4px 6px;} th{background:#f1f5f9;text-align:left;} .text-end{text-align:right;} .co-subtotal-row td{border-top:1px solid #000;border-bottom:1px solid #000;font-weight:bold;background:#f8fafc;} .co-spacer-row td{border:none;height:8px;}</style>');
-            win.document.write('</head><body>');
-            win.document.write('<div style="display:flex;justify-content:space-between;margin-bottom:8px;font-weight:bold;"><div>Group : ' + escHtml(data.zone_name) + '<br>Details of: Pending Bills</div><div>' + escHtml(data.period) + '</div></div>');
-            win.document.write('<table><thead><tr><th>Party\'s Name</th><th>Date</th><th>Invoice No</th><th class="text-end">Pending Amount</th><th class="text-end">(&lt; 30 days )</th><th class="text-end">30 to 60 days</th><th class="text-end">60 to 90 days</th><th class="text-end">(&gt; 90 days )</th><th class="text-end">due by days</th></tr></thead><tbody>' + bodyHtml + '</tbody>' + footHtml + '</table>');
-            win.document.write('</body></html>');
+            win.document.write('<html><head><title>Customer Outstanding - ' + escHtml(data.zone_name) + '<' + '/title>');
+            win.document.write('<style>body{font-family:Arial,sans-serif;font-size:11px;margin:15px;} table{width:100%;border-collapse:collapse;} th,td{border:1px solid #cbd5e1;padding:4px 6px;} th{background:#f1f5f9;text-align:left;} .text-end{text-align:right;} .co-subtotal-row td{border-top:1px solid #000;border-bottom:1px solid #000;font-weight:bold;background:#f8fafc;} .co-spacer-row td{border:none;height:8px;}<' + '/style>');
+            win.document.write('<' + '/head><body>');
+            win.document.write('<div style="display:flex;justify-content:space-between;margin-bottom:8px;font-weight:bold;"><div>Group : ' + escHtml(data.zone_name) + '<br>Details of: Pending Bills<' + '/div><div>' + escHtml(data.period) + '<' + '/div><' + '/div>');
+            win.document.write('<table><thead><tr><th>Party\'s Name<' + '/th><th>Date<' + '/th><th>Invoice No<' + '/th><th class="text-end">Pending Amount<' + '/th><th class="text-end">(&lt; 30 days )<' + '/th><th class="text-end">30 to 60 days<' + '/th><th class="text-end">60 to 90 days<' + '/th><th class="text-end">(&gt; 90 days )<' + '/th><th class="text-end">due by days<' + '/th><' + '/tr><' + '/thead><tbody>' + bodyHtml + '<' + '/tbody>' + footHtml + '<' + '/table>');
+            win.document.write('<' + '/body><' + '/html>');
             win.document.close();
             win.focus();
             win.print();
