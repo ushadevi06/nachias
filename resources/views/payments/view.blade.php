@@ -45,7 +45,6 @@
                                 <div class="form-floating form-floating-outline">
                                     <select name="status_filter" id="status_filter" class="form-select select2" data-placeholder="Select Status">
                                         <option value="">All Status</option>
-                                        <option value="Draft">Draft</option>
                                         <option value="Pending">Pending</option>
                                         <option value="Approved">Approved</option>
                                         <option value="Cancelled">Cancelled</option>

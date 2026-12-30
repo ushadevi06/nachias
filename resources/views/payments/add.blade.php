@@ -263,7 +263,7 @@
                             <div class="col-md-4">
                                 <div class="form-floating form-floating-outline">
                                     <select name="status" id="status" class="form-select select2 @error('status') is-invalid @enderror">
-                                        @foreach(['Draft', 'Pending', 'Approved', 'Cancelled'] as $stOpt)
+                                        @foreach(['Pending', 'Approved', 'Cancelled'] as $stOpt)
                                             <option value="{{ $stOpt }}" {{ $curStatus == $stOpt ? 'selected' : '' }}>{{ $stOpt }}</option>
                                         @endforeach
                                     </select>

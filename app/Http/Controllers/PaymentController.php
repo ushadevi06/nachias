@@ -81,7 +81,10 @@ class PaymentController extends Controller
                     $payment_no = $row->payment_no;
                 }
                 $rowStatus = $row->status ?: 'Pending';
-                $statusOptions = ['Draft', 'Pending', 'Approved', 'Cancelled'];
+                if ($rowStatus === 'Draft') {
+                    $rowStatus = 'Pending';
+                }
+                $statusOptions = ['Pending', 'Approved', 'Cancelled'];
                 $statusHtml = '<select class="form-select status-dropdown" data-id="' . $row->id . '">';
                 foreach ($statusOptions as $opt) {
                     $sel = ($rowStatus === $opt) ? 'selected' : '';
@@ -89,8 +92,6 @@ class PaymentController extends Controller
                     if ($rowStatus === 'Approved' && $opt !== 'Approved') {
                         $dis = 'disabled';
                     } elseif ($rowStatus === 'Cancelled' && $opt !== 'Cancelled') {
-                        $dis = 'disabled';
-                    } elseif ($rowStatus === 'Pending' && $opt === 'Draft') {
                         $dis = 'disabled';
                     }
                     $statusHtml .= '<option value="' . $opt . '" ' . $sel . ' ' . $dis . '>' . $opt . '</option>';
@@ -101,7 +102,7 @@ class PaymentController extends Controller
                 if (auth()->id() == 1 || auth()->user()->can('view_details manage-payments')) {
                     $action .= '<a href="' . url('payments/view/' . $row->id) . '" class="btn btn-view" title="View"><i class="icon-base ri ri-eye-line"></i></a> ';
                 }
-                if (in_array($rowStatus, ['Draft', 'Pending']) && (auth()->id() == 1 || auth()->user()->can('edit manage-payments'))) {
+                if ($rowStatus === 'Pending' && (auth()->id() == 1 || auth()->user()->can('edit manage-payments'))) {
                     $action .= '<a href="' . url('payments/add/' . $row->id) . '" class="btn btn-edit" title="Edit"><i class="icon-base ri ri-edit-box-line"></i></a> ';
                 }
                 if ($rowStatus !== 'Approved' && (auth()->id() == 1 || auth()->user()->can('delete manage-payments'))) {
@@ -148,7 +149,7 @@ class PaymentController extends Controller
             }
             $payment = Payment::with(['references', 'creditNotes'])->findOrFail($id);
             if (!in_array($payment->status, ['Draft', 'Pending'])) {
-                return redirect('payments')->with('danger', 'Only Draft or Pending payments can be edited.');
+                return redirect('payments')->with('danger', 'Only Pending payments can be edited.');
             }
         } else {
             if (auth()->id() != 1 && !auth()->user()->can('create manage-payments')) {
@@ -169,7 +170,7 @@ class PaymentController extends Controller
                 'discount' => 'nullable|numeric|min:0',
                 'other_deduction' => 'nullable|numeric|min:0',
                 'payment_date' => 'required',
-                'status' => 'required|in:Draft,Pending,Approved,Cancelled',
+                'status' => 'required|in:Pending,Approved,Cancelled',
                 'payment_mode' => 'required',
                 'bank_name' => 'required_if:payment_mode,Bank (Cheque),Online (UPI),NEFT/RTGS|nullable|max:25',
                 'cheque_no' => ['required_if:payment_mode,Bank (Cheque)', 'nullable', 'regex:/^\d{6}$/'],
@@ -300,7 +301,7 @@ class PaymentController extends Controller
                 } elseif ($request->reference_document == 'credit-note') {
                     $note = CreditNote::find($refId);
                     if ($note) {
-                        $paidRow = $this->getSettledAmountForReference($request->payment_type, 'Credit Note', (int) $note->id, $excludePaymentId);
+                        $paidRow = $this->getCreditNoteUsedAmount((int) $note->id, $excludePaymentId);
                         $entryOutstanding = max(0, round((float) $note->grand_total - $paidRow, 2));
                         $entryNo = $note->note_no;
                     }
@@ -665,10 +666,10 @@ class PaymentController extends Controller
             elseif ($docType == 'credit-note') {
                 $note = CreditNote::find($id);
                 if ($note) {
-                    $rowPaid = $this->getSettledAmountForReference('Customer Collection', 'Credit Note', (int) $id, $excludePaymentId);
+                    $rowPaid = $this->getCreditNoteUsedAmount((int) $id, $excludePaymentId);
                     $details['total'] += (float) $note->grand_total;
                     $details['paid'] += $rowPaid;
-                    $details['outstanding'] += ((float) $note->grand_total - $rowPaid);
+                    $details['outstanding'] += max(0, round((float) $note->grand_total - $rowPaid, 2));
                 }
             }
         }
@@ -713,7 +714,7 @@ class PaymentController extends Controller
     {
         $request->validate([
             'id' => 'required|exists:payments,id',
-            'status' => 'required|in:Draft,Pending,Approved,Cancelled',
+            'status' => 'required|in:Pending,Approved,Cancelled',
         ]);
 
         try {
