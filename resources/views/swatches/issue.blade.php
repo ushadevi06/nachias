@@ -179,17 +179,22 @@
                                     </button>
                                 </div>
                                 @if(isset($swatch) && !empty($swatch->signature_file))
+                                    @php
+                                        $sigUrl = \Illuminate\Support\Str::startsWith($swatch->signature_file, 'uploads/')
+                                            ? asset($swatch->signature_file)
+                                            : url('swatches/file/' . ltrim($swatch->signature_file, '/'));
+                                    @endphp
                                     <div class="mt-3 p-2 border rounded bg-white d-flex align-items-center justify-content-between">
                                         <div>
                                             <span class="small fw-semibold text-success d-block"><i class="ri ri-check-double-line me-1"></i> Saved Signature</span>
-                                            <a href="{{ asset('storage/' . $swatch->signature_file) }}" target="_blank" class="small text-primary">View Full</a>
+                                            <a href="{{ $sigUrl }}" target="_blank" class="small text-primary">View Full</a>
                                         </div>
                                         @if(\Illuminate\Support\Str::endsWith(strtolower($swatch->signature_file), '.pdf'))
-                                            <a href="{{ asset('storage/' . $swatch->signature_file) }}" target="_blank" class="btn btn-sm btn-outline-primary">
+                                            <a href="{{ $sigUrl }}" target="_blank" class="btn btn-sm btn-outline-primary">
                                                 <i class="ri ri-file-pdf-line me-1"></i> Open PDF
                                             </a>
                                         @else
-                                            <img src="{{ asset('storage/' . $swatch->signature_file) }}" alt="Saved Signature" style="max-height: 55px; border: 1px solid #e4e1ee; border-radius: 4px; background: #fff;">
+                                            <img src="{{ $sigUrl }}" alt="Saved Signature" style="max-height: 55px; border: 1px solid #e4e1ee; border-radius: 4px; background: #fff;">
                                         @endif
                                     </div>
                                 @endif

@@ -279,10 +279,15 @@ class SwatchController extends Controller
 
                 $uploadedFiles = [];
                 if ($request->hasFile("items.{$idx}.files")) {
+                    $uploadDir = public_path('uploads/swatches');
+                    if (!file_exists($uploadDir)) {
+                        mkdir($uploadDir, 0755, true);
+                    }
                     foreach ($request->file("items.{$idx}.files") as $file) {
                         if ($file && $file->isValid()) {
-                            $path = $file->store('swatches', 'public');
-                            $uploadedFiles[] = $path;
+                            $filename = time() . '_' . uniqid() . '_' . preg_replace('/[^A-Za-z0-9.\-_]/', '_', $file->getClientOriginalName());
+                            $file->move($uploadDir, $filename);
+                            $uploadedFiles[] = 'uploads/swatches/' . $filename;
                         }
                     }
                 }
@@ -400,6 +405,20 @@ class SwatchController extends Controller
         return view('swatches.view_details', compact('swatch'));
     }
 
+    public function serveFile($path)
+    {
+        $cleanPath = ltrim(str_replace('..', '', $path), '/');
+        $publicFile = public_path($cleanPath);
+        if (file_exists($publicFile) && is_file($publicFile)) {
+            return response()->file($publicFile);
+        }
+        $storageFile = storage_path('app/public/' . $cleanPath);
+        if (file_exists($storageFile) && is_file($storageFile)) {
+            return response()->file($storageFile);
+        }
+        abort(404);
+    }
+
     /**
      * Issue Swatch to Sales
      */
@@ -429,17 +448,27 @@ class SwatchController extends Controller
                 }
 
                 $signaturePath = null;
+                $sigDir = public_path('uploads/swatches/signatures');
                 if ($request->hasFile('signature_file')) {
-                    $signaturePath = $request->file('signature_file')->store('swatches/signatures', 'public');
+                    if (!file_exists($sigDir)) {
+                        mkdir($sigDir, 0755, true);
+                    }
+                    $sigFile = $request->file('signature_file');
+                    $sigName = 'sig_' . $swatch->id . '_' . time() . '.' . $sigFile->getClientOriginalExtension();
+                    $sigFile->move($sigDir, $sigName);
+                    $signaturePath = 'uploads/swatches/signatures/' . $sigName;
                 } elseif ($request->filled('signature_data')) {
                     $imgData = $request->signature_data;
                     if (str_contains($imgData, 'base64,')) {
                         $imgData = explode('base64,', $imgData)[1];
                         $decoded = base64_decode($imgData);
                         if ($decoded !== false) {
-                            $fileName = 'swatches/signatures/sig_' . $swatch->id . '_' . time() . '.png';
-                            \Illuminate\Support\Facades\Storage::disk('public')->put($fileName, $decoded);
-                            $signaturePath = $fileName;
+                            if (!file_exists($sigDir)) {
+                                mkdir($sigDir, 0755, true);
+                            }
+                            $sigName = 'sig_' . $swatch->id . '_' . time() . '.png';
+                            file_put_contents($sigDir . DIRECTORY_SEPARATOR . $sigName, $decoded);
+                            $signaturePath = 'uploads/swatches/signatures/' . $sigName;
                         }
                     }
                 }

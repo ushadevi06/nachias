@@ -140,7 +140,12 @@
                                         <td>
                                             @if(!empty($item->files) && is_array($item->files))
                                                 @foreach($item->files as $fIdx => $filePath)
-                                                    <a href="{{ asset('storage/' . $filePath) }}" target="_blank" class="badge bg-label-primary text-decoration-none me-1">
+                                                    @php
+                                                        $itemFileUrl = \Illuminate\Support\Str::startsWith($filePath, 'uploads/')
+                                                            ? asset($filePath)
+                                                            : url('swatches/file/' . ltrim($filePath, '/'));
+                                                    @endphp
+                                                    <a href="{{ $itemFileUrl }}" target="_blank" class="badge bg-label-primary text-decoration-none me-1">
                                                         <i class="ri ri-file-line"></i> File {{ $fIdx + 1 }}
                                                     </a>
                                                 @endforeach
@@ -175,15 +180,20 @@
                         </div>
                         <div class="row g-4">
                             @if(!empty($swatch->signature_file))
+                                @php
+                                    $sigViewUrl = \Illuminate\Support\Str::startsWith($swatch->signature_file, 'uploads/')
+                                        ? asset($swatch->signature_file)
+                                        : url('swatches/file/' . ltrim($swatch->signature_file, '/'));
+                                @endphp
                                 <div class="col-md-6">
                                     <small class="text-muted d-block mb-2">Sales Handover Signature / File</small>
                                     @if(\Illuminate\Support\Str::endsWith(strtolower($swatch->signature_file), '.pdf'))
-                                        <a href="{{ asset('storage/' . $swatch->signature_file) }}" target="_blank" class="btn btn-sm btn-outline-primary">
+                                        <a href="{{ $sigViewUrl }}" target="_blank" class="btn btn-sm btn-outline-primary">
                                             <i class="ri ri-file-pdf-line me-1"></i> Open Signed PDF
                                         </a>
                                     @else
-                                        <a href="{{ asset('storage/' . $swatch->signature_file) }}" target="_blank">
-                                            <img src="{{ asset('storage/' . $swatch->signature_file) }}" alt="Handover Signature" style="max-height: 90px; border: 1px solid #e4e1ee; border-radius: 6px; padding: 4px; background: #fff;">
+                                        <a href="{{ $sigViewUrl }}" target="_blank">
+                                            <img src="{{ $sigViewUrl }}" alt="Handover Signature" style="max-height: 90px; border: 1px solid #e4e1ee; border-radius: 6px; padding: 4px; background: #fff;">
                                         </a>
                                     @endif
                                 </div>

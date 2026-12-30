@@ -461,6 +461,7 @@ Route::middleware(['auth.admin', 'auth.session', 'role.active', 'employee.active
     Route::match(['GET', 'POST'], 'swatches/add/{id?}', [SwatchController::class, 'add'])->name('swatches.add');
     Route::get('swatches/get-art-price', [SwatchController::class, 'getArtPrice'])->name('swatches.getArtPrice');
     Route::get('swatches/view/{id}', [SwatchController::class, 'show'])->name('swatches.view');
+    Route::get('swatches/file/{path}', [SwatchController::class, 'serveFile'])->where('path', '.*')->name('swatches.file');
     Route::get('swatches/delete/{id}', [SwatchController::class, 'destroy'])->name('swatches.delete');
     Route::post('swatches/status/{id}', [SwatchController::class, 'updateStatus'])->name('swatches.status');
     Route::match(['GET', 'POST'], 'swatches/issue/{id?}', [SwatchController::class, 'issue'])->name('swatches.issue');
