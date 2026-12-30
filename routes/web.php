@@ -44,7 +44,6 @@ use App\Http\Controllers\CreditNoteController;
 use App\Http\Controllers\JobCardEntryController;
 use App\Http\Controllers\ProductionController;
 use App\Http\Controllers\SwatchController;
-use App\Http\Controllers\SwatchSeasonController;
 use App\Http\Controllers\BillingController;
 use App\Http\Controllers\PaymentController;
 use App\Http\Controllers\TaskManagementController;
@@ -469,12 +468,6 @@ Route::middleware(['auth.admin', 'auth.session', 'role.active', 'employee.active
     Route::match(['GET', 'POST'], 'swatches/return/{id?}', [SwatchController::class, 'returnSwatch'])->name('swatches.return');
     Route::get('swatches/exceptions', [SwatchController::class, 'exceptions'])->name('swatches.exceptions');
 
-    /* Swatch Seasons (Master) */
-    Route::get('swatch_seasons', [SwatchSeasonController::class, 'index'])->name('swatch_seasons.index');
-    Route::match(['GET', 'POST'], 'swatch_seasons/add/{id?}', [SwatchSeasonController::class, 'add'])->name('swatch_seasons.add');
-    Route::get('swatch_seasons/delete/{id}', [SwatchSeasonController::class, 'destroy'])->name('swatch_seasons.delete');
-    Route::post('swatch_seasons/status/{id}', [SwatchSeasonController::class, 'updateStatus'])->name('swatch_seasons.status');
-
     /* Raw Material Category */
     Route::get('store_categories', [StoreCategoryController::class, 'index']);
     Route::match(['GET', 'POST'], 'store_categories/add/{id?}', [StoreCategoryController::class, 'add']);
@@ -744,6 +737,7 @@ Route::middleware(['auth.admin', 'auth.session', 'role.active', 'employee.active
 
     /* Job Card Entry */
     Route::get('job_card_entries', [JobCardEntryController::class, 'index']);
+    Route::post('job_card_entries/bulk-update-status', [JobCardEntryController::class, 'bulkUpdateStatus']);
     Route::match(['GET', 'POST'], 'job_card_entries/add/{id?}', [JobCardEntryController::class, 'add']);
     Route::get('job_card_entries/view/{id}', [JobCardEntryController::class, 'view_details']);
     Route::post('job_card_entries/delete/{id}', [JobCardEntryController::class, 'destroy']);

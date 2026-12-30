@@ -59,7 +59,12 @@ class JobCardEntryController extends Controller
             return unauthorizedRedirect();
         }
         if ($request->ajax()) {
-            $query = JobCardEntry::with([
+            $totalRecords = JobCardEntry::where(function ($q) {
+                $q->whereNull('status')->orWhere('status', '!=', 'Closed');
+            })->count();
+
+            $query = $this->buildJobCardIndexQuery($request)
+                ->with([
                     'brand',
                     'season',
                     'processGroup',
@@ -72,57 +77,6 @@ class JobCardEntryController extends Controller
                 ])
                 ->orderBy('job_card_date', 'desc')
                 ->orderBy('id', 'desc');
-
-            $totalRecords = $query->count();
-
-            if ($request->has('search') && !empty($request->input('search')['value'])) {
-                $search = $request->input('search')['value'];
-                $query->where(function ($q) use ($search) {
-                    $q->where('job_card_no', 'like', "%{$search}%")
-                        ->orWhereHas('brand', function ($q2) use ($search) {
-                            $q2->where('brand_name', 'like', "%{$search}%");
-                        })
-                        ->orWhereHas('season', function ($q3) use ($search) {
-                            $q3->where('name', 'like', "%{$search}%");
-                        })
-                        ->orWhereHas('processGroup', function ($q4) use ($search) {
-                            $q4->where('name', 'like', "%{$search}%");
-                        });
-                });
-            }
-            
-            if ($request->has('brand_id') && !empty($request->brand_id)) {
-                $query->where('brand_id', $request->brand_id);
-            }
-            if ($request->has('season_id') && !empty($request->season_id)) {
-                $query->where('season_id', $request->season_id);
-            }
-            if ($request->has('job_card_type') && !empty($request->job_card_type)) {
-                $query->where('job_card_type', $request->job_card_type);
-            }
-            if ($request->has('status') && !empty($request->status)) {
-                if ($request->status == 'In Progress' || $request->status == 'In_progress') {
-                    $query->whereIn('status', ['In_progress', 'In Progress', 'Production In Progress', 'Inprogress']);
-                } elseif ($request->status == 'Hold') {
-                    $query->whereIn('status', ['Hold', 'Production Hold']);
-                } elseif ($request->status == 'Completed') {
-                    $query->whereIn('status', ['Completed', 'Production Completed']);
-                } else {
-                    $query->where('status', $request->status);
-                }
-            }
-
-            if (!empty($request->date_range)) {
-                $dates = explode(' to ', $request->date_range);
-                if (count($dates) == 2) {
-                    $startDate = Carbon::createFromFormat('d-m-Y', trim($dates[0]))->startOfDay();
-                    $endDate = Carbon::createFromFormat('d-m-Y', trim($dates[1]))->endOfDay();
-                    $query->whereBetween('job_card_date', [$startDate, $endDate]);
-                } elseif (count($dates) == 1) {
-                    $startDate = Carbon::createFromFormat('d-m-Y', trim($dates[0]))->startOfDay();
-                    $query->whereDate('job_card_date', $startDate);
-                }
-            }
 
             $filteredRecords = $query->count();
 
@@ -205,6 +159,7 @@ class JobCardEntryController extends Controller
                 $styleName = $jc->style->style_name ?? null;
 
                 $data[] = [
+                    'checkbox' => '<input type="checkbox" class="form-check-input jc-row-checkbox" value="' . $jc->id . '" data-jc-no="' . e($jc->job_card_no) . '">',
                     'DT_RowIndex' => $start + $index + 1,
                     'job_card_no' => $jc->job_card_no . $jcTypeBadge,
                     'plant' => $jc->serviceProvider->name ?? '-',
@@ -231,6 +186,127 @@ class JobCardEntryController extends Controller
         $brands = \App\Models\Brand::active()->orderBy('brand_name', 'asc')->get();
         $seasons = \App\Models\Season::active()->orderBy('name', 'asc')->get();
         return view('job_card_entry/view', compact('brands', 'seasons'));
+    }
+
+    private function buildJobCardIndexQuery(Request $request)
+    {
+        $query = JobCardEntry::where(function ($q) {
+            $q->whereNull('status')->orWhere('status', '!=', 'Closed');
+        });
+
+        $searchVal = $request->input('search');
+        $search = is_array($searchVal) ? ($searchVal['value'] ?? '') : (is_string($searchVal) ? $searchVal : '');
+        if (!empty($search)) {
+            $query->where(function ($q) use ($search) {
+                $q->where('job_card_no', 'like', "%{$search}%")
+                    ->orWhereHas('brand', function ($q2) use ($search) {
+                        $q2->where('brand_name', 'like', "%{$search}%");
+                    })
+                    ->orWhereHas('season', function ($q3) use ($search) {
+                        $q3->where('name', 'like', "%{$search}%");
+                    })
+                    ->orWhereHas('processGroup', function ($q4) use ($search) {
+                        $q4->where('name', 'like', "%{$search}%");
+                    });
+            });
+        }
+
+        if ($request->filled('brand_id')) {
+            $query->where('brand_id', $request->brand_id);
+        }
+        if ($request->filled('season_id')) {
+            $query->where('season_id', $request->season_id);
+        }
+        if ($request->filled('job_card_type')) {
+            $query->where('job_card_type', $request->job_card_type);
+        }
+        $statusFilter = $request->has('status_filter') ? $request->input('status_filter') : $request->input('status');
+        if (!empty($statusFilter)) {
+            if ($statusFilter == 'In Progress' || $statusFilter == 'In_progress') {
+                $query->whereIn('status', ['In_progress', 'In Progress', 'Production In Progress', 'Inprogress']);
+            } elseif ($statusFilter == 'Hold') {
+                $query->whereIn('status', ['Hold', 'Production Hold']);
+            } elseif ($statusFilter == 'Completed') {
+                $query->whereIn('status', ['Completed', 'Production Completed']);
+            } else {
+                $query->where('status', $statusFilter);
+            }
+        }
+
+        if (!empty($request->date_range)) {
+            $dates = explode(' to ', $request->date_range);
+            if (count($dates) == 2) {
+                $startDate = Carbon::createFromFormat('d-m-Y', trim($dates[0]))->startOfDay();
+                $endDate = Carbon::createFromFormat('d-m-Y', trim($dates[1]))->endOfDay();
+                $query->whereBetween('job_card_date', [$startDate, $endDate]);
+            } elseif (count($dates) == 1) {
+                $startDate = Carbon::createFromFormat('d-m-Y', trim($dates[0]))->startOfDay();
+                $query->whereDate('job_card_date', $startDate);
+            }
+        }
+
+        return $query;
+    }
+
+    public function bulkUpdateStatus(Request $request)
+    {
+        $request->validate([
+            'status' => 'required|string|in:Closed',
+            'select_all_matching' => 'nullable|boolean',
+            'jc_ids' => 'nullable|array',
+            'jc_ids.*' => 'integer',
+        ]);
+
+        $newStatus = $request->input('status');
+        $selectAllMatching = filter_var($request->input('select_all_matching', false), FILTER_VALIDATE_BOOLEAN);
+
+        if ($selectAllMatching) {
+            $jobCards = $this->buildJobCardIndexQuery($request)->get();
+        } else {
+            $jcIds = $request->input('jc_ids', []);
+            if (empty($jcIds)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Please select at least one Job Card.'
+                ], 422);
+            }
+            $jobCards = JobCardEntry::whereIn('id', $jcIds)
+                ->where(function ($q) {
+                    $q->whereNull('status')->orWhere('status', '!=', 'Closed');
+                })
+                ->get();
+        }
+
+        if ($jobCards->isEmpty()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'No matching open Job Cards found.'
+            ], 404);
+        }
+
+        $updatedCount = 0;
+        $skippedCount = 0;
+
+        DB::transaction(function () use ($jobCards, $newStatus, &$updatedCount, &$skippedCount) {
+            foreach ($jobCards as $jc) {
+                if ($jc->status === $newStatus) {
+                    $skippedCount++;
+                    continue;
+                }
+                $oldStatus = $jc->status;
+                $jc->status = $newStatus;
+                $jc->save();
+                addLog('update', 'Job Card Entry', 'job_card_entries', $jc->id, ['status' => $oldStatus], ['status' => $newStatus]);
+                $updatedCount++;
+            }
+        });
+
+        return response()->json([
+            'success' => true,
+            'message' => "{$updatedCount} Job Card(s) marked as {$newStatus}." . ($skippedCount > 0 ? " ({$skippedCount} already {$newStatus})" : ''),
+            'updated_count' => $updatedCount,
+            'skipped_count' => $skippedCount,
+        ]);
     }
     public function add(Request $request, $id = null)
     {
