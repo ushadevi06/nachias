@@ -209,8 +209,10 @@
 {{-- Barcode / QR Modal --}}
 @if(!empty($firstArtNo))
 @php
-    $fsQrSvg = QrCode::size(54)->margin(0)->generate($swatch->swatch_no . ' FS-1 ' . $firstArtNo);
-    $hsQrSvg = QrCode::size(54)->margin(0)->generate($swatch->swatch_no . ' HS-1 ' . $firstArtNo);
+    $fsQrSvg = QrCode::size(40)->margin(0)->generate($swatch->swatch_no . ' FS-1 ' . $firstArtNo);
+    $hsQrSvg = QrCode::size(40)->margin(0)->generate($swatch->swatch_no . ' HS-1 ' . $firstArtNo);
+    $fsChunks = array_chunk(range(1, $swatchCount), 4);
+    $hsChunks = array_chunk(range(1, $swatchCount), 4);
 @endphp
 <div class="modal fade" id="barcodeModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered modal-lg">
@@ -221,29 +223,33 @@
             </div>
             <div class="modal-body text-center py-4" style="overflow-x: auto;">
                 <div id="barcodePrintArea" class="d-inline-block text-start">
-                    {{-- Row 1: FS-1 Stickers --}}
-                    <div class="qr-stickers-row mb-3">
-                        @for($s = 1; $s <= $swatchCount; $s++)
-                            <div class="qr-sticker-card">
-                                <div class="qr-art-top">{{ $swatch->swatch_no }}</div>
-                                <div class="qr-sleeve-lbl">FS-1</div>
-                                <div class="qr-code-box">{!! $fsQrSvg !!}</div>
-                                <div class="qr-art-bottom">{{ $firstArtNo }}</div>
-                            </div>
-                        @endfor
-                    </div>
+                    {{-- FS-1 Rows (3 stickers per 100mm x 40mm row) --}}
+                    @foreach($fsChunks as $chunk)
+                        <div class="qr-stickers-row">
+                            @foreach($chunk as $s)
+                                <div class="qr-sticker-card">
+                                    <div class="qr-art-top">{{ $swatch->swatch_no }}</div>
+                                    <div class="qr-sleeve-lbl">FS-1</div>
+                                    <div class="qr-code-box">{!! $fsQrSvg !!}</div>
+                                    <div class="qr-art-bottom">{{ $firstArtNo }}</div>
+                                </div>
+                            @endforeach
+                        </div>
+                    @endforeach
 
-                    {{-- Row 2: HS-1 Stickers --}}
-                    <div class="qr-stickers-row">
-                        @for($s = 1; $s <= $swatchCount; $s++)
-                            <div class="qr-sticker-card">
-                                <div class="qr-art-top">{{ $swatch->swatch_no }}</div>
-                                <div class="qr-sleeve-lbl">HS-1</div>
-                                <div class="qr-code-box">{!! $hsQrSvg !!}</div>
-                                <div class="qr-art-bottom">{{ $firstArtNo }}</div>
-                            </div>
-                        @endfor
-                    </div>
+                    {{-- HS-1 Rows (3 stickers per 100mm x 40mm row) --}}
+                    @foreach($hsChunks as $chunk)
+                        <div class="qr-stickers-row">
+                            @foreach($chunk as $s)
+                                <div class="qr-sticker-card">
+                                    <div class="qr-art-top">{{ $swatch->swatch_no }}</div>
+                                    <div class="qr-sleeve-lbl">HS-1</div>
+                                    <div class="qr-code-box">{!! $hsQrSvg !!}</div>
+                                    <div class="qr-art-bottom">{{ $firstArtNo }}</div>
+                                </div>
+                            @endforeach
+                        </div>
+                    @endforeach
                 </div>
             </div>
             <div class="modal-footer">
@@ -261,18 +267,23 @@
 @section('scripts')
 <style>
     .qr-stickers-row {
+        width: 100mm;
+        height: 20mm;
+        padding: 0 1mm;
         display: flex;
-        gap: 12px;
+        gap: 1.3mm;
         justify-content: flex-start;
         align-items: center;
         flex-wrap: nowrap;
+        margin-bottom: 8px;
+        box-sizing: border-box;
     }
     .qr-sticker-card {
-        width: 24mm;
-        min-height: 28mm;
-        border: 1px solid #d0d5dd;
-        border-radius: 3px;
-        padding: 2mm 1.5mm;
+        width: 23.5mm;
+        height: 20mm;
+        border: 1px dashed #cbd5e1;
+        border-radius: 2px;
+        padding: 1mm;
         background: #ffffff;
         color: #000000;
         text-align: center;
@@ -281,29 +292,28 @@
         align-items: center;
         justify-content: space-between;
         box-sizing: border-box;
+        flex-shrink: 0;
     }
     .qr-art-top {
-        font-size: 7.5pt;
+        font-size: 5.5pt;
         font-weight: 700;
-        line-height: 1.1;
+        line-height: 1.05;
         word-break: break-all;
     }
     .qr-sleeve-lbl {
-        font-size: 7.5pt;
+        font-size: 5.5pt;
         font-weight: 700;
-        line-height: 1.1;
-        margin: 1mm 0;
+        line-height: 1.05;
     }
     .qr-code-box svg {
-        width: 14mm;
-        height: 14mm;
+        width: 10.5mm;
+        height: 10.5mm;
         display: block;
     }
     .qr-art-bottom {
-        font-size: 6.5pt;
+        font-size: 5pt;
         font-weight: 600;
-        line-height: 1.1;
-        margin-top: 1mm;
+        line-height: 1.05;
         word-break: break-all;
     }
 </style>
@@ -316,9 +326,6 @@
 
         $('#printBarcodeBtn').on('click', function () {
             const content = document.getElementById('barcodePrintArea').innerHTML;
-            const count = {{ $swatchCount }};
-            const pageWidth = Math.max(56, count * 26 + 4);
-            const pageHeight = 64;
 
             let existingFrame = document.getElementById('swatchQrPrintFrame');
             if (existingFrame) existingFrame.remove();
@@ -340,28 +347,41 @@
                 <head>
                     <title>Print Swatch QR Stickers</title>
                     <style>
-                        @page { size: ${pageWidth}mm ${pageHeight}mm; margin: 2mm; }
+                        @page { size: 100mm 20mm; margin: 0; }
                         * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
-                        html, body { width: ${pageWidth - 4}mm; margin: 0; padding: 0; font-family: Arial, Helvetica, sans-serif; background: #fff; color: #000; }
-                        .qr-stickers-row { display: flex; gap: 2mm; justify-content: flex-start; align-items: flex-start; flex-wrap: nowrap; margin-bottom: 2mm; }
-                        .qr-stickers-row:last-child { margin-bottom: 0; }
+                        html, body { width: 100mm; margin: 0; padding: 0; font-family: Arial, Helvetica, sans-serif; background: #fff; color: #000; }
+                        .qr-stickers-row {
+                            width: 100mm;
+                            height: 20mm;
+                            padding: 0 1mm;
+                            display: flex;
+                            gap: 1.3mm;
+                            justify-content: flex-start;
+                            align-items: center;
+                            flex-wrap: nowrap;
+                            page-break-after: always;
+                            break-after: page;
+                        }
+                        .qr-stickers-row:last-child {
+                            page-break-after: auto;
+                            break-after: auto;
+                        }
                         .qr-sticker-card {
-                            width: 24mm;
-                            min-height: 28mm;
-                            border: 0.3mm solid #999;
-                            border-radius: 1mm;
-                            padding: 1.5mm 1mm;
+                            width: 23.5mm;
+                            height: 20mm;
+                            padding: 1mm;
                             background: #fff;
                             text-align: center;
                             display: flex;
                             flex-direction: column;
                             align-items: center;
                             justify-content: space-between;
+                            flex-shrink: 0;
                         }
-                        .qr-art-top { font-size: 7pt; font-weight: 700; line-height: 1.1; word-break: break-all; }
-                        .qr-sleeve-lbl { font-size: 7pt; font-weight: 700; line-height: 1.1; margin: 0.8mm 0; }
-                        .qr-code-box svg { width: 13mm; height: 13mm; display: block; }
-                        .qr-art-bottom { font-size: 6pt; font-weight: 600; line-height: 1.1; margin-top: 0.8mm; word-break: break-all; }
+                        .qr-art-top { font-size: 5.5pt; font-weight: 700; line-height: 1.05; word-break: break-all; }
+                        .qr-sleeve-lbl { font-size: 5.5pt; font-weight: 700; line-height: 1.05; }
+                        .qr-code-box svg { width: 10.5mm; height: 10.5mm; display: block; }
+                        .qr-art-bottom { font-size: 5pt; font-weight: 600; line-height: 1.05; word-break: break-all; }
                     </style>
                 </head>
                 <body>${content}</body>
