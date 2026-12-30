@@ -14,7 +14,7 @@
                 <h4>Swatch Details ({{ $swatch->swatch_no }})</h4>
                 <div class="d-flex gap-2 flex-wrap">
                     @if(!empty($firstArtNo))
-                    <button type="button" class="btn btn-primary" id="generateBarcodeBtn" data-art-no="{{ $firstArtNo }}" data-swatch-no="{{ $swatch->swatch_no }}">
+                    <button type="button" class="btn btn-primary" id="generateBarcodeBtn" data-bs-toggle="modal" data-bs-target="#barcodeModal" data-art-no="{{ $firstArtNo }}" data-swatch-no="{{ $swatch->swatch_no }}">
                         <i class="ri ri-barcode-line me-1"></i> Generate Barcode
                     </button>
                     @endif
@@ -329,18 +329,13 @@
 </style>
 <script>
     $(function () {
-        $('#generateBarcodeBtn').on('click', function () {
-            const modal = new bootstrap.Modal(document.getElementById('barcodeModal'));
-            modal.show();
-        });
-
         $('#printBarcodeBtn').on('click', function () {
-            const content = document.getElementById('barcodePrintArea').innerHTML;
+            var content = document.getElementById('barcodePrintArea').innerHTML;
 
-            let existingFrame = document.getElementById('swatchQrPrintFrame');
+            var existingFrame = document.getElementById('swatchQrPrintFrame');
             if (existingFrame) existingFrame.remove();
 
-            const iframe = document.createElement('iframe');
+            var iframe = document.createElement('iframe');
             iframe.id = 'swatchQrPrintFrame';
             iframe.style.position = 'fixed';
             iframe.style.right = '0';
@@ -350,56 +345,30 @@
             iframe.style.border = '0';
             document.body.appendChild(iframe);
 
-            const doc = iframe.contentWindow.document;
+            var css = ''
+                + '@page { size: 100mm 20mm; margin: 0; }'
+                + '* { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }'
+                + 'html, body { width: 100mm; margin: 0; padding: 0; font-family: Arial, Helvetica, sans-serif; background: #fff; color: #000; }'
+                + '.qr-stickers-row { width: 100mm; height: 20mm; padding: 0 1mm; display: flex; gap: 1.3mm; justify-content: flex-start; align-items: center; flex-wrap: nowrap; page-break-after: always; break-after: page; }'
+                + '.qr-stickers-row:last-child { page-break-after: auto; break-after: auto; }'
+                + '.qr-sticker-card { width: 23.5mm; height: 20mm; padding: 1mm; background: #fff; text-align: center; display: flex; flex-direction: column; align-items: center; justify-content: space-between; flex-shrink: 0; }'
+                + '.qr-art-top { font-size: 5.5pt; font-weight: 700; line-height: 1.05; word-break: break-all; }'
+                + '.qr-sleeve-lbl { font-size: 5.5pt; font-weight: 700; line-height: 1.05; }'
+                + '.qr-code-box svg { width: 10.5mm; height: 10.5mm; display: block; }'
+                + '.qr-art-bottom { font-size: 5pt; font-weight: 600; line-height: 1.05; word-break: break-all; }';
+
+            var htmlDoc = '<!DOCTYPE html><html><head><title>Print Swatch QR Stickers</title><style>'
+                + css
+                + '</' + 'style></' + 'head><body>'
+                + content
+                + '</' + 'body></' + 'html>';
+
+            var doc = iframe.contentWindow.document;
             doc.open();
-            doc.write(`
-                <html>
-                <head>
-                    <title>Print Swatch QR Stickers</title>
-                    <style>
-                        @page { size: 100mm 20mm; margin: 0; }
-                        * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
-                        html, body { width: 100mm; margin: 0; padding: 0; font-family: Arial, Helvetica, sans-serif; background: #fff; color: #000; }
-                        .qr-stickers-row {
-                            width: 100mm;
-                            height: 20mm;
-                            padding: 0 1mm;
-                            display: flex;
-                            gap: 1.3mm;
-                            justify-content: flex-start;
-                            align-items: center;
-                            flex-wrap: nowrap;
-                            page-break-after: always;
-                            break-after: page;
-                        }
-                        .qr-stickers-row:last-child {
-                            page-break-after: auto;
-                            break-after: auto;
-                        }
-                        .qr-sticker-card {
-                            width: 23.5mm;
-                            height: 20mm;
-                            padding: 1mm;
-                            background: #fff;
-                            text-align: center;
-                            display: flex;
-                            flex-direction: column;
-                            align-items: center;
-                            justify-content: space-between;
-                            flex-shrink: 0;
-                        }
-                        .qr-art-top { font-size: 5.5pt; font-weight: 700; line-height: 1.05; word-break: break-all; }
-                        .qr-sleeve-lbl { font-size: 5.5pt; font-weight: 700; line-height: 1.05; }
-                        .qr-code-box svg { width: 10.5mm; height: 10.5mm; display: block; }
-                        .qr-art-bottom { font-size: 5pt; font-weight: 600; line-height: 1.05; word-break: break-all; }
-                    </style>
-                </head>
-                <body>${content}</body>
-                </html>
-            `);
+            doc.write(htmlDoc);
             doc.close();
 
-            setTimeout(() => {
+            setTimeout(function () {
                 iframe.contentWindow.focus();
                 iframe.contentWindow.print();
             }, 200);
