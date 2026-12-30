@@ -59,9 +59,7 @@ class JobCardEntryController extends Controller
             return unauthorizedRedirect();
         }
         if ($request->ajax()) {
-            $totalRecords = JobCardEntry::where(function ($q) {
-                $q->whereNull('status')->orWhere('status', '!=', 'Closed');
-            })->count();
+            $totalRecords = JobCardEntry::count();
 
             $query = $this->buildJobCardIndexQuery($request)
                 ->with([
@@ -92,17 +90,23 @@ class JobCardEntryController extends Controller
             $data = [];
             foreach ($jobCards as $index => $jc) {
                 $rawStatus = strtolower($jc->status ?? '');
+                $isClosed = ($rawStatus === 'closed');
 
-                $isFullyFg = $jc->isFullyConvertedToFg();
-                if ($isFullyFg && !str_contains($rawStatus, 'complet')) {
-                    \App\Models\JobCardEntry::where('id', $jc->id)->update(['status' => 'Completed']);
-                    $rawStatus = 'completed';
-                } elseif (!$isFullyFg && str_contains($rawStatus, 'complet')) {
-                    \App\Models\JobCardEntry::where('id', $jc->id)->update(['status' => 'Inprogress']);
-                    $rawStatus = 'inprogress';
+                if (!$isClosed) {
+                    $isFullyFg = $jc->isFullyConvertedToFg();
+                    if ($isFullyFg && !str_contains($rawStatus, 'complet')) {
+                        \App\Models\JobCardEntry::where('id', $jc->id)->update(['status' => 'Completed']);
+                        $rawStatus = 'completed';
+                    } elseif (!$isFullyFg && str_contains($rawStatus, 'complet')) {
+                        \App\Models\JobCardEntry::where('id', $jc->id)->update(['status' => 'Inprogress']);
+                        $rawStatus = 'inprogress';
+                    }
                 }
 
-                if (str_contains($rawStatus, 'hold')) {
+                if ($isClosed) {
+                    $displayStatus = 'Closed';
+                    $statusClass = 'bg-label-secondary';
+                } elseif (str_contains($rawStatus, 'hold')) {
                     $displayStatus = 'Hold';
                     $statusClass = 'bg-label-danger';
                 } elseif (str_contains($rawStatus, 'complet')) {
@@ -115,7 +119,7 @@ class JobCardEntryController extends Controller
                 
                 $status = '<span class="badge ' . $statusClass . '">' . $displayStatus . '</span>';
                 $action = '<div class="d-inline-block text-nowrap">';
-                if (auth()->id() == 1 || auth()->user()->can('edit job-card')) {
+                if (!$isClosed && (auth()->id() == 1 || auth()->user()->can('edit job-card'))) {
                     $action .= '<a href="' . url('job_card_entries/add/' . $jc->id) . '" class="btn btn-edit"><i class="icon-base ri ri-edit-box-line"></i></a>';
                 }
 
@@ -125,11 +129,11 @@ class JobCardEntryController extends Controller
                 if (auth()->id() == 1 || auth()->user()->can('view_details job-card')) {
                     $action .= '<a href="' . url('job_card_entries/view/' . $jc->id) . '" class="dropdown-item"><i class="icon-base ri ri-eye-line me-2"></i>View</a>';
                 }
-                if (auth()->id() == 1 || auth()->user()->can('issue-item job-card')) {
+                if (!$isClosed && (auth()->id() == 1 || auth()->user()->can('issue-item job-card'))) {
                     $action .= '<a href="' . url('job_card_entries/view-item/' . $jc->id) . '" class="dropdown-item"><i class="icon-base ri ri-list-check-2 me-2"></i>Issue Item</a>';
                 }
                 $isCanvas = (isset($jc->brand) && stripos($jc->brand->brand_name ?? '', 'CANVAS') !== false);
-                if ((auth()->id() == 1 || auth()->user()->can('issue-item job-card') || auth()->user()->can('edit job-card')) && !$isCanvas) {
+                if (!$isClosed && (auth()->id() == 1 || auth()->user()->can('issue-item job-card') || auth()->user()->can('edit job-card')) && !$isCanvas) {
                     if ($displayStatus !== 'Completed') {
                         $addBadge = ($jc->additional_qty > 0) ? ' <span class="badge bg-warning text-dark rounded-pill ms-auto" style="font-size: 10px;">+' . $jc->additional_qty . '</span>' : '';
                         $action .= '<a href="' . url('job_card_entries/additional-qty/' . $jc->id) . '" class="dropdown-item d-flex align-items-center justify-content-between"><span class="d-flex align-items-center"><i class="icon-base ri ri-add-circle-line me-2"></i>Additional Qty</span>' . $addBadge . '</a>';
@@ -158,8 +162,12 @@ class JobCardEntryController extends Controller
 
                 $styleName = $jc->style->style_name ?? null;
 
+                $checkboxHtml = $isClosed
+                    ? '<input type="checkbox" class="form-check-input" disabled title="Closed">'
+                    : '<input type="checkbox" class="form-check-input jc-row-checkbox" value="' . $jc->id . '" data-jc-no="' . e($jc->job_card_no) . '">';
+
                 $data[] = [
-                    'checkbox' => '<input type="checkbox" class="form-check-input jc-row-checkbox" value="' . $jc->id . '" data-jc-no="' . e($jc->job_card_no) . '">',
+                    'checkbox' => $checkboxHtml,
                     'DT_RowIndex' => $start + $index + 1,
                     'job_card_no' => $jc->job_card_no . $jcTypeBadge,
                     'plant' => $jc->serviceProvider->name ?? '-',
@@ -190,9 +198,7 @@ class JobCardEntryController extends Controller
 
     private function buildJobCardIndexQuery(Request $request)
     {
-        $query = JobCardEntry::where(function ($q) {
-            $q->whereNull('status')->orWhere('status', '!=', 'Closed');
-        });
+        $query = JobCardEntry::query();
 
         $searchVal = $request->input('search');
         $search = is_array($searchVal) ? ($searchVal['value'] ?? '') : (is_string($searchVal) ? $searchVal : '');
@@ -5499,6 +5505,9 @@ class JobCardEntryController extends Controller
             $jobCard = $currentIssueItem->jobCard;
         } else {
             $jobCard = JobCardEntry::findOrFail($id);
+        if (strtolower($jobCard->status ?? '') === 'closed') {
+            return redirect('job_card_entries')->with('danger', 'Closed Job Card cannot be deleted.');
+        }
             $currentIssueItem = $jobCard->issueItems->first();
         }
 
@@ -6066,6 +6075,9 @@ class JobCardEntryController extends Controller
         }
 
         $jobCard = JobCardEntry::findOrFail($id);
+        if (strtolower($jobCard->status ?? '') === 'closed') {
+            return redirect('job_card_entries')->with('danger', 'Closed Job Card cannot be deleted.');
+        }
 
         DB::beginTransaction();
         try {

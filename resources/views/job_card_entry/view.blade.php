@@ -67,6 +67,7 @@
                                         <option value="Hold">Hold</option>
                                         <option value="In Progress">In Progress</option>
                                         <option value="Completed">Completed</option>
+                                        <option value="Closed">Closed</option>
                                     </select>
                                 </div>
                                 <div class="col-md-3">
@@ -265,7 +266,7 @@
 
                 Swal.fire({
                     title: 'Close Selected Job Cards?',
-                    text: `Are you sure you want to mark ${count} Job Card(s) as Closed? Closed Job Cards will no longer appear in this table.`,
+                    text: `Are you sure you want to mark ${count} Job Card(s) as Closed? Closed Job Cards will become view-only and cannot be edited or deleted.`,
                     icon: 'warning',
                     showCancelButton: true,
                     confirmButtonColor: '#d33',
