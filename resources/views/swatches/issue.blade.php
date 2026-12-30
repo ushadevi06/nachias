@@ -41,17 +41,12 @@
                                 <div class="form-floating form-floating-outline">
                                     <select id="sales_person" name="sales_person" class="select2 form-select @error('sales_person') is-invalid @enderror" required data-placeholder="Select Sales Executive">
                                         <option value="">Select Sales Executive</option>
-                                        @if(isset($users))
-                                            @foreach($users as $user)
-                                                <option value="{{ $user->id }}" {{ (old('sales_person', $swatch->received_by ?? '')) == $user->id ? 'selected' : '' }}>
-                                                    {{ $user->name }}{{ !empty($user->emp_id) ? ' (' . $user->emp_id . ')' : '' }}
+                                        @if(isset($salesAgents))
+                                            @foreach($salesAgents as $agent)
+                                                <option value="{{ $agent->id }}" {{ (old('sales_person', $swatch->received_by ?? '')) == $agent->id ? 'selected' : '' }}>
+                                                    {{ $agent->name }}{{ !empty($agent->code) ? ' (' . $agent->code . ')' : '' }}
                                                 </option>
                                             @endforeach
-                                        @else
-                                            <option value="1">Sivaraman</option>
-                                            <option value="2">Ramesh</option>
-                                            <option value="3">Karthik</option>
-                                            <option value="4">Senthil</option>
                                         @endif
                                     </select>
                                     <label for="sales_person">Sales Executive <span class="text-danger">*</span></label>
@@ -183,6 +178,21 @@
                                         <i class="ri ri-eraser-line me-1"></i> Clear Pad
                                     </button>
                                 </div>
+                                @if(isset($swatch) && !empty($swatch->signature_file))
+                                    <div class="mt-3 p-2 border rounded bg-white d-flex align-items-center justify-content-between">
+                                        <div>
+                                            <span class="small fw-semibold text-success d-block"><i class="ri ri-check-double-line me-1"></i> Saved Signature</span>
+                                            <a href="{{ asset('storage/' . $swatch->signature_file) }}" target="_blank" class="small text-primary">View Full</a>
+                                        </div>
+                                        @if(\Illuminate\Support\Str::endsWith(strtolower($swatch->signature_file), '.pdf'))
+                                            <a href="{{ asset('storage/' . $swatch->signature_file) }}" target="_blank" class="btn btn-sm btn-outline-primary">
+                                                <i class="ri ri-file-pdf-line me-1"></i> Open PDF
+                                            </a>
+                                        @else
+                                            <img src="{{ asset('storage/' . $swatch->signature_file) }}" alt="Saved Signature" style="max-height: 55px; border: 1px solid #e4e1ee; border-radius: 4px; background: #fff;">
+                                        @endif
+                                    </div>
+                                @endif
                             </div>
 
                             {{-- Signature File Upload --}}
@@ -198,6 +208,19 @@
                                     <small class="text-muted mt-2 d-block">
                                         <i class="ri ri-information-line"></i> Upload a scanned copy or photo of the signed physical handover slip (.jpg, .png, .pdf up to 5MB).
                                     </small>
+                                    <div id="uploadedFilePreview" class="mt-2 d-none p-2 border rounded bg-white align-items-center justify-content-between gap-2">
+                                        <div class="d-flex align-items-center gap-2 overflow-hidden">
+                                            <img id="uploadedFileThumb" src="" alt="Preview" class="d-none" style="max-height: 48px; border-radius: 4px; border: 1px solid #e4e1ee;">
+                                            <i id="uploadedFilePdfIcon" class="ri ri-file-pdf-2-line text-danger fs-3 d-none"></i>
+                                            <div class="text-truncate">
+                                                <div id="uploadedFileName" class="small fw-semibold text-truncate"></div>
+                                                <div id="uploadedFileSize" class="text-muted" style="font-size: 11px;"></div>
+                                            </div>
+                                        </div>
+                                        <button type="button" class="btn btn-sm btn-outline-danger flex-shrink-0" onclick="clearUploadedFile()" title="Remove File">
+                                            <i class="ri ri-close-line"></i>
+                                        </button>
+                                    </div>
                                 </div>
                             </div>
                         </div>
@@ -289,6 +312,9 @@
 
             function endDraw() {
                 isDrawing = false;
+                if (canvas && hasDrawn) {
+                    $('#signature_data').val(canvas.toDataURL('image/png'));
+                }
             }
 
             canvas.addEventListener('mousedown', startDraw);
@@ -308,6 +334,37 @@
                 $('#signature_data').val('');
             }
         };
+
+        window.clearUploadedFile = function () {
+            $('#signature_file').val('');
+            $('#uploadedFilePreview').removeClass('d-flex').addClass('d-none');
+            $('#uploadedFileThumb').addClass('d-none').attr('src', '');
+            $('#uploadedFilePdfIcon').addClass('d-none');
+        };
+
+        $('#signature_file').on('change', function () {
+            const file = this.files && this.files[0];
+            if (!file) {
+                clearUploadedFile();
+                return;
+            }
+            const sizeKB = (file.size / 1024).toFixed(1) + ' KB';
+            $('#uploadedFileName').text(file.name);
+            $('#uploadedFileSize').text(sizeKB);
+
+            if (file.type && file.type.startsWith('image/')) {
+                const reader = new FileReader();
+                reader.onload = function (ev) {
+                    $('#uploadedFileThumb').attr('src', ev.target.result).removeClass('d-none');
+                    $('#uploadedFilePdfIcon').addClass('d-none');
+                };
+                reader.readAsDataURL(file);
+            } else {
+                $('#uploadedFileThumb').addClass('d-none').attr('src', '');
+                $('#uploadedFilePdfIcon').removeClass('d-none');
+            }
+            $('#uploadedFilePreview').removeClass('d-none').addClass('d-flex');
+        });
 
         // Form Submit: capture canvas dataURL if drawn
         $('#issueSwatchForm').on('submit', function (e) {

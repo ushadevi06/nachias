@@ -44,7 +44,7 @@ class Swatch extends Model
 
     public function season()
     {
-        return $this->belongsTo(SwatchSeason::class, 'season_code', 'season_code');
+        return $this->belongsTo(Season::class, 'season_code', 'season_code');
     }
 
     public function issuer()
@@ -54,6 +54,6 @@ class Swatch extends Model
 
     public function receiver()
     {
-        return $this->belongsTo(User::class, 'received_by');
+        return $this->belongsTo(SalesAgent::class, 'received_by');
     }
 }

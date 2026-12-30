@@ -23,6 +23,7 @@
                                 <tr>
                                     <th>#</th>
                                     <th>Season Name</th>
+                                    <th>Swatch Name</th>
                                     <th>Season Code</th>
                                     <th>Status</th>
                                     <th>Actions</th>
@@ -53,6 +54,7 @@
             columns: [
                 { data: 'DT_RowIndex' },
                 { data: 'name' },
+                { data: 'swatch_name' },
                 { data: 'season_code' },
                 {
                     data: 'status',

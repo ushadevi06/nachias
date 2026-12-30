@@ -25,6 +25,7 @@ class SwatchItem extends Model
         'fabric_stock',
         'fabric_consumption',
         'est_shirts',
+        'variant_qtys',
         'files',
         'status',
     ];
@@ -33,6 +34,7 @@ class SwatchItem extends Model
         'mrp' => 'decimal:2',
         'fabric_stock' => 'decimal:2',
         'fabric_consumption' => 'decimal:3',
+        'variant_qtys' => 'array',
         'files' => 'array',
     ];
 

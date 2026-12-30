@@ -5,11 +5,12 @@ namespace App\Http\Controllers;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
-use App\Models\SwatchSeason;
+use App\Models\Season;
 use App\Models\Brand;
 use App\Models\Style;
 use App\Models\SizeRatio;
 use App\Models\User;
+use App\Models\SalesAgent;
 use App\Models\ItemPrice;
 use App\Models\RawMaterial;
 use App\Models\Swatch;
@@ -66,7 +67,7 @@ class SwatchController extends Controller
                 $action .= '<a href="' . url('swatches/add/' . $swatch->id) . '" class="btn btn-edit me-1" title="Edit"><i class="icon-base ri ri-edit-box-line"></i></a>';
                 $action .= '<button class="btn dropdown-toggle hide-arrow p-0" data-bs-toggle="dropdown"><i class="icon-base ri ri-more-2-fill"></i></button>';
                 $action .= '<div class="dropdown-menu dropdown-menu-end m-0">';
-                $action .= '<a href="' . url('swatches/add/' . $swatch->id) . '" class="dropdown-item"><i class="icon-base ri ri-eye-line me-2"></i>View</a>';
+                $action .= '<a href="' . url('swatches/view/' . $swatch->id) . '" class="dropdown-item"><i class="icon-base ri ri-eye-line me-2"></i>View</a>';
                 $action .= '<a href="' . url('swatches/issue/' . $swatch->id) . '" class="dropdown-item"><i class="icon-base ri ri-list-check-2 me-2"></i>Issue Item</a>';
                 $action .= '<a href="' . url('swatches/return/' . $swatch->id) . '" class="dropdown-item"><i class="icon-base ri ri-arrow-go-back-line me-2"></i>Return Swatch</a>';
                 $action .= '<div class="dropdown-divider"></div>';
@@ -88,7 +89,11 @@ class SwatchController extends Controller
             return response()->json(['data' => $data]);
         }
 
-        $seasons = SwatchSeason::where('status', 'Active')->orderBy('season_code', 'asc')->get();
+        $seasons = Season::where('status', 'Active')
+            ->whereNotNull('swatch_name')
+            ->where('swatch_name', '!=', '')
+            ->orderBy('swatch_name', 'asc')
+            ->get();
         $brands = Brand::active()->finishedGoods()->orderBy('brand_name', 'asc')->get();
         if ($brands->isEmpty()) {
             $brands = Brand::active()->orderBy('brand_name', 'asc')->get();
@@ -118,7 +123,7 @@ class SwatchController extends Controller
     {
         if ($request->isMethod('post')) {
             $rules = [
-                'season_code' => ['required', 'string', 'max:50', 'exists:swatch_seasons,season_code'],
+                'season_code' => ['required', 'string', 'max:50', 'exists:seasons,season_code'],
                 'brand_id'    => ['required', 'exists:brands,id'],
                 'issued_by'   => ['required', 'exists:users,id'],
                 'received_by' => ['nullable', 'exists:users,id'],
@@ -223,6 +228,15 @@ class SwatchController extends Controller
                         if ($stock !== null && $cons !== null && $stock > 0 && $cons > 0 && $cons > $stock) {
                             $validator->errors()->add("items.{$index}.fabric_consumption", 'Consumption cannot exceed fabric stock.');
                         }
+
+                        // Check variant_qtys sum does not exceed Est. Shirt Qty
+                        if ($stock !== null && $cons !== null && $stock > 0 && $cons > 0 && !empty($item['variant_qtys']) && is_array($item['variant_qtys'])) {
+                            $estQty = floor($stock / $cons);
+                            $variantSum = array_sum(array_map('intval', $item['variant_qtys']));
+                            if ($variantSum > $estQty) {
+                                $validator->errors()->add("items.{$index}.fabric_stock", "Size & Sleeve breakdown total ({$variantSum} pcs) cannot exceed Est. Shirt Qty ({$estQty} pcs).");
+                            }
+                        }
                     }
                 }
             });
@@ -286,6 +300,7 @@ class SwatchController extends Controller
                     'fabric_stock'        => $stock,
                     'fabric_consumption'  => $cons,
                     'est_shirts'          => $est,
+                    'variant_qtys'        => $itemData['variant_qtys'] ?? null,
                     'files'               => $uploadedFiles,
                     'status'              => $swatch->status,
                 ]);
@@ -295,7 +310,11 @@ class SwatchController extends Controller
         }
 
         $swatch = $id ? Swatch::with('items')->find($id) : null;
-        $seasons = SwatchSeason::where('status', 'Active')->orderBy('season_code', 'asc')->get();
+        $seasons = Season::where('status', 'Active')
+            ->whereNotNull('swatch_name')
+            ->where('swatch_name', '!=', '')
+            ->orderBy('swatch_name', 'asc')
+            ->get();
         $brands = Brand::active()->finishedGoods()->orderBy('brand_name', 'asc')->get();
         if ($brands->isEmpty()) {
             $brands = Brand::active()->orderBy('brand_name', 'asc')->get();
@@ -377,7 +396,8 @@ class SwatchController extends Controller
      */
     public function show($id)
     {
-        return redirect('swatches/add/' . $id);
+        $swatch = Swatch::with(['brand', 'season', 'issuer', 'receiver', 'items.style', 'items.sizeRatio'])->findOrFail($id);
+        return view('swatches.view_details', compact('swatch'));
     }
 
     /**
@@ -386,11 +406,11 @@ class SwatchController extends Controller
     public function issue(Request $request, $id = null)
     {
         $swatch = $id ? Swatch::with(['items.style', 'receiver', 'issuer', 'brand'])->find($id) : null;
-        $users = User::where('status', 'Active')->orderBy('name', 'asc')->get();
+        $salesAgents = SalesAgent::active()->orderBy('name', 'asc')->get();
 
         if ($request->isMethod('post')) {
             $request->validate([
-                'sales_person'        => 'required|exists:users,id',
+                'sales_person'        => 'required|exists:sales_agents,id',
                 'issue_date'          => 'required',
                 'return_expected_by'  => 'nullable',
                 'item_ids'            => 'required|array|min:1',
@@ -449,7 +469,7 @@ class SwatchController extends Controller
             return redirect('swatches')->with('success', 'Swatch items issued to sales executive successfully!');
         }
 
-        return view('swatches.issue', compact('swatch', 'users'));
+        return view('swatches.issue', compact('swatch', 'salesAgents'));
     }
 
     /**
@@ -461,11 +481,57 @@ class SwatchController extends Controller
     }
 
     /**
-     * Return Swatch & FG Clearance Check
+     * Return Swatch & Acknowledgement
      */
-    public function returnSwatch($id = null)
+    public function returnSwatch(Request $request, $id = null)
     {
-        return view('swatches.return');
+        $swatch = $id ? Swatch::with(['items.style', 'receiver', 'issuer', 'brand'])->find($id) : null;
+        $salesAgents = SalesAgent::active()->orderBy('name', 'asc')->get();
+
+        if ($request->isMethod('post')) {
+            $request->validate([
+                'return_date' => 'required',
+                'condition'   => 'required|in:Good,Damaged,Faded',
+                'item_ids'    => 'required|array|min:1',
+            ], [
+                'return_date.required' => 'Please select Return Date.',
+                'item_ids.required'    => 'Please select at least one swatch item to return.',
+                'item_ids.min'         => 'Please select at least one swatch item to return.',
+            ]);
+
+            if ($swatch) {
+                $existingMeta = json_decode($swatch->remarks ?? '{}', true);
+                if (!is_array($existingMeta)) {
+                    $existingMeta = [];
+                }
+
+                $existingMeta['return'] = [
+                    'return_date'      => date('Y-m-d', strtotime($request->return_date)),
+                    'condition'        => $request->condition,
+                    'surrendered_by'   => $request->sales_person ?? $swatch->received_by,
+                    'received_by_user' => auth()->id() ?? 1,
+                    'returned_pcs'     => $request->return_pcs ?? [],
+                    'returned_at'      => now()->toDateTimeString(),
+                ];
+
+                $swatch->remarks = json_encode($existingMeta);
+                if ($request->filled('sales_person') && empty($swatch->received_by)) {
+                    $swatch->received_by = $request->sales_person;
+                }
+
+                if (!empty($request->item_ids)) {
+                    $swatch->items()->whereIn('id', $request->item_ids)->update(['status' => 'Returned']);
+                }
+
+                $remainingUnreturned = $swatch->items()->where('status', '!=', 'Returned')->count();
+                $swatch->status = $remainingUnreturned === 0 ? 'Returned' : 'Partially Returned';
+                $swatch->save();
+            }
+
+            return redirect('swatches')->with('success', 'Swatch return recorded successfully!');
+        }
+
+        return view('swatches.return', compact('swatch', 'salesAgents'));
     }
 
     /**

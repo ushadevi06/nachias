@@ -19,14 +19,14 @@
                         </div>
                         <div class="row g-4">
                             {{-- Season Code --}}
-                            <div class="col-md-6 col-xl-3">
+                            <div class="col-md-4 col-xl-4">
                                 <div class="form-floating form-floating-outline">
                                     <select id="season_code" name="season_code" class="select2 form-select @error('season_code') is-invalid @enderror" data-placeholder="Select Season">
                                         <option value="">Select Season</option>
                                         @if(isset($seasons))
                                             @foreach($seasons as $season)
                                                 <option value="{{ $season->season_code }}" {{ (old('season_code', $swatch->season_code ?? '')) == $season->season_code ? 'selected' : '' }}>
-                                                    {{ $season->season_code }}{{ !empty($season->name) ? ' – ' . $season->name : '' }}
+                                                    {{ $season->swatch_name }}{{ !empty($season->season_code) ? ' - ' . $season->season_code : '' }}{{ !empty($season->name) ? ' (' . $season->name . ')' : '' }}
                                                 </option>
                                             @endforeach
                                         @endif
@@ -39,7 +39,7 @@
                             </div>
 
                             {{-- Brand --}}
-                            <div class="col-md-6 col-xl-3">
+                            <div class="col-md-4 col-xl-4">
                                 <div class="form-floating form-floating-outline">
                                     <select id="brand_id" name="brand_id" class="select2 form-select @error('brand_id') is-invalid @enderror" data-placeholder="Select Brand">
                                         <option value="">Select Brand</option>
@@ -64,30 +64,30 @@
                                 @enderror
                             </div>
 
-                            {{-- Issued By --}}
-                            <div class="col-md-6 col-xl-3">
+                            {{-- Issued By (Readonly) --}}
+                            @php
+                                $selectedIssuerId = old('issued_by', $swatch->issued_by ?? auth()->id());
+                                $issuerLabel = auth()->user()->name ?? 'Admin User';
+                                if (isset($users)) {
+                                    $matchedIssuer = $users->firstWhere('id', $selectedIssuerId);
+                                    if ($matchedIssuer) {
+                                        $issuerLabel = $matchedIssuer->name . (!empty($matchedIssuer->emp_id) ? ' (' . $matchedIssuer->emp_id . ')' : '');
+                                    }
+                                }
+                            @endphp
+                            <div class="col-md-4 col-xl-4">
                                 <div class="form-floating form-floating-outline">
-                                    <select id="issued_by" name="issued_by" class="select2 form-select @error('issued_by') is-invalid @enderror" data-placeholder="Select Issuer">
-                                        <option value="">Select Issuer</option>
-                                        @if(isset($users))
-                                            @foreach($users as $user)
-                                                <option value="{{ $user->id }}" {{ (old('issued_by', $swatch->issued_by ?? auth()->id())) == $user->id ? 'selected' : '' }}>
-                                                    {{ $user->name }}{{ !empty($user->emp_id) ? ' (' . $user->emp_id . ')' : '' }}
-                                                </option>
-                                            @endforeach
-                                        @else
-                                            <option value="{{ auth()->id() ?? 1 }}" selected>{{ auth()->user()->name ?? 'Admin User' }}</option>
-                                        @endif
-                                    </select>
-                                    <label for="issued_by">Issued By <span class="text-danger">*</span></label>
+                                    <input type="hidden" name="issued_by" id="issued_by" value="{{ $selectedIssuerId }}">
+                                    <input type="text" class="form-control @error('issued_by') is-invalid @enderror" id="issued_by_display" value="{{ $issuerLabel }}" readonly style="background-color: #f8f9fa;">
+                                    <label for="issued_by_display">Issued By <span class="text-danger">*</span></label>
                                 </div>
                                 @error('issued_by')
                                     <div class="text-danger small mt-0">{{ $message }}</div>
                                 @enderror
                             </div>
 
-                            {{-- Assigned Sales Executive (Optional) --}}
-                            <div class="col-md-6 col-xl-3">
+                            {{-- Assigned Sales Executive (Hidden) --}}
+                            <div class="col-md-6 col-xl-3 d-none">
                                 <div class="form-floating form-floating-outline">
                                     <select id="received_by" name="received_by" class="select2 form-select @error('received_by') is-invalid @enderror" data-placeholder="Select Sales Executive">
                                         <option value="">Select Sales Executive</option>
@@ -157,14 +157,14 @@
                                         <th style="min-width: 130px;">No. of Sample Shirt *</th>
                                         <th style="min-width: 150px;">Fabric Stocks (Mtrs)</th>
                                         <th style="min-width: 150px;">Consumption / Shirt (Mtrs)</th>
-                                        <th style="min-width: 150px;">Est. Shirt Qty (Auto)</th>
+                                        <th class="est-shirts-th" style="min-width: 150px;">Est. Shirt Qty (Auto)</th>
                                         <th style="min-width: 240px;">File Upload</th>
                                         <th style="min-width: 60px;">Action</th>
                                     </tr>
                                 </thead>
-                                <tbody>
+                                <tbody id="swatch-items-tbody">
                                     @foreach($renderItems as $index => $item)
-                                        <tr class="item-row" data-index="{{ $index }}">
+                                        <tr class="item-row" data-index="{{ $index }}" data-initial-variants='@json($item['variant_qtys'] ?? [])'>
                                             {{-- Art No --}}
                                             <td>
                                                 <input type="text" class="form-control art_no @error('items.' . $index . '.art_no') is-invalid @enderror" name="items[{{ $index }}][art_no]" value="{{ $item['art_no'] ?? '' }}" placeholder="Enter Art No" autocomplete="off">
@@ -209,7 +209,7 @@
                                                     <option value="">Select Sizes</option>
                                                     @if(isset($sizeRatios))
                                                         @foreach($sizeRatios as $ratio)
-                                                            <option value="{{ $ratio->id }}" {{ ($item['size_ratio_id'] ?? '') == $ratio->id ? 'selected' : '' }}>
+                                                            <option value="{{ $ratio->id }}" data-sizes="{{ $ratio->size }}" {{ ($item['size_ratio_id'] ?? '') == $ratio->id ? 'selected' : '' }}>
                                                                 {{ $ratio->size }}{{ !empty($ratio->ratio) ? ' (' . $ratio->ratio . ')' : '' }}
                                                             </option>
                                                         @endforeach
@@ -302,7 +302,7 @@
                                             {{-- Action --}}
                                             <td>
                                                 @if($loop->first)
-                                                    <button type="button" class="btn btn-primary add_item" title="Add Row">
+                                                    <button type="button" class="btn btn-primary add_item" title="Add Row (Ctrl+A)">
                                                         <i class="ri ri-add-line"></i>
                                                     </button>
                                                 @else
@@ -350,28 +350,279 @@
         // Initialize Select2 on document ready
         initSelect2(document);
 
+        // Initialize saved variant quantities per row
+        $('#swatch-items-tbody > tr.item-row').each(function () {
+            let initial = $(this).attr('data-initial-variants');
+            try {
+                let parsed = initial ? JSON.parse(initial) : {};
+                $(this).data('variantValues', (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {});
+            } catch (e) {
+                $(this).data('variantValues', {});
+            }
+        });
+
+        function getRowVariantConfig($row) {
+            let sizeStr = $row.find('.size_ratio option:selected').attr('data-sizes') || '';
+            let sizes = String(sizeStr).split(',').map(s => s.trim()).filter(Boolean);
+            let sleeve = $row.find('.sleeve').val() || '';
+
+            let sleeveList = [];
+            if (sleeve === 'F/s') {
+                sleeveList = ['F/S'];
+            } else if (sleeve === 'H/s') {
+                sleeveList = ['H/S'];
+            } else if (sleeve === 'F/s & H/s') {
+                sleeveList = ['F/S', 'H/S'];
+            }
+
+            return { sizes, sleeveList };
+        }
+
+        function updateVariantRowTotal($variantRow, estOverride = null) {
+            if (!$variantRow || !$variantRow.length) return;
+            let $parentRow = $variantRow.prev('tr.item-row');
+            let est = estOverride !== null ? estOverride : getEstShirtsCount($parentRow);
+            let total = 0;
+            $variantRow.find('.variant-qty-input').each(function () {
+                let v = parseInt($(this).val(), 10);
+                if (!isNaN(v) && v > 0) total += v;
+            });
+            let $badge = $variantRow.find('.variant-total-badge');
+            if (est > 0) {
+                $badge.text(`Total: ${total} / ${est} pcs`);
+                if (total === est) {
+                    $badge.removeClass('bg-label-primary bg-label-danger').addClass('bg-label-success');
+                } else {
+                    $badge.removeClass('bg-label-primary bg-label-success').addClass('bg-label-danger');
+                }
+            } else {
+                $badge.text(`Total: ${total} pcs`)
+                    .removeClass('bg-label-success bg-label-danger').addClass('bg-label-primary');
+            }
+        }
+
+        function distributeRemainder($inputs, totalToSplit) {
+            let count = $inputs.length;
+            if (count === 0) return;
+            let safeTotal = Math.max(0, parseInt(totalToSplit, 10) || 0);
+            let base = Math.floor(safeTotal / count);
+            let rem = safeTotal % count;
+            $inputs.each(function (i) {
+                let v = base + (i < rem ? 1 : 0);
+                $(this).val(v);
+                let $row = $(this).closest('tr.variant-grid-row').prev('tr.item-row');
+                let savedMap = $row.data('variantValues') || {};
+                savedMap[$(this).attr('data-variant-key')] = String(v);
+                $row.data('variantValues', savedMap);
+            });
+        }
+
+        function autoSplitVariantQtys($row, forceReset = false) {
+            let $variantRow = $row.next('tr.variant-grid-row');
+            if (!$variantRow.length) return;
+            let est = getEstShirtsCount($row);
+            let $inputs = $variantRow.find('.variant-qty-input');
+            if (!$inputs.length) return;
+
+            if (forceReset) {
+                $inputs.removeAttr('data-user-edited');
+            }
+
+            let hasAnyValue = false;
+            $inputs.each(function () {
+                if ($(this).val() !== '' && parseInt($(this).val(), 10) > 0) {
+                    hasAnyValue = true;
+                }
+            });
+
+            if (forceReset || (!hasAnyValue && est > 0)) {
+                distributeRemainder($inputs, est);
+            }
+            updateVariantRowTotal($variantRow, est);
+        }
+
+        function renderRowVariantGrid($row, forceSplit = false) {
+            let rowIdx = $row.attr('data-index');
+            let savedMap = $row.data('variantValues') || {};
+            let $existingSubRow = $row.next('tr.variant-grid-row');
+
+            // Snapshot any currently typed values before re-rendering
+            if ($existingSubRow.length) {
+                $existingSubRow.find('.variant-qty-input').each(function () {
+                    let k = $(this).attr('data-variant-key');
+                    if (k) {
+                        savedMap[k] = $(this).val();
+                    }
+                });
+                $row.data('variantValues', savedMap);
+                $existingSubRow.remove();
+            }
+
+            let { sizes, sleeveList } = getRowVariantConfig($row);
+            if (!sizes.length || !sleeveList.length) {
+                $row.removeClass('has-variant-grid');
+                return;
+            }
+            $row.addClass('has-variant-grid');
+
+            let headerCells = sizes.map(sz => `<th class="text-center py-2 px-3" style="min-width: 115px; font-size: 13px; font-weight: 600;">${sz}</th>`).join('');
+            let bodyRows = sleeveList.map(function (slv) {
+                let cells = sizes.map(function (sz) {
+                    let key = sz + '_' + slv;
+                    let val = (savedMap[key] !== undefined && savedMap[key] !== null) ? savedMap[key] : '';
+                    return `<td class="p-2">
+                        <input type="number" min="0" class="form-control text-center variant-qty-input" data-variant-key="${key}" name="items[${rowIdx}][variant_qtys][${key}]" value="${val}" placeholder="0" style="width: 105px; margin: 0 auto; font-size: 14px;">
+                    </td>`;
+                }).join('');
+                return `<tr>
+                    <td class="fw-semibold text-nowrap px-3 py-2" style="width: 95px; font-size: 13px; color: #5d596c; background-color: #f8f7fa;">${slv}</td>
+                    ${cells}
+                </tr>`;
+            }).join('');
+
+            let subRowHtml = `
+                <tr class="variant-grid-row" data-parent-index="${rowIdx}">
+                    <td colspan="13" class="variant-grid-cell">
+                        <div class="variant-box">
+                            <div class="d-flex align-items-center justify-content-between gap-4 mb-2">
+                                <span class="fw-semibold small text-primary d-flex align-items-center">
+                                    <i class="ri ri-corner-down-right-line me-1"></i> Size &amp; Sleeve Qty Breakdown
+                                </span>
+                                <span class="badge bg-label-primary variant-total-badge">Total: 0 pcs</span>
+                            </div>
+                            <table class="table table-sm table-bordered mb-0 bg-white align-middle variant-matrix-table">
+                                <thead class="table-light">
+                                    <tr>
+                                        <th class="px-3 py-2" style="font-size: 13px; font-weight: 600;">Sleeve</th>
+                                        ${headerCells}
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    ${bodyRows}
+                                </tbody>
+                            </table>
+                        </div>
+                    </td>
+                </tr>`;
+
+            $row.after(subRowHtml);
+            autoSplitVariantQtys($row, forceSplit);
+            alignVariantBoxesToScroll();
+        }
+
+        function alignVariantBoxesToScroll() {
+            let $container = $('#item-rows');
+            let $table = $container.children('table');
+            let $estTh = $table.find('thead th.est-shirts-th');
+            if (!$container.length || !$estTh.length) return;
+
+            let scrollLeft = $container.scrollLeft() || 0;
+            let estLeft = $estTh[0].offsetLeft;
+            let tableWidth = $table.outerWidth() || 0;
+
+            $container.find('.variant-box').each(function () {
+                let boxWidth = $(this).outerWidth() || 0;
+                let maxLeft = Math.max(16, tableWidth - boxWidth - 16);
+                let targetLeft = Math.min(estLeft, maxLeft, Math.max(16, scrollLeft + 16));
+                $(this).css('margin-left', targetLeft + 'px');
+            });
+        }
+
+        $('#item-rows').on('scroll', alignVariantBoxesToScroll);
+        $(window).on('resize', alignVariantBoxesToScroll);
+
+        function syncAllVariantGrids() {
+            $('#swatch-items-tbody > tr.item-row').each(function () {
+                renderRowVariantGrid($(this), false);
+            });
+        }
+
+        // Initial grid sync and change listeners
+        syncAllVariantGrids();
+        $(document).on('change', '.size_ratio, .sleeve', function () {
+            renderRowVariantGrid($(this).closest('tr.item-row'), true);
+        });
+        $(document).on('input', '.variant-qty-input', function () {
+            let $input = $(this);
+            let $variantRow = $input.closest('tr.variant-grid-row');
+            let $parentRow = $variantRow.prev('tr.item-row');
+            let est = getEstShirtsCount($parentRow);
+            let $allInputs = $variantRow.find('.variant-qty-input');
+
+            let val = parseInt($input.val(), 10);
+            if (isNaN(val) || val < 0) val = 0;
+
+            $input.attr('data-user-edited', '1');
+
+            if (est > 0) {
+                let $otherUnedited = $allInputs.not($input).filter(function () {
+                    return $(this).attr('data-user-edited') !== '1';
+                });
+
+                if ($otherUnedited.length > 0) {
+                    let otherEditedSum = 0;
+                    $allInputs.not($input).filter('[data-user-edited="1"]').each(function () {
+                        otherEditedSum += Math.max(0, parseInt($(this).val(), 10) || 0);
+                    });
+                    let maxAllowed = Math.max(0, est - otherEditedSum);
+                    if (val > maxAllowed) {
+                        val = maxAllowed;
+                        $input.val(val);
+                    }
+                    let rem = Math.max(0, est - otherEditedSum - val);
+                    distributeRemainder($otherUnedited, rem);
+                } else {
+                    if (val > est) {
+                        val = est;
+                        $input.val(val);
+                    }
+                    let rem = Math.max(0, est - val);
+                    distributeRemainder($allInputs.not($input), rem);
+                }
+            }
+
+            let savedMap = $parentRow.data('variantValues') || {};
+            savedMap[$input.attr('data-variant-key')] = String(val);
+            $parentRow.data('variantValues', savedMap);
+
+            updateVariantRowTotal($variantRow, est);
+        });
+
+        // Shortcut Ctrl + A to Add Row
+        $(document).on('keydown', function (e) {
+            if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'a') {
+                e.preventDefault();
+                $('.add_item:first').trigger('click');
+            }
+        });
+
         // Calculate Estimated Shirt Quantity
-        function calculateEstShirts($row) {
+        function getEstShirtsCount($row) {
             let stock = parseFloat($row.find('.fabric_stock').val()) || 0;
             let cons = parseFloat($row.find('.fabric_consumption').val()) || 0;
+            return (stock > 0 && cons > 0) ? Math.floor(stock / cons) : 0;
+        }
 
-            if (stock > 0 && cons > 0) {
-                let est = Math.floor(stock / cons);
-                $row.find('.est_shirts').val(est.toLocaleString('en-IN') + ' pcs');
+        function calculateEstShirts($row, shouldSplit = false) {
+            let est = getEstShirtsCount($row);
+            $row.find('.est_shirts').val(est.toLocaleString('en-IN') + ' pcs');
+            $row.data('estShirts', est);
+            if (shouldSplit) {
+                autoSplitVariantQtys($row, true);
             } else {
-                $row.find('.est_shirts').val('0 pcs');
+                updateVariantRowTotal($row.next('tr.variant-grid-row'), est);
             }
         }
 
         // Initial calculation for existing rows
-        $('#item-rows tbody tr.item-row').each(function () {
-            calculateEstShirts($(this));
+        $('#swatch-items-tbody > tr.item-row').each(function () {
+            calculateEstShirts($(this), false);
         });
 
         // Calculation events
         $(document).on('input', '.fabric_stock, .fabric_consumption', function () {
             let $row = $(this).closest('tr.item-row');
-            calculateEstShirts($row);
+            calculateEstShirts($row, true);
         });
 
         // Art No Lookup for 36 Full Size MRP
@@ -416,20 +667,20 @@
         });
 
         // Reflect First Row No. of Swatches and No. of Sample Shirts to Following Rows
-        $(document).on('input change', '#item-rows tbody tr.item-row:first .no_of_swatches', function () {
+        $(document).on('input change', '#swatch-items-tbody > tr.item-row:first .no_of_swatches', function () {
             let val = $(this).val();
-            $('#item-rows tbody tr.item-row:not(:first) .no_of_swatches').val(val);
+            $('#swatch-items-tbody > tr.item-row:not(:first) .no_of_swatches').val(val);
         });
 
-        $(document).on('input change', '#item-rows tbody tr.item-row:first .no_of_sample_shirts', function () {
+        $(document).on('input change', '#swatch-items-tbody > tr.item-row:first .no_of_sample_shirts', function () {
             let val = $(this).val();
-            $('#item-rows tbody tr.item-row:not(:first) .no_of_sample_shirts').val(val);
+            $('#swatch-items-tbody > tr.item-row:not(:first) .no_of_sample_shirts').val(val);
         });
 
         // Live In-Form Duplicate Checking (Art No + Style)
         function checkDuplicateRows() {
             let seen = {};
-            $('#item-rows tbody tr.item-row').each(function(idx) {
+            $('#swatch-items-tbody > tr.item-row').each(function(idx) {
                 let $row = $(this);
                 let artNo = $row.find('.art_no').val().trim().toUpperCase();
                 let styleId = $row.find('.style').val();
@@ -469,9 +720,9 @@
 
         // Add Row (Add Item)
         $(document).on('click', '.add_item', function () {
-            let defaultSwatches = $('#item-rows tbody tr.item-row:first .no_of_swatches').val();
+            let defaultSwatches = $('#swatch-items-tbody > tr.item-row:first .no_of_swatches').val();
             if (defaultSwatches === undefined || defaultSwatches === '') defaultSwatches = 1;
-            let defaultSampleShirts = $('#item-rows tbody tr.item-row:first .no_of_sample_shirts').val();
+            let defaultSampleShirts = $('#swatch-items-tbody > tr.item-row:first .no_of_sample_shirts').val();
             if (defaultSampleShirts === undefined || defaultSampleShirts === '') defaultSampleShirts = 1;
 
             let rowHtml = `
@@ -511,15 +762,15 @@
                         <option value="">Select Sizes</option>
                         @if(isset($sizeRatios))
                             @foreach($sizeRatios as $ratio)
-                                <option value="{{ $ratio->id }}">
+                                <option value="{{ $ratio->id }}" data-sizes="{{ $ratio->size }}">
                                     {{ $ratio->size }}{{ !empty($ratio->ratio) ? ' (' . $ratio->ratio . ')' : '' }}
                                 </option>
                             @endforeach
                         @else
-                            <option value="1">38,40,42,44,46 (5,6,5,6,5)</option>
-                            <option value="2">38,40,42,44 (6,5,4,4)</option>
-                            <option value="3">40,42,44,46 (9,8,8,9)</option>
-                            <option value="7">38,40,42 (2,5,5)</option>
+                            <option value="1" data-sizes="38,40,42,44,46">38,40,42,44,46 (5,6,5,6,5)</option>
+                            <option value="2" data-sizes="38,40,42,44">38,40,42,44 (6,5,4,4)</option>
+                            <option value="3" data-sizes="40,42,44,46">40,42,44,46 (9,8,8,9)</option>
+                            <option value="7" data-sizes="38,40,42">38,40,42 (2,5,5)</option>
                         @endif
                     </select>
                 </td>
@@ -583,16 +834,20 @@
                 </td>
             </tr>`;
 
-            $('#item-rows tbody').append(rowHtml);
-            let $newRow = $('#item-rows tbody tr:last');
+            $('#swatch-items-tbody').append(rowHtml);
+            let $newRow = $('#swatch-items-tbody > tr.item-row:last');
+            $newRow.data('variantValues', {});
             initSelect2($newRow);
+            renderRowVariantGrid($newRow);
             itemIndex++;
             $('#itemIndex').val(itemIndex);
         });
 
         // Delete Row
         $(document).on('click', '.delete_item', function () {
-            $(this).closest('tr.item-row').remove();
+            let $row = $(this).closest('tr.item-row');
+            $row.next('tr.variant-grid-row').remove();
+            $row.remove();
             checkDuplicateRows();
         });
     });
@@ -621,6 +876,39 @@
         padding-top: 2px;
         line-height: 1.2;
         font-size: 11px;
+    }
+    tr.item-row.has-variant-grid > td {
+        border-bottom: 0 !important;
+        padding-bottom: 0.5rem !important;
+        background-color: #faf9fd;
+    }
+    tr.item-row.has-variant-grid > td:first-child,
+    tr.variant-grid-row > td.variant-grid-cell {
+        border-left: 3px solid #7367f0 !important;
+    }
+    tr.variant-grid-row > td.variant-grid-cell {
+        border-top: 0 !important;
+        padding: 0 0 0.9rem 0 !important;
+        background-color: #faf9fd;
+    }
+    .variant-box {
+        display: inline-block;
+        min-width: 760px;
+        width: fit-content;
+        background-color: #ffffff;
+        border: 1px solid #e4e1ee;
+        border-radius: 0.5rem;
+        padding: 1rem 1.35rem;
+        box-shadow: 0 1px 3px rgba(115, 103, 240, 0.06);
+    }
+    .variant-matrix-table {
+        width: 100% !important;
+        margin-bottom: 0;
+    }
+    .variant-matrix-table th,
+    .variant-matrix-table td {
+        vertical-align: middle !important;
+        border-color: #ebe9f1 !important;
     }
 </style>
 @endsection

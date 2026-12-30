@@ -51,6 +51,7 @@ class SeasonController extends Controller
                 $data[] = [
                     'DT_RowIndex' => $i++,
                     'name'        => $row->name,
+                    'swatch_name' => $row->swatch_name ?? '-',
                     'season_code' => $row->season_code,
                     'status'      => $status,
                     'action'      => $action,
@@ -88,6 +89,7 @@ class SeasonController extends Controller
                     'unique:seasons,name,' . $id . ',id,deleted_at,NULL'
                 ],
                 'season_code' => ['nullable', 'string', 'max:50', 'regex:/^(?!0+$).*$/', 'unique:seasons,season_code,' . $id . ',id,deleted_at,NULL'],
+                'swatch_name' => ['nullable', 'string', 'max:150'],
                 'status' => 'required|in:Active,Inactive'
             ];
             $messages = [
@@ -100,7 +102,7 @@ class SeasonController extends Controller
             ];
             $request->validate($rules, $messages);
 
-            $data = $request->only(['name', 'season_code', 'status']);
+            $data = $request->only(['name', 'season_code', 'swatch_name', 'status']);
 
             if ($id) {
                 $data['updated_by'] = auth()->id();

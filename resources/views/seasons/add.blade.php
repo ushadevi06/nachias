@@ -26,6 +26,15 @@
                             </div>
                             <div class="col-md-6 col-xl-12">
                                 <div class="form-floating form-floating-outline">
+                                    <input type="text" class="form-control @error('swatch_name') is-invalid @enderror" id="swatch_name" placeholder="Enter Swatch Name" name="swatch_name" value="{{ old('swatch_name', $season->swatch_name ?? '') }}">
+                                    <label for="swatch_name">Swatch Name</label>
+                                </div>
+                                @error('swatch_name')
+                                <div class="text-danger mt-1">{{ $message }}</div>
+                                @enderror
+                            </div>
+                            <div class="col-md-6 col-xl-12">
+                                <div class="form-floating form-floating-outline">
                                     <input type="text" class="form-control @error('season_code') is-invalid @enderror" id="season_code" placeholder="Enter Season Code" name="season_code" value="{{ old('season_code', $season->season_code ?? '') }}">
                                     <label for="season_code">Season Code</label>
                                 </div>

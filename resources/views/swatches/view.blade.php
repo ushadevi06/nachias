@@ -28,7 +28,7 @@
                                     @if(isset($seasons))
                                         @foreach($seasons as $season)
                                             <option value="{{ $season->season_code }}">
-                                                {{ $season->season_code }}{{ !empty($season->name) ? ' – ' . $season->name : '' }}
+                                                {{ $season->swatch_name }}{{ !empty($season->season_code) ? ' - ' . $season->season_code : '' }}{{ !empty($season->name) ? ' (' . $season->name . ')' : '' }}
                                             </option>
                                         @endforeach
                                     @endif
