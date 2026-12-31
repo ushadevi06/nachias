@@ -4045,36 +4045,27 @@ class ProductionReportController extends Controller
             }
 
             // Global totals across all matching job cards
-            $jcIssueMtsById = [];
+            $jcTotalMtrsById = [];
             foreach (array_chunk($allJcIds, 1000) as $idChunk) {
-                $totalMtrsSum += (float) DB::table('job_card_lay_marks as jclm')
+                $chunkMtrsRows = DB::table('job_card_lay_marks as jclm')
                     ->join('job_card_fabric_details as jcfd', 'jclm.job_card_fabric_detail_id', '=', 'jcfd.id')
                     ->whereIn('jcfd.job_card_entry_id', $idChunk)
                     ->whereNull('jcfd.deleted_at')
-                    ->sum(DB::raw('jclm.lay_mark_meter * CASE WHEN COALESCE(jclm.no_of_lay, 0) > 0 THEN jclm.no_of_lay ELSE 1 END'));
-
-                $chunkIssueRows = DB::table('job_card_issue_items')
-                    ->whereIn('job_card_entry_id', $idChunk)
-                    ->whereNull('deleted_at')
-                    ->select('job_card_entry_id', DB::raw('SUM(qty_issue) as jc_issue_mts'))
-                    ->groupBy('job_card_entry_id')
+                    ->select(
+                        'jcfd.job_card_entry_id',
+                        DB::raw('SUM(jclm.lay_mark_meter * CASE WHEN COALESCE(jclm.no_of_lay, 0) > 0 THEN jclm.no_of_lay ELSE 1 END) as jc_mtrs')
+                    )
+                    ->groupBy('jcfd.job_card_entry_id')
                     ->get();
-                foreach ($chunkIssueRows as $ir) {
-                    $jcIssueMtsById[$ir->job_card_entry_id] = ($jcIssueMtsById[$ir->job_card_entry_id] ?? 0.0) + (float) $ir->jc_issue_mts;
+
+                foreach ($chunkMtrsRows as $mr) {
+                    $jcMtrs = (float) $mr->jc_mtrs;
+                    $totalMtrsSum += $jcMtrs;
+                    $jcTotalMtrsById[$mr->job_card_entry_id] = ($jcTotalMtrsById[$mr->job_card_entry_id] ?? 0.0) + $jcMtrs;
                 }
 
-                $totalStoreStockSum += (float) DB::table('production_receipts')
-                    ->join('production_receipt_items', 'production_receipts.id', '=', 'production_receipt_items.production_receipt_id')
-                    ->whereIn('production_receipts.job_card_id', $idChunk)
-                    ->whereNotExists(function ($sub) use ($stageId) {
-                        $sub->select(DB::raw(1))
-                            ->from('job_card_operations as jco')
-                            ->whereColumn('jco.job_card_entry_id', 'production_receipts.job_card_id')
-                            ->where('jco.operation_stage_id', '>=', $stageId)
-                            ->whereNotNull('jco.outward_date');
-                    })
-                    ->sum('production_receipt_items.completed_qty');
-
+                $chunkHasCompleted = [];
+                $chunkHasPending = [];
                 if (!empty($serviceIds)) {
                     $chunkSvcStats = DB::table('task_assign_employees')
                         ->join('tasks', 'task_assign_employees.task_id', '=', 'tasks.id')
@@ -4097,7 +4088,57 @@ class ProductionReportController extends Controller
                         if ($issued > 0 || $completed > 0) {
                             $wip = max(0, $issued - $completed);
                             $serviceWipSums[$cs->service_id] = ($serviceWipSums[$cs->service_id] ?? 0) + $wip;
+                            if ($wip == 0 && $completed > 0) {
+                                $chunkHasCompleted[$cs->job_card_entry_id] = true;
+                            } elseif ($wip > 0) {
+                                $chunkHasPending[$cs->job_card_entry_id] = true;
+                            }
                         }
+                    }
+                }
+
+                $eligibleStoreJcIds = [];
+                foreach ($idChunk as $cid) {
+                    if (!empty($chunkHasCompleted[$cid]) && empty($chunkHasPending[$cid])) {
+                        $eligibleStoreJcIds[] = $cid;
+                    }
+                }
+                if (!empty($eligibleStoreJcIds)) {
+                    $chunkReceipts = DB::table('production_receipts')
+                        ->join('production_receipt_items', 'production_receipts.id', '=', 'production_receipt_items.production_receipt_id')
+                        ->whereIn('production_receipts.job_card_id', $eligibleStoreJcIds)
+                        ->whereNotExists(function ($sub) use ($stageId) {
+                            $sub->select(DB::raw(1))
+                                ->from('job_card_operations as jco')
+                                ->whereColumn('jco.job_card_entry_id', 'production_receipts.job_card_id')
+                                ->where('jco.operation_stage_id', '>=', $stageId)
+                                ->whereNotNull('jco.outward_date');
+                        })
+                        ->select('production_receipts.job_card_id', DB::raw('SUM(production_receipt_items.completed_qty) as total_received'))
+                        ->groupBy('production_receipts.job_card_id')
+                        ->pluck('total_received', 'production_receipts.job_card_id')
+                        ->toArray();
+
+                    $chunkMovements = DB::table('production_movements')
+                        ->whereIn('job_card_id', $eligibleStoreJcIds)
+                        ->where('operation_stage_id', $stageId)
+                        ->whereNull('deleted_at')
+                        ->whereNotExists(function ($sub) use ($stageId) {
+                            $sub->select(DB::raw(1))
+                                ->from('job_card_operations as jco')
+                                ->whereColumn('jco.job_card_entry_id', 'production_movements.job_card_id')
+                                ->where('jco.operation_stage_id', '>=', $stageId)
+                                ->whereNotNull('jco.outward_date');
+                        })
+                        ->select('job_card_id', DB::raw('SUM(outward_qty) as total_outward'))
+                        ->groupBy('job_card_id')
+                        ->pluck('total_outward', 'job_card_id')
+                        ->toArray();
+
+                    foreach ($eligibleStoreJcIds as $cid) {
+                        $totalStoreStockSum += isset($chunkReceipts[$cid])
+                            ? (float) $chunkReceipts[$cid]
+                            : (isset($chunkMovements[$cid]) ? (float) $chunkMovements[$cid] : 0);
                     }
                 }
             }
@@ -4166,7 +4207,7 @@ class ProductionReportController extends Controller
             }
 
             foreach ($matchingJcs as $mRow) {
-                $mMtrs = (float) ($jcIssueMtsById[$mRow->id] ?? 0.0);
+                $mMtrs = (float) ($jcTotalMtrsById[$mRow->id] ?? 0.0);
                 if ($mMtrs <= 0) {
                     continue;
                 }
@@ -4300,7 +4341,6 @@ class ProductionReportController extends Controller
                 $totalCuttingQty = (float) ($jc->grand_total_qty ?: ($fsQty + $hsQty));
                 $deliveryDate = $jc->delivery_date ? date('d-m-Y', strtotime($jc->delivery_date)) : '-';
 
-                $pageIssueMts = (float) $jc->issueItems->sum('qty_issue');
                 $pageStyleAvgCons = 0.0;
                 $pageResolvedStyleIds = [];
                 if ($jc->purchaseOrder && $jc->purchaseOrder->items->isNotEmpty()) {
@@ -4331,7 +4371,7 @@ class ProductionReportController extends Controller
                         }
                     }
                 }
-                $estQty = ($pageStyleAvgCons > 0) ? round($pageIssueMts / $pageStyleAvgCons) : 0;
+                $estQty = ($pageStyleAvgCons > 0) ? round($totalMtrs / $pageStyleAvgCons) : 0;
 
                 $daysInWip = $jc->job_card_date ? Carbon::parse($jc->job_card_date)->diffInDays($now) : 0;
                 if ($daysInWip > 5) {
@@ -4351,6 +4391,8 @@ class ProductionReportController extends Controller
 
                 $jcStats = $pageServiceStats[$jc->id] ?? [];
                 $serviceCols = [];
+                $hasCompletedService = false;
+                $hasPendingService = false;
                 foreach ($services as $svc) {
                     $stat = $jcStats[$svc->id] ?? null;
                     if ($stat) {
@@ -4359,8 +4401,10 @@ class ProductionReportController extends Controller
                         $wip = max(0, $issued - $completed);
 
                         if ($wip == 0 && $completed > 0) {
+                            $hasCompletedService = true;
                             $serviceCols['svc_' . $svc->id] = '<span class="text-success fw-bold fs-5" title="Completed"><i class="ri ri-check-line"></i></span>';
                         } elseif ($wip > 0) {
+                            $hasPendingService = true;
                             $serviceCols['svc_' . $svc->id] = '<span class="fw-bold text-dark">' . number_format($wip, 0) . '</span>';
                         } else {
                             $serviceCols['svc_' . $svc->id] = '<span class="text-muted">-</span>';
@@ -4368,6 +4412,10 @@ class ProductionReportController extends Controller
                     } else {
                         $serviceCols['svc_' . $svc->id] = '<span class="text-muted">-</span>';
                     }
+                }
+
+                if (!$hasCompletedService || $hasPendingService) {
+                    $stStock = 0;
                 }
 
                 $rows[] = array_merge([
