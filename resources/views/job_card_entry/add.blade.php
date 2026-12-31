@@ -1434,6 +1434,9 @@
 
             let selectedBrandText = ($('#brand option:selected').text() || '').toUpperCase().trim();
             if (selectedBrandText.includes('CANVAS')) return true;
+            // If a non-Canvas brand is selected (e.g., Shirt/Dhoti), never switch to Canvas mode just because an accessory has "CANVAS" in its name
+            if (selectedBrandText !== '' && !selectedBrandText.includes('SELECT')) return false;
+
             if (typeof currentArtData !== 'undefined' && currentArtData && currentArtData.length > 0) {
                 if (currentArtData.some(d => ((d.art_name || d.name || d.art_no || '') + '').toUpperCase().includes('CANVAS'))) {
                     return true;
@@ -1984,7 +1987,27 @@
             const grandTotal = $('#article-qty-matrix-grand-total').text().trim();
             const total = parseFloat(grandTotal) || 0;
 
-            @if($jobCard && $hasTasks && !$isFgConverted)
+            @if($jobCard && $isFgConverted)
+            const lockedTargetQty = parseFloat("{{ (float)($jobCard->grand_total_qty ?? 0) - (float)($jobCard->additional_qty ?? 0) }}") || 0;
+            if (Math.abs(total - lockedTargetQty) > 0.01) {
+                const diffVal = Math.round(Math.abs(total - lockedTargetQty) * 100) / 100;
+                const diffMsg = total < lockedTargetQty ? `${diffVal} Pcs Shortage` : `${diffVal} Pcs Excess`;
+                Swal.fire({
+                    icon: 'error',
+                    title: 'Quantity Locked',
+                    html: `<div class="text-start">` +
+                          `<p>Production Receipt has already been created for this Job Card.</p>` +
+                          `<div class="p-2 border rounded bg-light mb-3">` +
+                          `<div><b>Locked Quantity:</b> <span class="badge bg-primary fs-6">${lockedTargetQty} Pcs</span></div>` +
+                          `<div class="mt-2"><b>Current Matrix Total:</b> <span class="badge bg-danger fs-6">${total} Pcs</span> (${diffMsg})</div>` +
+                          `</div>` +
+                          `<p class="text-danger mb-0">Total cutting quantity is locked and cannot be changed once Production Receipt is created. It must remain <b>${lockedTargetQty} Pcs</b>.</p>` +
+                          `</div>`,
+                    confirmButtonText: 'Understand & Adjust'
+                });
+                return false;
+            }
+            @elseif($jobCard && $hasTasks)
             const lockedTargetQty = parseFloat("{{ (float)($jobCard->grand_total_qty ?? 0) - (float)($jobCard->additional_qty ?? 0) }}") || 0;
             if (total < (lockedTargetQty - 0.01)) {
                 const diffVal = Math.round((lockedTargetQty - total) * 100) / 100;

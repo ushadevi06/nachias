@@ -176,6 +176,7 @@
             <th class="bg-info-soft" style="width: 82px;">CUT NO</th>
             @if($isCuttingStage)
                 <th class="bg-info-soft" style="width: 48px;">UOM / MTRS</th>
+                <th class="bg-info-soft" style="width: 44px;">EST QTY</th>
             @endif
             <th class="bg-info-soft" style="width: 88px;">STYLE</th>
             <th class="bg-info-soft" style="width: 38px;">SLEEVE (Full)</th>
@@ -204,6 +205,7 @@
                 <td class="fw-bold">{{ trim(strip_tags(html_entity_decode($row['cut_no'] ?? '-'))) }}</td>
                 @if($isCuttingStage)
                     <td>{{ $row['mtrs'] ?? '-' }}</td>
+                    <td class="text-primary">{{ $row['est_qty'] ?? '-' }}</td>
                 @endif
                 <td>{{ trim(strip_tags(html_entity_decode($row['style'] ?? '-'))) }}</td>
                 <td>{{ $row['fs_qty'] ?? '-' }}</td>
@@ -236,7 +238,7 @@
             </tr>
         @empty
             <tr>
-                <td colspan="{{ ($isCuttingStage ? 15 : 14) + count($visibleServices) }}" class="text-muted" style="padding: 14px;">No records found</td>
+                <td colspan="{{ ($isCuttingStage ? 16 : 14) + count($visibleServices) }}" class="text-muted" style="padding: 14px;">No records found</td>
             </tr>
         @endforelse
     </tbody>
@@ -248,6 +250,7 @@
                 <td>-</td>
                 @if($isCuttingStage)
                     <td class="text-primary">{{ $totals['mtrs'] ?? '0' }}</td>
+                    <td class="text-primary">{{ $totals['est_qty'] ?? '0' }}</td>
                 @endif
                 <td>-</td>
                 <td>{{ $totals['fs_qty'] ?? '0' }}</td>

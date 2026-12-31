@@ -506,8 +506,12 @@ class JobCardEntryController extends Controller
                         $hasReceipts = \App\Models\ProductionReceipt::where('job_card_id', $existingJc->id)->exists();
                         $isFg = ($existingJc->status === 'Production Completed' || $hasReceipts);
 
-                        if ($hasAssignedTasks && !$isFg) {
-                            $originalTarget = (float) ($existingJc->grand_total_qty ?? 0) - (float) ($existingJc->additional_qty ?? 0);
+                        $originalTarget = (float) ($existingJc->grand_total_qty ?? 0) - (float) ($existingJc->additional_qty ?? 0);
+                        if ($isFg) {
+                            if (abs($submittedGrandTotal - $originalTarget) > 0.01) {
+                                $validator->errors()->add('article_matrix', "Production Receipt has already been created for this Job Card ({$originalTarget} pcs). Total cutting quantity is locked and cannot be changed (Current Total: {$submittedGrandTotal} pcs).");
+                            }
+                        } elseif ($hasAssignedTasks) {
                             if ($submittedGrandTotal < ($originalTarget - 0.01)) {
                                 $validator->errors()->add('article_matrix', "Tasks have already been assigned for {$originalTarget} pcs. Total cutting quantity cannot be decreased while tasks are assigned (Current Total: {$submittedGrandTotal} pcs). The total must be at least {$originalTarget} pcs.");
                             }

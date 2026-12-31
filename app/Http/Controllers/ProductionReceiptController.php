@@ -2504,7 +2504,24 @@ class ProductionReceiptController extends Controller
                     ?? 1);
             }
             $brandNameUpper = strtoupper(trim((string) ($ii->stockEntryItem->brand->brand_name ?? '')));
-            if ($catId === 7 || in_array($brandNameUpper, ['DHOTIS', 'DHOTI'], true)) {
+            $isDhotiItem = ($catId === 7 || in_array($brandNameUpper, ['DHOTIS', 'DHOTI'], true));
+            if (!$isDhotiItem && !$hasDhoti && $catId === 1 && $ii->fabricDetail && (!empty($ii->fabricDetail->stock_entry_id) || !empty($ii->fabricDetail->art_no))) {
+                $fdSeiQuery = StockEntryItem::with('brand:id,brand_name');
+                if (!empty($ii->fabricDetail->stock_entry_id)) {
+                    $fdSeiQuery->where('stock_entry_id', $ii->fabricDetail->stock_entry_id);
+                }
+                if (!empty($ii->fabricDetail->art_no)) {
+                    $fdSeiQuery->where('art_no', trim((string) $ii->fabricDetail->art_no));
+                }
+                $fdSei = $fdSeiQuery->orderByDesc('id')->first();
+                if ($fdSei) {
+                    $fdBrandUpper = strtoupper(trim((string) ($fdSei->brand->brand_name ?? '')));
+                    if ((int) $fdSei->store_category_id === 7 || in_array($fdBrandUpper, ['DHOTIS', 'DHOTI'], true)) {
+                        $isDhotiItem = true;
+                    }
+                }
+            }
+            if ($isDhotiItem) {
                 $hasDhoti = true;
             } elseif ($catId !== 1 && $catId !== 0) {
                 $hasAccessory = true;

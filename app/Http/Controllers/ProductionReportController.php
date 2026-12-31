@@ -3919,6 +3919,7 @@ class ProductionReportController extends Controller
         $matrix['TOTAL']['TOTAL'] = 0;
 
         $totalMtrsSum = 0.0;
+        $totalEstQtySum = 0.0;
         $totalStoreStockSum = 0.0;
         $serviceWipSums = [];
         $rows = [];
@@ -3930,6 +3931,8 @@ class ProductionReportController extends Controller
                 ->orderBy('id', 'asc')
                 ->with([
                     'brand:id,brand_name,code',
+                    'issueItems:id,job_card_entry_id,qty_issue',
+                    'purchaseOrder.items.style:id,style_name,code',
                     'fabricDetails:id,job_card_entry_id,stock_entry_id,art_no,mtr,fs_qty,hs_qty',
                     'fabricDetails.layMarks:id,job_card_fabric_detail_id,lay_mark_meter,no_of_lay',
                     'operations' => function ($q) use ($stageId) {
@@ -3955,7 +3958,7 @@ class ProductionReportController extends Controller
                         ->join('styles', 'stock_entry_items.style_id', '=', 'styles.id')
                         ->whereIn('stock_entry_items.stock_entry_id', $pageSeIds)
                         ->whereNull('stock_entry_items.deleted_at')
-                        ->select('stock_entry_items.stock_entry_id', 'styles.code', 'styles.style_name', 'stock_entry_items.art_no')
+                        ->select('stock_entry_items.stock_entry_id', 'styles.id as style_id', 'styles.code', 'styles.style_name', 'stock_entry_items.art_no')
                         ->distinct()
                         ->get()
                         ->groupBy('stock_entry_id');
@@ -4042,12 +4045,23 @@ class ProductionReportController extends Controller
             }
 
             // Global totals across all matching job cards
+            $jcIssueMtsById = [];
             foreach (array_chunk($allJcIds, 1000) as $idChunk) {
                 $totalMtrsSum += (float) DB::table('job_card_lay_marks as jclm')
                     ->join('job_card_fabric_details as jcfd', 'jclm.job_card_fabric_detail_id', '=', 'jcfd.id')
                     ->whereIn('jcfd.job_card_entry_id', $idChunk)
                     ->whereNull('jcfd.deleted_at')
                     ->sum(DB::raw('jclm.lay_mark_meter * CASE WHEN COALESCE(jclm.no_of_lay, 0) > 0 THEN jclm.no_of_lay ELSE 1 END'));
+
+                $chunkIssueRows = DB::table('job_card_issue_items')
+                    ->whereIn('job_card_entry_id', $idChunk)
+                    ->whereNull('deleted_at')
+                    ->select('job_card_entry_id', DB::raw('SUM(qty_issue) as jc_issue_mts'))
+                    ->groupBy('job_card_entry_id')
+                    ->get();
+                foreach ($chunkIssueRows as $ir) {
+                    $jcIssueMtsById[$ir->job_card_entry_id] = ($jcIssueMtsById[$ir->job_card_entry_id] ?? 0.0) + (float) $ir->jc_issue_mts;
+                }
 
                 $totalStoreStockSum += (float) DB::table('production_receipts')
                     ->join('production_receipt_items', 'production_receipts.id', '=', 'production_receipt_items.production_receipt_id')
@@ -4119,17 +4133,65 @@ class ProductionReportController extends Controller
 
             $allSeIds = $allFdSeList->pluck('stock_entry_id')->unique()->all();
             $seToStyleMap = [];
+            $seStyleConsMap = [];
             if (!empty($allSeIds)) {
                 foreach (array_chunk($allSeIds, 1000) as $seChunk) {
-                    $chunkMap = DB::table('stock_entry_items')
+                    $chunkRows = DB::table('stock_entry_items')
                         ->join('styles', 'stock_entry_items.style_id', '=', 'styles.id')
                         ->whereIn('stock_entry_items.stock_entry_id', $seChunk)
                         ->whereNull('stock_entry_items.deleted_at')
-                        ->select('stock_entry_items.stock_entry_id', DB::raw('COALESCE(styles.code, styles.style_name) as style_code'))
+                        ->select('stock_entry_items.stock_entry_id', 'styles.id as style_id', DB::raw('COALESCE(styles.code, styles.style_name) as style_code'))
                         ->distinct()
-                        ->pluck('style_code', 'stock_entry_items.stock_entry_id')
-                        ->toArray();
-                    $seToStyleMap += $chunkMap;
+                        ->get();
+                    foreach ($chunkRows as $cr) {
+                        if (!isset($seToStyleMap[$cr->stock_entry_id])) {
+                            $seToStyleMap[$cr->stock_entry_id] = $cr->style_code;
+                        }
+                        $seStyleConsMap[$cr->stock_entry_id][] = [
+                            'style_id' => $cr->style_id,
+                        ];
+                    }
+                }
+            }
+
+            $styleBrandConsumptions = DB::table('style_brand_consumptions')
+                ->get()
+                ->groupBy(function ($item) {
+                    return $item->style_id . '_' . $item->brand_id;
+                });
+
+            $jcSeListMap = [];
+            foreach ($allFdSeList as $fdSe) {
+                $jcSeListMap[$fdSe->job_card_entry_id][] = $fdSe->stock_entry_id;
+            }
+
+            foreach ($matchingJcs as $mRow) {
+                $mMtrs = (float) ($jcIssueMtsById[$mRow->id] ?? 0.0);
+                if ($mMtrs <= 0) {
+                    continue;
+                }
+                $mStyleAvgCons = 0.0;
+                $mBrandId = $mRow->brand_id;
+                $mResolved = [];
+                foreach (($jcSeListMap[$mRow->id] ?? []) as $seId) {
+                    foreach (($seStyleConsMap[$seId] ?? []) as $stMeta) {
+                        $mResolved[] = $stMeta;
+                    }
+                }
+                if ($mBrandId && !empty($mResolved)) {
+                    foreach ($mResolved as $stMeta) {
+                        $bKey = $stMeta['style_id'] . '_' . $mBrandId;
+                        if (isset($styleBrandConsumptions[$bKey])) {
+                            $bVal = (float) ($styleBrandConsumptions[$bKey]->first()->average_consumption ?? 0);
+                            if ($bVal > 0) {
+                                $mStyleAvgCons = $bVal;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if ($mStyleAvgCons > 0) {
+                    $totalEstQtySum += round($mMtrs / $mStyleAvgCons);
                 }
             }
 
@@ -4238,6 +4300,39 @@ class ProductionReportController extends Controller
                 $totalCuttingQty = (float) ($jc->grand_total_qty ?: ($fsQty + $hsQty));
                 $deliveryDate = $jc->delivery_date ? date('d-m-Y', strtotime($jc->delivery_date)) : '-';
 
+                $pageIssueMts = (float) $jc->issueItems->sum('qty_issue');
+                $pageStyleAvgCons = 0.0;
+                $pageResolvedStyleIds = [];
+                if ($jc->purchaseOrder && $jc->purchaseOrder->items->isNotEmpty()) {
+                    foreach ($jc->purchaseOrder->items as $poItem) {
+                        if ($poItem->style) {
+                            $pageResolvedStyleIds[] = $poItem->style->id;
+                        }
+                    }
+                }
+                if (empty($pageResolvedStyleIds)) {
+                    foreach ($jc->fabricDetails as $fd) {
+                        if ($fd->stock_entry_id && isset($seStyles[$fd->stock_entry_id])) {
+                            foreach ($seStyles[$fd->stock_entry_id] as $st) {
+                                $pageResolvedStyleIds[] = $st->style_id;
+                            }
+                        }
+                    }
+                }
+                if ($jc->brand_id && !empty($pageResolvedStyleIds)) {
+                    foreach ($pageResolvedStyleIds as $stId) {
+                        $bKey = $stId . '_' . $jc->brand_id;
+                        if (isset($styleBrandConsumptions[$bKey])) {
+                            $bVal = (float) ($styleBrandConsumptions[$bKey]->first()->average_consumption ?? 0);
+                            if ($bVal > 0) {
+                                $pageStyleAvgCons = $bVal;
+                                break;
+                            }
+                        }
+                    }
+                }
+                $estQty = ($pageStyleAvgCons > 0) ? round($pageIssueMts / $pageStyleAvgCons) : 0;
+
                 $daysInWip = $jc->job_card_date ? Carbon::parse($jc->job_card_date)->diffInDays($now) : 0;
                 if ($daysInWip > 5) {
                     $moreThan5DaysCount++;
@@ -4281,6 +4376,7 @@ class ProductionReportController extends Controller
                     'inward_date' => $inwardDateStr,
                     'cut_no' => '<strong>' . htmlspecialchars($cutNo) . '</strong>',
                     'mtrs' => number_format($totalMtrs, 1),
+                    'est_qty' => number_format($estQty, 0),
                     'style' => htmlspecialchars($styleDisplay),
                     'fs_qty' => number_format($fsQty, 0),
                     'hs_qty' => number_format($hsQty, 0),
@@ -4317,6 +4413,7 @@ class ProductionReportController extends Controller
                 'more_than_5_days' => $moreThan5DaysCount,
                 'totals' => [
                     'mtrs' => number_format($totalMtrsSum, 1),
+                    'est_qty' => number_format($totalEstQtySum, 0),
                     'fs_qty' => number_format($totalFsSum, 0),
                     'hs_qty' => number_format($totalHsSum, 0),
                     'total_cutting_qty' => number_format($totalCuttingSum, 0),

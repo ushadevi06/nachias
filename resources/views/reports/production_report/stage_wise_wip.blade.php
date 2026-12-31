@@ -166,6 +166,7 @@ function buildStageWipHeaders(services, stageName) {
     theadHtml += '<th class="text-center" style="background-color: #e0f2fe; min-width: 95px;">CUT NO</th>';
     if (isCuttingStage) {
         theadHtml += '<th class="text-center" style="background-color: #e0f2fe; min-width: 80px;">UOM / MTRS</th>';
+        theadHtml += '<th class="text-center" style="background-color: #e0f2fe; min-width: 75px;">EST QTY</th>';
     }
     theadHtml += '<th class="text-center" style="background-color: #e0f2fe; min-width: 110px;">STYLE</th>';
     theadHtml += '<th class="text-center" style="background-color: #e0f2fe; min-width: 75px;">SLEEVE (Full)</th>';
@@ -199,6 +200,7 @@ function buildStageWipHeaders(services, stageName) {
     tfootHtml += '<th>-</th>';
     if (isCuttingStage) {
         tfootHtml += '<th id="foot_mtrs" class="text-center text-primary">-</th>';
+        tfootHtml += '<th id="foot_est_qty" class="text-center text-info">-</th>';
     }
     tfootHtml += '<th>-</th>';
     tfootHtml += '<th id="foot_fs" class="text-center">-</th>';
@@ -257,6 +259,7 @@ function initStageWipDataTable(services, stageId, stageName) {
     ];
     if (isCuttingStage) {
         columns.push({ data: 'mtrs', className: 'text-center' });
+        columns.push({ data: 'est_qty', className: 'text-center text-info fw-bold' });
     }
     columns.push({
             data: 'style',
@@ -658,6 +661,7 @@ function initStageWipDataTable(services, stageId, stageName) {
 function updateStageWipFooters(totals, services) {
     if (!totals) return;
     $('#foot_mtrs').text(totals.mtrs || '0');
+    $('#foot_est_qty').text(totals.est_qty || '0');
     $('#foot_fs').text(totals.fs_qty || '0');
     $('#foot_hs').text(totals.hs_qty || '0');
     $('#foot_total_cut').text(totals.total_cutting_qty || '0');

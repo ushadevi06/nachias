@@ -651,7 +651,9 @@ class TaskManagementController extends Controller
 
                     if (round($totalQty, 2) > round($remainingAllowed, 2)) {
                         $serviceName = $service ? $service->service_name : 'Selected Service';
-                        throw new \Exception("Total quantity for service '$serviceName' ($totalQty PCS) exceeds the remaining pending quantity ($remainingAllowed PCS). Stage Target: $serviceMaxQty PCS, Already Assigned in previous tasks: $otherAssignedQty PCS.");
+                        return back()->withInput()->withErrors([
+                            'error' => "Total quantity for service '$serviceName' ($totalQty PCS) exceeds the remaining pending quantity ($remainingAllowed PCS). Stage Target: $serviceMaxQty PCS, Already Assigned in previous tasks: $otherAssignedQty PCS."
+                        ])->with('active_tab', 'issue');
                     }
                 }
             }
@@ -669,7 +671,9 @@ class TaskManagementController extends Controller
                         $service = ProductionService::with('processGroups')->find($serviceId);
                         if ($service && !$service->processGroups->contains($jobCard->process_group_id)) {
                             $serviceName = $service->service_name;
-                            throw new \Exception("The service '$serviceName' does not belong to the Job Card's Process Group.");
+                            return back()->withInput()->withErrors([
+                                'error' => "The service '$serviceName' does not belong to the Job Card's Process Group."
+                            ])->with('active_tab', 'issue');
                         }
                     }
                 }
