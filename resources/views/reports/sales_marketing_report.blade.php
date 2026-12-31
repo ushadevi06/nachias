@@ -1154,6 +1154,8 @@ $(document).ready(function() {
                 { data: 'total_qty', name: 'total_qty', className: 'text-center fw-bold' },
                 { data: 'delivery_date', name: 'delivery_date', className: 'text-nowrap' },
                 { data: 'status', name: 'status', className: 'text-center' },
+                { data: 'ordered_invoiced_qty', name: 'ordered_invoiced_qty', className: 'text-center' },
+                { data: 'open_order_qty', name: 'open_order_qty', className: 'text-center' },
                 { data: 'delivered_qty', name: 'delivered_qty', className: 'text-center' },
                 { data: 'pending_qty', name: 'pending_qty', className: 'text-center' },
                 { data: 'pending_arts_qty', name: 'pending_arts_qty', className: 'text-center' },
@@ -1172,6 +1174,8 @@ $(document).ready(function() {
                     $('#despatch_report_deal_qty').html(json.totals.deal_qty);
                     $('#despatch_report_formal_qty').html(json.totals.formal_qty);
                     $('#despatch_report_total_qty').html(json.totals.total_qty);
+                    $('#despatch_report_ordered_invoiced_qty').html(json.totals.ordered_invoiced_qty);
+                    $('#despatch_report_open_order_qty').html(json.totals.open_order_qty);
                     $('#despatch_report_delivered_qty').html(json.totals.delivered_qty);
                     $('#despatch_report_pending_qty').html(json.totals.pending_qty);
                 }

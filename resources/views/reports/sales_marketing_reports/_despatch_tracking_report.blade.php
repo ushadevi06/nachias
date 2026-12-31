@@ -22,7 +22,9 @@
                     <th class="text-center fw-bold text-dark">Total Qty</th>
                     <th>Requested Delivery Date</th>
                     <th>Status</th>
-                    <th class="text-center text-success fw-bold">Despatch Qty</th>
+                    <th class="text-center text-success fw-bold">Ordered Invoiced Qty</th>
+                    <th class="text-center text-info fw-bold">Open Qty</th>
+                    <th class="text-center text-primary fw-bold">Despatch Qty</th>
                     <th class="text-center text-danger fw-bold">Pending Qty</th>
                     <th class="text-center text-primary fw-bold">Pending Arts Nos</th>
                     <th>Partial D.Date</th>
@@ -42,7 +44,9 @@
                     <th class="text-center text-primary fw-bold" id="despatch_report_formal_qty">0</th>
                     <th class="text-center fw-bold text-dark" id="despatch_report_total_qty">0</th>
                     <th colspan="2"></th>
-                    <th class="text-center text-success fw-bold" id="despatch_report_delivered_qty">0</th>
+                    <th class="text-center text-success fw-bold" id="despatch_report_ordered_invoiced_qty">0</th>
+                    <th class="text-center text-info fw-bold" id="despatch_report_open_order_qty">0</th>
+                    <th class="text-center text-primary fw-bold" id="despatch_report_delivered_qty">0</th>
                     <th class="text-center text-danger fw-bold" id="despatch_report_pending_qty">0</th>
                     <th class="text-center text-primary fw-bold" id="despatch_report_pending_arts_qty">-</th>
                     <th colspan="3"></th>

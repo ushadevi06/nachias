@@ -89,7 +89,7 @@
             <div class="col-12">
                 <div class="tab-content sdk-tab-content p-0" id="v-pills-tabContent">
                     <div class="tab-pane fade show active" id="content-issue" role="tabpanel">
-                        <form action="{{ $task ? route('task_management.edit', ['id' => $task->id]) : route('task_management.add') }}" method="POST" class="common-form" autocomplete="off">
+                        <form action="{{ $task ? route('task_management.edit', ['id' => $task->id]) : route('task_management.add') }}" method="POST" class="common-form" autocomplete="off" novalidate>
                             {{-- @if(session('success'))
                                 <div class="alert alert-success alert-dismissible fade show">
                                     {{ session('success') }}
@@ -101,7 +101,7 @@
                                     {{ session('error') }}
                                     <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
                                 </div>
-                                @endif 
+                                @endif --}}
                                 @if ($errors->any())
                                 <div class="alert alert-danger alert-dismissible fade show">
                                     <ul class="mb-0">
@@ -111,7 +111,7 @@
                                     </ul>
                                     <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
                                 </div>
-                                @endif  --}}
+                                @endif
                             @csrf
                             <input type="hidden" name="production_id" value="{{ $production->id ?? ($task->production_id ?? '') }}">
                             <input type="hidden" name="production_no" value="{{ $production->production_no ?? ($task->production_no ?? '') }}">
@@ -241,7 +241,7 @@
                                                         <tr class="text-secondary small fw-bold">
                                                             <th style="width: 45px;" class="text-center">#</th>
                                                             <th style="min-width: 170px;">Service <span class="text-danger">*</span></th>
-                                                            <th style="min-width: 200px;">Issued To <span class="text-danger">*</span></th>
+                                                            <th style="min-width: 200px;">Issued To</th>
                                                             <th style="min-width: 140px;">Plan / Issue Date <span class="text-danger">*</span></th>
                                                             <th style="min-width: 95px; width: 95px;" class="text-center">Hrs</th>
                                                             <th style="min-width: 110px; width: 110px;" class="text-center">Qty <span class="text-danger">*</span></th>

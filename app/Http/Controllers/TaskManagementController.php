@@ -440,6 +440,19 @@ class TaskManagementController extends Controller
                 }
             }
 
+            if (!$psStage) {
+                $trashedStage = ProcessSchedule::withTrashed()->find($sId);
+                if ($trashedStage) {
+                    $psStage = $trashedStage->operation_stage_id
+                        ? $stages->where('operation_stage_id', $trashedStage->operation_stage_id)->first()
+                        : $stages->where('stage', $trashedStage->stage)->first();
+                    if ($psStage) {
+                        request()->merge(['stage_id' => $psStage->id]);
+                        $sId = $psStage->id;
+                    }
+                }
+            }
+
             if (!$id && $psStage) {
                 $jobCardId = $psStage->job_card_entry_id;
                 $taskOpStageIds = Task::with('stage')
@@ -486,21 +499,25 @@ class TaskManagementController extends Controller
             $rules = [
                 'assignments' => 'required|array|min:1',
                 'assignments.*.service_id' => 'required',
-                'assignments.*.issued_to' => 'required',
-                'assignments.*.issue_date' => 'required',
-                'assignments.*.issue_qty' => 'required|numeric|min:1',
                 'issued_by' => 'required',
                 'status' => 'required'
             ];
             
             $messages = [
                 'assignments.*.service_id.required' => 'This field is required.',
-                'assignments.*.issued_to.required' => 'This field is required.',
-                'assignments.*.issue_date.required' => 'This field is required.',
-                'assignments.*.issue_qty.required' => 'This field is required.',
-                'assignments.*.issue_qty.min' => 'Issue Qty must be at least 1',
                 'issued_by.required' => 'This field is required.',
             ];
+
+            foreach ($request->input('assignments', []) as $index => $assign) {
+                if (!empty($assign['issued_to'])) {
+                    $rules["assignments.{$index}.issue_date"] = 'required';
+                    $rules["assignments.{$index}.issue_qty"] = 'required|numeric|min:1';
+
+                    $messages["assignments.{$index}.issue_date.required"] = 'This field is required.';
+                    $messages["assignments.{$index}.issue_qty.required"] = 'This field is required.';
+                    $messages["assignments.{$index}.issue_qty.min"] = 'Issue Qty must be at least 1';
+                }
+            }
 
             $request->validate($rules, $messages);
 
@@ -627,13 +644,9 @@ class TaskManagementController extends Controller
                     }
 
                     // Calculate how much has already been assigned in OTHER tasks of this stage
-                    $otherAssignedQuery = TaskAssignEmployee::whereHas('task', function($q) use ($stageId, $id) {
-                        $q->where('stage_id', $stageId);
-                        if ($id) {
-                            $q->where('id', '!=', $id);
-                        }
-                    })->where('service_id', $serviceId);
-                    $otherAssignedQty = (float)$otherAssignedQuery->sum('issue_qty');
+                    $otherAssignedQty = $stage
+                        ? (float)$this->stageAssignmentsQuery($stage, $id)->where('service_id', $serviceId)->sum('issue_qty')
+                        : 0.0;
                     $remainingAllowed = max(0, $serviceMaxQty - $otherAssignedQty);
 
                     if (round($totalQty, 2) > round($remainingAllowed, 2)) {
@@ -880,7 +893,8 @@ class TaskManagementController extends Controller
         if ($task && $task->stage && $task->stage_id == $finalStageId) {
             $selectedSchedule = $task->stage;
         } elseif ($finalStageId) {
-            $selectedSchedule = ProcessSchedule::with(['operationStage'])->find($finalStageId);
+            $selectedSchedule = $stages->firstWhere('id', $finalStageId)
+                ?? ProcessSchedule::withTrashed()->with(['operationStage'])->find($finalStageId);
         }
 
         // Adjust planned_qty on selectedSchedule for display in task form
@@ -950,14 +964,10 @@ class TaskManagementController extends Controller
         $stageTotalPlanned = 0;
         $stageAlreadyAssigned = 0;
         $stageRemainingPending = 0;
+        $stageTotalAchieved = 0;
         if ($selectedSchedule) {
             $stageTotalPlanned = (float)($selectedSchedule->planned_qty ?? 0);
-            $stageAlreadyAssigned = (float)TaskAssignEmployee::whereHas('task', function($q) use ($selectedSchedule, $id) {
-                $q->where('stage_id', $selectedSchedule->id);
-                if ($id) {
-                    $q->where('id', '!=', $id);
-                }
-            })->sum('issue_qty');
+            $stageAlreadyAssigned = (float)$this->stageAssignmentsQuery($selectedSchedule, $id)->sum('issue_qty');
             $stageRemainingPending = max(0, $stageTotalPlanned - $stageAlreadyAssigned);
 
             $query = ProductionService::where('operation_stage_id', $selectedSchedule->operation_stage_id)->where('status', 'Active');
@@ -994,18 +1004,10 @@ class TaskManagementController extends Controller
                     }
                 }
 
-                $otherAssignedQuery = TaskAssignEmployee::whereHas('task', function($q) use ($selectedSchedule, $id) {
-                    $q->where('stage_id', $selectedSchedule->id);
-                    if ($id) {
-                        $q->where('id', '!=', $id);
-                    }
-                })->where('service_id', $s->id);
-                $otherAssigned = (float)$otherAssignedQuery->sum('issue_qty');
+                $otherAssigned = (float)$this->stageAssignmentsQuery($selectedSchedule, $id)->where('service_id', $s->id)->sum('issue_qty');
                 $pendingQty = max(0, (float)$qty - $otherAssigned);
 
-                $stageCompletedQty = (float)TaskAssignEmployee::whereHas('task', function($q) use ($selectedSchedule) {
-                    $q->where('stage_id', $selectedSchedule->id);
-                })->where('service_id', $s->id)->sum('completed_qty');
+                $stageCompletedQty = (float)$this->stageAssignmentsQuery($selectedSchedule)->where('service_id', $s->id)->sum('completed_qty');
                 $stagePendingQty = max(0, (float)$qty - $stageCompletedQty);
 
                 return [
@@ -1034,9 +1036,7 @@ class TaskManagementController extends Controller
                 $stageAlreadyAssigned = max(0, $stageTotalPlanned - $stageRemainingPending);
             } else {
                 if (!empty($services)) {
-                    $allAssignedAssignments = TaskAssignEmployee::whereHas('task', function($q) use ($selectedSchedule) {
-                        $q->where('stage_id', $selectedSchedule->id);
-                    })->get();
+                    $allAssignedAssignments = $this->stageAssignmentsQuery($selectedSchedule)->get();
 
                     $assignedServiceIds = $allAssignedAssignments->pluck('service_id')->unique()->filter()->toArray();
 
@@ -1072,9 +1072,7 @@ class TaskManagementController extends Controller
                         $stageRemainingPending = $anyRemaining->isNotEmpty() ? $anyRemaining->max() : 0;
                     }
                 } else {
-                    $assignedAll = (float)TaskAssignEmployee::whereHas('task', function($q) use ($selectedSchedule) {
-                        $q->where('stage_id', $selectedSchedule->id);
-                    })->sum('issue_qty');
+                    $assignedAll = (float)$this->stageAssignmentsQuery($selectedSchedule)->sum('issue_qty');
                     $stageRemainingPending = max(0, $stageTotalPlanned - $assignedAll);
                 }
                 $stageAlreadyAssigned = max(0, $stageTotalPlanned - $stageRemainingPending);
@@ -1082,19 +1080,16 @@ class TaskManagementController extends Controller
 
             $stageTotalAchieved = 0;
             if ($selectedSchedule && $selectedSchedule->id) {
-                $allStageTasks = Task::where('stage_id', $selectedSchedule->id)->pluck('id');
-                if ($allStageTasks->isNotEmpty()) {
-                    $stageAssignments = TaskAssignEmployee::whereIn('task_id', $allStageTasks)->get();
-                    if ($stageAssignments->isNotEmpty()) {
-                        $assignedServiceIds = $stageAssignments->pluck('service_id')->unique()->filter()->toArray();
-                        if (!empty($assignedServiceIds)) {
-                            $serviceCompletions = collect($assignedServiceIds)->map(function ($sId) use ($stageAssignments) {
-                                return (float)$stageAssignments->where('service_id', $sId)->sum('completed_qty');
-                            });
-                            $stageTotalAchieved = (float)$serviceCompletions->min();
-                        } else {
-                            $stageTotalAchieved = (float)$stageAssignments->sum('completed_qty');
-                        }
+                $stageAssignments = $this->stageAssignmentsQuery($selectedSchedule)->get();
+                if ($stageAssignments->isNotEmpty()) {
+                    $assignedServiceIds = $stageAssignments->pluck('service_id')->unique()->filter()->toArray();
+                    if (!empty($assignedServiceIds)) {
+                        $serviceCompletions = collect($assignedServiceIds)->map(function ($sId) use ($stageAssignments) {
+                            return (float)$stageAssignments->where('service_id', $sId)->sum('completed_qty');
+                        });
+                        $stageTotalAchieved = (float)$serviceCompletions->min();
+                    } else {
+                        $stageTotalAchieved = (float)$stageAssignments->sum('completed_qty');
                     }
                 }
             }
@@ -1138,6 +1133,38 @@ class TaskManagementController extends Controller
             'stageRemainingPending',
             'stageTotalAchieved'
         ));
+    }
+
+    /**
+     * Query TaskAssignEmployee rows for a stage, including tasks whose ProcessSchedule
+     * row was recreated when the Job Card was updated.
+     */
+    private function stageAssignmentsQuery(ProcessSchedule $schedule, $excludeTaskId = null)
+    {
+        $currentScheduleIds = ProcessSchedule::where('job_card_entry_id', $schedule->job_card_entry_id)->pluck('id');
+
+        return TaskAssignEmployee::where(function ($query) use ($schedule, $excludeTaskId, $currentScheduleIds) {
+            $query->whereHas('task', function ($q) use ($schedule, $excludeTaskId) {
+                $q->where('stage_id', $schedule->id);
+                if ($excludeTaskId) {
+                    $q->where('id', '!=', $excludeTaskId);
+                }
+            });
+
+            if ($schedule->job_card_entry_id && $schedule->operation_stage_id) {
+                $query->orWhere(function ($oq) use ($schedule, $excludeTaskId, $currentScheduleIds) {
+                    $oq->whereHas('task', function ($tq) use ($schedule, $excludeTaskId, $currentScheduleIds) {
+                        $tq->where('job_card_entry_id', $schedule->job_card_entry_id)
+                           ->whereNotIn('stage_id', $currentScheduleIds);
+                        if ($excludeTaskId) {
+                            $tq->where('id', '!=', $excludeTaskId);
+                        }
+                    })->whereHas('service', function ($sq) use ($schedule) {
+                        $sq->where('operation_stage_id', $schedule->operation_stage_id);
+                    });
+                });
+            }
+        });
     }
 
     public function view($id)

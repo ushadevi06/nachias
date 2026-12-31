@@ -114,13 +114,14 @@
             <table class="table table-bordered table-sm align-middle mb-0" id="ppRegisterTable" style="font-size: 0.85rem;">
                 <thead class="table-light text-center align-middle">
                     <tr>
-                        <th style="width: 14%;">C.NO</th>
-                        <th style="width: 16%;">Brand</th>
-                        <th style="width: 18%;">Style</th>
-                        <th style="width: 10%;">Qty</th>
-                        <th style="width: 14%;">Issue</th>
-                        <th style="width: 14%;">Finish</th>
-                        <th style="width: 14%;">Pending</th>
+                        <th style="width: 13%;">C.NO</th>
+                        <th style="width: 15%;">Brand</th>
+                        <th style="width: 16%;">Style</th>
+                        <th style="width: 9%;">Qty</th>
+                        <th style="width: 8%;">Hrs</th>
+                        <th style="width: 13%;">Issue</th>
+                        <th style="width: 13%;">Finish</th>
+                        <th style="width: 13%;">Pending</th>
                     </tr>
                 </thead>
                 <tbody id="ppRegisterTableBody"></tbody>
@@ -143,17 +144,18 @@
                     <table class="table table-bordered table-sm align-middle mb-0" id="ppServiceSummaryTable" style="font-size: 0.85rem;">
                         <thead class="table-light text-center align-middle">
                             <tr>
-                                <th class="text-start" style="width: 26%;">Service</th>
-                                <th style="width: 10%;">Employees</th>
-                                <th class="text-end" style="width: 12%;">Issue</th>
-                                <th class="text-end" style="width: 12%;">Finish</th>
-                                <th class="text-end" style="width: 12%;">Pending</th>
-                                <th class="text-end" style="width: 12%;">Target</th>
-                                <th class="text-center" style="width: 16%;">Status</th>
+                                <th class="text-start" style="width: 24%;">Service</th>
+                                <th style="width: 9%;">Employees</th>
+                                <th class="text-end" style="width: 9%;">Hrs</th>
+                                <th class="text-end" style="width: 11%;">Issue</th>
+                                <th class="text-end" style="width: 11%;">Finish</th>
+                                <th class="text-end" style="width: 11%;">Pending</th>
+                                <th class="text-end" style="width: 11%;">Target</th>
+                                <th class="text-center" style="width: 14%;">Status</th>
                             </tr>
                         </thead>
                         <tbody id="ppServiceSummaryBody">
-                            <tr><td colspan="7" class="text-center text-muted py-4">No records found for selected filters.</td></tr>
+                            <tr><td colspan="8" class="text-center text-muted py-4">No records found for selected filters.</td></tr>
                         </tbody>
                         <tfoot id="ppServiceSummaryFoot"></tfoot>
                     </table>
@@ -220,11 +222,12 @@ window.renderPpServiceSummary = function(groups) {
     }
 
     if (!groups || !groups.length) {
-        $('#ppServiceSummaryBody').html('<tr><td colspan="7" class="text-center text-muted py-4">No records found for selected filters.</td></tr>');
+        $('#ppServiceSummaryBody').html('<tr><td colspan="8" class="text-center text-muted py-4">No records found for selected filters.</td></tr>');
         $('#ppServiceSummaryFoot').html('');
         return;
     }
 
+    var sumHrs = 0;
     var sumIssue = 0;
     var sumFinish = 0;
     var sumFinishTargeted = 0;
@@ -234,11 +237,13 @@ window.renderPpServiceSummary = function(groups) {
 
     groups.forEach(function(g) {
         var empCount = (g.employees && g.employees.length) ? g.employees.length : 1;
+        var hrsVal = Number(g.service_hours || 0);
         var issueVal = Number(g.total_issue || 0);
         var finishVal = Number(g.total_finish || 0);
         var pendingVal = Number(g.total_pending || 0);
         var targetVal = Number(g.target || 0);
 
+        sumHrs += hrsVal;
         sumIssue += issueVal;
         sumFinish += finishVal;
         if (targetVal > 0) sumFinishTargeted += finishVal;
@@ -252,6 +257,7 @@ window.renderPpServiceSummary = function(groups) {
         html += '<tr>'
             + '<td class="fw-semibold text-start">' + workLabel + '</td>'
             + '<td class="text-center">' + empCount + '</td>'
+            + '<td class="text-end" data-order="' + hrsVal + '">' + window.escapePpHtml(g.service_hours_fmt || hrsVal.toFixed(1)) + '</td>'
             + '<td class="text-end" data-order="' + issueVal + '">' + window.escapePpHtml(g.total_issue_fmt || issueVal.toLocaleString('en-IN')) + '</td>'
             + '<td class="text-end text-success fw-semibold" data-order="' + finishVal + '">' + window.escapePpHtml(g.total_finish_fmt || finishVal.toLocaleString('en-IN')) + '</td>'
             + '<td class="text-end text-danger" data-order="' + pendingVal + '">' + window.escapePpHtml(g.total_pending_fmt || pendingVal.toLocaleString('en-IN')) + '</td>'
@@ -272,6 +278,7 @@ window.renderPpServiceSummary = function(groups) {
     var footHtml = '<tr class="table-secondary fw-bold">'
         + '<td class="text-start">TOTAL</td>'
         + '<td class="text-center">-</td>'
+        + '<td class="text-end">' + sumHrs.toFixed(1) + '</td>'
         + '<td class="text-end">' + sumIssue.toLocaleString('en-IN') + '</td>'
         + '<td class="text-end text-success">' + sumFinish.toLocaleString('en-IN') + '</td>'
         + '<td class="text-end text-danger">' + sumPending.toLocaleString('en-IN') + '</td>'
@@ -309,14 +316,14 @@ window.buildRegisterRowsHtml = function(groups) {
         html += '<tr class="table-secondary fw-bold">'
             + '<td colspan="2"></td>'
             + '<td colspan="2" class="text-start text-dark">' + groupWorkTitle + '</td>'
-            + '<td colspan="3" class="text-start text-primary">' + (empGroups.length === 1 ? window.escapePpHtml(g.employee) : '') + '</td>'
+            + '<td colspan="4" class="text-start text-primary">' + (empGroups.length === 1 ? window.escapePpHtml(g.employee) : '') + '</td>'
             + '</tr>';
 
         empGroups.forEach(function(eg) {
             if (empGroups.length > 1) {
                 html += '<tr class="table-light fw-semibold">'
                     + '<td colspan="4"></td>'
-                    + '<td colspan="3" class="text-start text-primary">' + window.escapePpHtml(eg.employee) + '</td>'
+                    + '<td colspan="4" class="text-start text-primary">' + window.escapePpHtml(eg.employee) + '</td>'
                     + '</tr>';
             }
 
@@ -326,6 +333,7 @@ window.buildRegisterRowsHtml = function(groups) {
                     + '<td class="text-center">' + window.escapePpHtml(item.brand) + '</td>'
                     + '<td class="text-center">' + window.escapePpHtml(item.style) + '</td>'
                     + '<td class="text-center">' + window.escapePpHtml(item.qty) + '</td>'
+                    + '<td class="text-end">' + window.escapePpHtml(item.hrs || '0.0') + '</td>'
                     + '<td class="text-end">' + window.escapePpHtml(item.issue) + '</td>'
                     + '<td class="text-end text-success fw-semibold">' + window.escapePpHtml(item.finish) + '</td>'
                     + '<td class="text-end text-danger">' + window.escapePpHtml(item.pending) + '</td>'
@@ -337,7 +345,9 @@ window.buildRegisterRowsHtml = function(groups) {
                 : '';
 
             html += '<tr class="bg-light">'
-                + '<td colspan="5" class="text-end text-muted small">' + egTargetText + '</td>'
+                + '<td colspan="4" class="text-end text-muted small">' + egTargetText + '</td>'
+                + '<td class="text-end fw-bold text-dark">' + window.escapePpHtml(eg.total_hours_fmt || '') + '</td>'
+                + '<td></td>'
                 + '<td class="text-end fw-bold text-dark border-top border-dark">' + window.escapePpHtml(eg.total_finish_fmt) + '</td>'
                 + '<td></td>'
                 + '</tr>';
@@ -348,7 +358,7 @@ window.buildRegisterRowsHtml = function(groups) {
                 ? ('Target: ' + window.escapePpHtml(g.target_fmt) + ' | ' + window.formatPpTargetBadge(g.target_status_key, g.target_status, g.target_pct))
                 : '';
             html += '<tr class="table-secondary">'
-                + '<td colspan="4" class="text-end small">' + gTargetText + '</td>'
+                + '<td colspan="5" class="text-end small">' + gTargetText + '</td>'
                 + '<td class="text-end fw-bold text-dark">' + window.escapePpHtml(g.work) + ' TOTAL</td>'
                 + '<td class="text-end fw-bold text-dark border-top border-dark">' + window.escapePpHtml(g.total_finish_fmt) + '</td>'
                 + '<td></td>'
@@ -361,7 +371,7 @@ window.buildRegisterRowsHtml = function(groups) {
 window.renderProductionPlanningRegisterPage = function() {
     var totalGroups = window.ppRegisterGroups.length;
     if (!totalGroups) {
-        $('#ppRegisterTableBody').html('<tr><td colspan="7" class="text-center text-muted py-4">No records found for selected filters.</td></tr>');
+        $('#ppRegisterTableBody').html('<tr><td colspan="8" class="text-center text-muted py-4">No records found for selected filters.</td></tr>');
         $('#ppRegisterPageInfo').text('Showing 0 to 0 of 0 groups');
         $('#ppRegisterPagination').html('');
         return;
@@ -442,7 +452,7 @@ window.loadProductionPlanningRegister = function() {
         error: function() {
             window.ppRegisterGroups = [];
             window.renderPpServiceSummary([]);
-            $('#ppRegisterTableBody').html('<tr><td colspan="7" class="text-center text-danger py-4">Failed to load register data.</td></tr>');
+            $('#ppRegisterTableBody').html('<tr><td colspan="8" class="text-center text-danger py-4">Failed to load register data.</td></tr>');
             $('#ppRegisterPageInfo').text('Showing 0 to 0 of 0 groups');
             $('#ppRegisterPagination').html('');
         },
@@ -464,6 +474,7 @@ window.printProductionPlanningRegister = function() {
     var theadHtml = $('#ppRegisterTable thead').prop('outerHTML');
     var summaryHtml = '';
     if (window.ppRegisterGroups.length) {
+        var sumHrs = 0;
         var sumIssue = 0;
         var sumFinish = 0;
         var sumFinishTargeted = 0;
@@ -472,10 +483,12 @@ window.printProductionPlanningRegister = function() {
         var sumRowsHtml = '';
         window.ppRegisterGroups.forEach(function(g) {
             var empCount = (g.employees && g.employees.length) ? g.employees.length : 1;
+            var hrsVal = Number(g.service_hours || 0);
             var issueVal = Number(g.total_issue || 0);
             var finishVal = Number(g.total_finish || 0);
             var pendingVal = Number(g.total_pending || 0);
             var targetVal = Number(g.target || 0);
+            sumHrs += hrsVal;
             sumIssue += issueVal;
             sumFinish += finishVal;
             if (targetVal > 0) sumFinishTargeted += finishVal;
@@ -488,6 +501,7 @@ window.printProductionPlanningRegister = function() {
             sumRowsHtml += '<tr>'
                 + '<td class="text-start fw-bold">' + workPrintLabel + '</td>'
                 + '<td class="text-center">' + empCount + '</td>'
+                + '<td class="text-end">' + window.escapePpHtml(g.service_hours_fmt || hrsVal.toFixed(1)) + '</td>'
                 + '<td class="text-end">' + window.escapePpHtml(g.total_issue_fmt || issueVal.toLocaleString('en-IN')) + '</td>'
                 + '<td class="text-end text-success fw-bold">' + window.escapePpHtml(g.total_finish_fmt || finishVal.toLocaleString('en-IN')) + '</td>'
                 + '<td class="text-end text-danger">' + window.escapePpHtml(g.total_pending_fmt || pendingVal.toLocaleString('en-IN')) + '</td>'
@@ -506,9 +520,9 @@ window.printProductionPlanningRegister = function() {
         }
         summaryHtml = '<h4 style="margin: 14px 0 6px 0; font-size: 13px;">SERVICE SUMMARY</h4>'
             + '<table>'
-            + '<thead><tr><th class="text-start">Service</th><th class="text-center">Employees</th><th class="text-end">Issue</th><th class="text-end">Finish</th><th class="text-end">Pending</th><th class="text-end">Target</th><th class="text-center">Status</th></tr></thead>'
+            + '<thead><tr><th class="text-start">Service</th><th class="text-center">Employees</th><th class="text-end">Hrs</th><th class="text-end">Issue</th><th class="text-end">Finish</th><th class="text-end">Pending</th><th class="text-end">Target</th><th class="text-center">Status</th></tr></thead>'
             + '<tbody>' + sumRowsHtml + '</tbody>'
-            + '<tfoot><tr class="table-secondary"><td class="text-start">TOTAL</td><td class="text-center">-</td><td class="text-end">' + sumIssue.toLocaleString('en-IN') + '</td><td class="text-end">' + sumFinish.toLocaleString('en-IN') + '</td><td class="text-end">' + sumPending.toLocaleString('en-IN') + '</td><td class="text-end">' + (sumTarget > 0 ? sumTarget.toLocaleString('en-IN') : '-') + '</td><td class="text-center" style="color:' + ovStatusColor + ';">' + window.escapePpHtml(ovStatusLabel) + '</td></tr></tfoot>'
+            + '<tfoot><tr class="table-secondary"><td class="text-start">TOTAL</td><td class="text-center">-</td><td class="text-end">' + sumHrs.toFixed(1) + '</td><td class="text-end">' + sumIssue.toLocaleString('en-IN') + '</td><td class="text-end">' + sumFinish.toLocaleString('en-IN') + '</td><td class="text-end">' + sumPending.toLocaleString('en-IN') + '</td><td class="text-end">' + (sumTarget > 0 ? sumTarget.toLocaleString('en-IN') : '-') + '</td><td class="text-center" style="color:' + ovStatusColor + ';">' + window.escapePpHtml(ovStatusLabel) + '</td></tr></tfoot>'
             + '</table>';
     }
     var tableHtml = '<table>' + theadHtml + '<tbody>' + allRowsHtml + '</tbody></table>' + summaryHtml;

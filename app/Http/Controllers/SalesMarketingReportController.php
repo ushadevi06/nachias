@@ -3166,19 +3166,60 @@ class SalesMarketingReportController extends Controller
                     $totalRecords = $countQuery->count();
                     $totOrderQty = (float)(clone $countQuery)->sum('total_qty');
 
-                    $deliveredQtySum = (float)DB::table('sales_invoices as si')
+                    $filteredSoIds = (clone $countQuery)->select('sales_orders.id');
+
+                    $soArtSub = DB::table('sales_order_items')
+                        ->whereIn('sale_order_id', $filteredSoIds)
+                        ->whereNull('deleted_at')
+                        ->select('sale_order_id', 'art_no', DB::raw('SUM(qty) as ord_art_qty'))
+                        ->groupBy('sale_order_id', 'art_no');
+
+                    $invArtSub = DB::table('sales_invoices as si')
                         ->join('sales_invoice_items as sii', 'sii.sales_invoice_id', '=', 'si.id')
-                        ->whereIn('si.so_id', (clone $countQuery)->select('sales_orders.id'))
+                        ->whereIn('si.so_id', $filteredSoIds)
                         ->whereNull('si.deleted_at')
                         ->whereNull('sii.deleted_at')
                         ->where(function($q) {
                             $q->whereNull('si.einvoice_status')
                               ->orWhereRaw('LOWER(si.einvoice_status) != ?', ['cancelled']);
                         })
-                        ->sum('sii.quantity');
+                        ->select('si.so_id', 'sii.art_no', DB::raw('SUM(sii.quantity) as inv_art_qty'))
+                        ->groupBy('si.so_id', 'sii.art_no');
 
-                    $totDeliveredQty = $deliveredQtySum;
-                    $totPendingQty = max(0, $totOrderQty - $totDeliveredQty);
+                    $invSummarySub = DB::query()->fromSub($invArtSub, 'inv')
+                        ->leftJoinSub($soArtSub, 'so_art', function($join) {
+                            $join->on('inv.so_id', '=', 'so_art.sale_order_id')
+                                 ->on('inv.art_no', '=', 'so_art.art_no');
+                        })
+                        ->selectRaw('
+                            inv.so_id,
+                            SUM(CASE
+                                WHEN so_art.ord_art_qty IS NOT NULL THEN LEAST(so_art.ord_art_qty, inv.inv_art_qty)
+                                ELSE 0
+                            END) as ordered_invoiced_qty,
+                            SUM(CASE
+                                WHEN so_art.ord_art_qty IS NOT NULL THEN GREATEST(0, inv.inv_art_qty - so_art.ord_art_qty)
+                                ELSE inv.inv_art_qty
+                            END) as open_order_qty,
+                            SUM(inv.inv_art_qty) as dispatched_qty
+                        ')
+                        ->groupBy('inv.so_id');
+
+                    $despatchSummary = DB::table('sales_orders as so_sum')
+                        ->leftJoinSub($invSummarySub, 'inv_sum', 'so_sum.id', '=', 'inv_sum.so_id')
+                        ->whereIn('so_sum.id', $filteredSoIds)
+                        ->selectRaw('
+                            COALESCE(SUM(inv_sum.ordered_invoiced_qty), 0) as tot_ordered_invoiced,
+                            COALESCE(SUM(inv_sum.open_order_qty), 0) as tot_open_order,
+                            COALESCE(SUM(inv_sum.dispatched_qty), 0) as tot_dispatched,
+                            COALESCE(SUM(GREATEST(0, COALESCE(so_sum.total_qty, 0) - COALESCE(inv_sum.ordered_invoiced_qty, 0))), 0) as tot_pending
+                        ')
+                        ->first();
+
+                    $totOrderedInvoicedQty = (float)($despatchSummary->tot_ordered_invoiced ?? 0);
+                    $totOpenOrderQty = (float)($despatchSummary->tot_open_order ?? 0);
+                    $totDeliveredQty = (float)($despatchSummary->tot_dispatched ?? 0);
+                    $totPendingQty = (float)($despatchSummary->tot_pending ?? 0);
 
                     $orderItemSums = DB::table('sales_order_items as soi')
                         ->leftJoin('sales_orders as so', 'so.id', '=', 'soi.sale_order_id')
@@ -3373,10 +3414,34 @@ class SalesMarketingReportController extends Controller
                             return empty($inv->einvoice_status) || strtolower((string)$inv->einvoice_status) !== 'cancelled';
                         })->sortBy('inv_date') : collect();
                         
-                        $delivered_qty = 0;
+                        $invArtMap = [];
                         foreach ($validInvoices as $inv) {
-                            $delivered_qty += $inv->items ? $inv->items->sum('quantity') : 0;
+                            if (!$inv->items) continue;
+                            foreach ($inv->items as $sii) {
+                                $artKey = (string)($sii->art_no ?? '');
+                                $invArtMap[$artKey] = ($invArtMap[$artKey] ?? 0) + (float)($sii->quantity ?? 0);
+                            }
                         }
+
+                        $ordArtMap = [];
+                        if ($order->items) {
+                            foreach ($order->items as $soi) {
+                                $artKey = (string)($soi->art_no ?? '');
+                                $ordArtMap[$artKey] = ($ordArtMap[$artKey] ?? 0) + (float)($soi->qty ?? 0);
+                            }
+                        }
+
+                        $ordered_invoiced_qty = 0;
+                        $open_order_qty = 0;
+                        foreach ($invArtMap as $artKey => $invQty) {
+                            if (array_key_exists($artKey, $ordArtMap)) {
+                                $ordered_invoiced_qty += min($ordArtMap[$artKey], $invQty);
+                                $open_order_qty += max(0, $invQty - $ordArtMap[$artKey]);
+                            } else {
+                                $open_order_qty += $invQty;
+                            }
+                        }
+                        $delivered_qty = $ordered_invoiced_qty + $open_order_qty;
 
                         $dhoti_qty = 0; $dhoti_set_qty = 0; $white_qty = 0; $bravo_qty = 0; $deal_qty = 0; $formal_qty = 0;
                         if ($order->items) {
@@ -3429,8 +3494,8 @@ class SalesMarketingReportController extends Controller
                         }
 
                         $total_qty = (float)($order->total_qty ?? 0);
-                        $pending_qty = max(0, $total_qty - $delivered_qty);
-                        $fulfillmentStatus = ($delivered_qty >= $total_qty && $total_qty > 0) ? 'Delivered' : ($delivered_qty > 0 ? 'Partial Delivery' : 'Planned');
+                        $pending_qty = max(0, $total_qty - $ordered_invoiced_qty);
+                        $fulfillmentStatus = ($ordered_invoiced_qty >= $total_qty && $total_qty > 0) ? 'Delivered' : ($delivered_qty > 0 ? 'Partial Delivery' : 'Planned');
 
                         $partial_d_date = '-';
                         $despatch_complete_date = '-';
@@ -3478,7 +3543,13 @@ class SalesMarketingReportController extends Controller
                             'total_qty' => number_format($total_qty, 0),
                             'delivery_date' => $order->delivery_date ? date('d-m-Y', strtotime((string)$order->delivery_date)) : ($order->request_date ? date('d-m-Y', strtotime((string)$order->request_date)) : '-'),
                             'status' => $statusBadge,
-                            'delivered_qty' => '<span class="text-success fw-bold">' . number_format($delivered_qty, 0) . '</span>',
+                            'ordered_invoiced_qty' => ($ordered_invoiced_qty > 0)
+                                ? '<span class="text-success fw-bold">' . number_format($ordered_invoiced_qty, 0) . '</span>'
+                                : '<span class="text-muted">0</span>',
+                            'open_order_qty' => ($open_order_qty > 0)
+                                ? '<span class="text-info fw-bold">' . number_format($open_order_qty, 0) . '</span>'
+                                : '<span class="text-muted">0</span>',
+                            'delivered_qty' => '<span class="text-primary fw-bold">' . number_format($delivered_qty, 0) . '</span>',
                             'pending_qty' => ($pending_qty > 0)
                                 ? '<span class="text-danger fw-bold">' . number_format($pending_qty, 0) . '</span>'
                                 : '<span class="text-muted fw-semibold">0</span>',
@@ -3504,6 +3575,8 @@ class SalesMarketingReportController extends Controller
                             'deal_qty' => number_format($totDeal, 0),
                             'formal_qty' => number_format($totFormal, 0),
                             'total_qty' => number_format($totOrderQty, 0),
+                            'ordered_invoiced_qty' => number_format($totOrderedInvoicedQty, 0),
+                            'open_order_qty' => number_format($totOpenOrderQty, 0),
                             'delivered_qty' => number_format($totDeliveredQty, 0),
                             'pending_qty' => number_format($totPendingQty, 0),
                             'pending_arts_qty' => number_format($totPendingArtsCount, 0),

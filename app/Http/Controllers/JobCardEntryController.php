@@ -508,8 +508,8 @@ class JobCardEntryController extends Controller
 
                         if ($hasAssignedTasks && !$isFg) {
                             $originalTarget = (float) ($existingJc->grand_total_qty ?? 0) - (float) ($existingJc->additional_qty ?? 0);
-                            if (abs($submittedGrandTotal - $originalTarget) > 0.01) {
-                                $validator->errors()->add('article_matrix', "Tasks have already been assigned for {$originalTarget} pcs. Total cutting quantity cannot be increased or decreased while tasks are assigned (Current Total: {$submittedGrandTotal} pcs). You can redistribute sizes and sleeves within {$originalTarget} pcs.");
+                            if ($submittedGrandTotal < ($originalTarget - 0.01)) {
+                                $validator->errors()->add('article_matrix', "Tasks have already been assigned for {$originalTarget} pcs. Total cutting quantity cannot be decreased while tasks are assigned (Current Total: {$submittedGrandTotal} pcs). The total must be at least {$originalTarget} pcs.");
                             }
                         }
                     }

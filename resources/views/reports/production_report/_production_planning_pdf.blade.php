@@ -208,13 +208,14 @@
     <table class="report-table">
         <thead>
             <tr>
-                <th class="text-center" style="width: 14%;">C.NO</th>
-                <th class="text-center" style="width: 16%;">BRAND</th>
-                <th class="text-center" style="width: 18%;">STYLE</th>
-                <th class="text-center" style="width: 10%;">QTY</th>
-                <th class="text-end" style="width: 14%;">ISSUE</th>
-                <th class="text-end" style="width: 14%;">FINISH</th>
-                <th class="text-end" style="width: 14%;">PENDING</th>
+                <th class="text-center" style="width: 13%;">C.NO</th>
+                <th class="text-center" style="width: 15%;">BRAND</th>
+                <th class="text-center" style="width: 16%;">STYLE</th>
+                <th class="text-center" style="width: 9%;">QTY</th>
+                <th class="text-end" style="width: 8%;">HRS</th>
+                <th class="text-end" style="width: 13%;">ISSUE</th>
+                <th class="text-end" style="width: 13%;">FINISH</th>
+                <th class="text-end" style="width: 13%;">PENDING</th>
             </tr>
         </thead>
         <tbody>
@@ -232,13 +233,13 @@
                             <span style="font-weight: normal; font-size: 7.5px; color: #475569;">{{ $g['work_target_label'] }}</span>
                         @endif
                     </td>
-                    <td colspan="3" class="text-start text-primary">{{ count($empGroups) === 1 ? ($g['employee'] ?? '') : '' }}</td>
+                    <td colspan="4" class="text-start text-primary">{{ count($empGroups) === 1 ? ($g['employee'] ?? '') : '' }}</td>
                 </tr>
                 @foreach($empGroups as $eg)
                     @if(count($empGroups) > 1)
                         <tr class="group-total-row">
                             <td colspan="4"></td>
-                            <td colspan="3" class="text-start text-primary">{{ $eg['employee'] ?? '' }}</td>
+                            <td colspan="4" class="text-start text-primary">{{ $eg['employee'] ?? '' }}</td>
                         </tr>
                     @endif
                     @foreach(($eg['items'] ?? []) as $item)
@@ -247,13 +248,14 @@
                             <td class="text-center">{{ $item['brand'] ?? '-' }}</td>
                             <td class="text-center">{{ $item['style'] ?? '-' }}</td>
                             <td class="text-center">{{ $item['qty'] ?? '-' }}</td>
+                            <td class="text-end">{{ $item['hrs'] ?? '0.0' }}</td>
                             <td class="text-end">{{ $item['issue'] ?? '0' }}</td>
                             <td class="text-end text-success fw-bold">{{ $item['finish'] ?? '0' }}</td>
                             <td class="text-end text-danger">{{ $item['pending'] ?? '0' }}</td>
                         </tr>
                     @endforeach
                     <tr class="group-total-row">
-                        <td colspan="5" class="text-end" style="font-weight: normal; font-size: 7.5px; color: #475569;">
+                        <td colspan="4" class="text-end" style="font-weight: normal; font-size: 7.5px; color: #475569;">
                             @if(($eg['target'] ?? 0) > 0)
                                 Target: <strong>{{ $eg['target_fmt'] }}</strong> |
                                 <span class="{{ ($eg['target_status_key'] ?? '') === 'achieved' ? 'text-success' : 'text-danger' }} fw-bold">
@@ -261,13 +263,15 @@
                                 </span>
                             @endif
                         </td>
+                        <td class="text-end fw-bold">{{ $eg['total_hours_fmt'] ?? '' }}</td>
+                        <td></td>
                         <td class="text-end fw-bold">{{ $eg['total_finish_fmt'] ?? '0' }}</td>
                         <td></td>
                     </tr>
                 @endforeach
                 @if(count($empGroups) > 1)
                     <tr class="group-header-row">
-                        <td colspan="4" class="text-end" style="font-weight: normal; font-size: 7.5px; color: #334155;">
+                        <td colspan="5" class="text-end" style="font-weight: normal; font-size: 7.5px; color: #334155;">
                             @if(($g['target'] ?? 0) > 0)
                                 Target: <strong>{{ $g['target_fmt'] }}</strong> |
                                 <span class="{{ ($g['target_status_key'] ?? '') === 'achieved' ? 'text-success' : 'text-danger' }} fw-bold">
@@ -282,7 +286,7 @@
                 @endif
             @empty
                 <tr>
-                    <td colspan="7" class="text-center" style="padding: 16px;">No records found for selected filters.</td>
+                    <td colspan="8" class="text-center" style="padding: 16px;">No records found for selected filters.</td>
                 </tr>
             @endforelse
         </tbody>
@@ -290,6 +294,7 @@
 
     @if(!empty($groups))
         @php
+            $sumHrs = 0;
             $sumIssue = 0;
             $sumFinish = 0;
             $sumFinishTargeted = 0;
@@ -300,19 +305,21 @@
         <table class="report-table" style="margin-bottom: 0;">
             <thead>
                 <tr>
-                    <th class="text-start" style="width: 24%;">SERVICE</th>
-                    <th class="text-center" style="width: 10%;">EMPLOYEES</th>
-                    <th class="text-end" style="width: 13%;">ISSUE</th>
-                    <th class="text-end" style="width: 13%;">FINISH</th>
-                    <th class="text-end" style="width: 12%;">PENDING</th>
-                    <th class="text-end" style="width: 13%;">TARGET</th>
-                    <th class="text-center" style="width: 15%;">STATUS</th>
+                    <th class="text-start" style="width: 22%;">SERVICE</th>
+                    <th class="text-center" style="width: 9%;">EMPLOYEES</th>
+                    <th class="text-end" style="width: 9%;">HRS</th>
+                    <th class="text-end" style="width: 12%;">ISSUE</th>
+                    <th class="text-end" style="width: 12%;">FINISH</th>
+                    <th class="text-end" style="width: 11%;">PENDING</th>
+                    <th class="text-end" style="width: 11%;">TARGET</th>
+                    <th class="text-center" style="width: 14%;">STATUS</th>
                 </tr>
             </thead>
             <tbody>
                 @foreach($groups as $g)
                     @php
                         $empCount = !empty($g['employees']) ? count($g['employees']) : 1;
+                        $sumHrs += (float) ($g['service_hours'] ?? 0);
                         $sumIssue += (float) ($g['total_issue'] ?? 0);
                         $sumFinish += (float) ($g['total_finish'] ?? 0);
                         if ((float) ($g['target'] ?? 0) > 0) {
@@ -332,6 +339,7 @@
                             @endif
                         </td>
                         <td class="text-center">{{ $empCount }}</td>
+                        <td class="text-end">{{ $g['service_hours_fmt'] ?? number_format((float) ($g['service_hours'] ?? 0), 1) }}</td>
                         <td class="text-end">{{ $g['total_issue_fmt'] ?? '0' }}</td>
                         <td class="text-end text-success fw-bold">{{ $g['total_finish_fmt'] ?? '0' }}</td>
                         <td class="text-end text-danger">{{ $g['total_pending_fmt'] ?? '0' }}</td>
@@ -354,6 +362,7 @@
                 <tr class="group-header-row">
                     <td class="text-start">TOTAL</td>
                     <td class="text-center">-</td>
+                    <td class="text-end">{{ number_format($sumHrs, 1) }}</td>
                     <td class="text-end">{{ number_format($sumIssue, 0) }}</td>
                     <td class="text-end text-success">{{ number_format($sumFinish, 0) }}</td>
                     <td class="text-end text-danger">{{ number_format($sumPending, 0) }}</td>

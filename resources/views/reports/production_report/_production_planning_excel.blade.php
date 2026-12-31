@@ -1,12 +1,12 @@
 <table>
     <thead>
         <tr>
-            <th colspan="7" style="font-size: 14px; font-weight: bold; text-align: left; background-color: #ffffff; color: #0f172a;">
+            <th colspan="8" style="font-size: 14px; font-weight: bold; text-align: left; background-color: #ffffff; color: #0f172a;">
                 NACHIAS | {{ strtoupper($title) }}
             </th>
         </tr>
         <tr>
-            <th colspan="7" style="font-size: 10px; text-align: left; background-color: #ffffff; color: #475569;">
+            <th colspan="8" style="font-size: 10px; text-align: left; background-color: #ffffff; color: #475569;">
                 Period:
                 @if(($meta['from_date'] ?? '') === ($meta['to_date'] ?? ''))
                     {{ $meta['from_date'] ?? '-' }}
@@ -21,7 +21,7 @@
             </th>
         </tr>
         <tr>
-            <th colspan="7" style="font-size: 10px; text-align: left; background-color: #f8fafc; color: #0f172a;">
+            <th colspan="8" style="font-size: 10px; text-align: left; background-color: #f8fafc; color: #0f172a;">
                 Employees: {{ $meta['total_employees'] ?? 0 }}
                 | Working Hours: {{ $meta['total_hours'] ?? '0.0' }}
                 | Plan Qty: {{ $meta['total_plan'] ?? 0 }}
@@ -39,6 +39,7 @@
             <th style="background-color: #1e3a5f; color: #ffffff; font-weight: bold; text-align: center; border: 1px solid #cbd5e1;">BRAND</th>
             <th style="background-color: #1e3a5f; color: #ffffff; font-weight: bold; text-align: center; border: 1px solid #cbd5e1;">STYLE</th>
             <th style="background-color: #1e3a5f; color: #ffffff; font-weight: bold; text-align: center; border: 1px solid #cbd5e1;">QTY</th>
+            <th style="background-color: #1e3a5f; color: #ffffff; font-weight: bold; text-align: right; border: 1px solid #cbd5e1;">HRS</th>
             <th style="background-color: #1e3a5f; color: #ffffff; font-weight: bold; text-align: right; border: 1px solid #cbd5e1;">ISSUE</th>
             <th style="background-color: #1e3a5f; color: #ffffff; font-weight: bold; text-align: right; border: 1px solid #cbd5e1;">FINISH</th>
             <th style="background-color: #1e3a5f; color: #ffffff; font-weight: bold; text-align: right; border: 1px solid #cbd5e1;">PENDING</th>
@@ -54,13 +55,13 @@
             <tr>
                 <td colspan="2" style="background-color: #e2e8f0; border: 1px solid #cbd5e1;"></td>
                 <td colspan="2" style="background-color: #e2e8f0; color: #0f172a; font-weight: bold; text-align: left; border: 1px solid #cbd5e1;">{{ $g['work'] ?? '' }}{{ !empty($g['work_target_label']) ? ' ' . $g['work_target_label'] : '' }}</td>
-                <td colspan="3" style="background-color: #e2e8f0; color: #1d4ed8; font-weight: bold; text-align: left; border: 1px solid #cbd5e1;">{{ count($empGroups) === 1 ? ($g['employee'] ?? '') : '' }}</td>
+                <td colspan="4" style="background-color: #e2e8f0; color: #1d4ed8; font-weight: bold; text-align: left; border: 1px solid #cbd5e1;">{{ count($empGroups) === 1 ? ($g['employee'] ?? '') : '' }}</td>
             </tr>
             @foreach($empGroups as $eg)
                 @if(count($empGroups) > 1)
                     <tr>
                         <td colspan="4" style="background-color: #f1f5f9; border: 1px solid #cbd5e1;"></td>
-                        <td colspan="3" style="background-color: #f1f5f9; color: #1d4ed8; font-weight: bold; text-align: left; border: 1px solid #cbd5e1;">{{ $eg['employee'] ?? '' }}</td>
+                        <td colspan="4" style="background-color: #f1f5f9; color: #1d4ed8; font-weight: bold; text-align: left; border: 1px solid #cbd5e1;">{{ $eg['employee'] ?? '' }}</td>
                     </tr>
                 @endif
                 @foreach(($eg['items'] ?? []) as $idx => $item)
@@ -70,24 +71,27 @@
                         <td style="background-color: {{ $bg }}; text-align: center; border: 1px solid #cbd5e1;">{{ $item['brand'] ?? '-' }}</td>
                         <td style="background-color: {{ $bg }}; text-align: center; border: 1px solid #cbd5e1;">{{ $item['style'] ?? '-' }}</td>
                         <td style="background-color: {{ $bg }}; text-align: center; border: 1px solid #cbd5e1;">{{ $item['qty'] ?? '-' }}</td>
+                        <td style="background-color: {{ $bg }}; text-align: right; border: 1px solid #cbd5e1;">{{ $item['hrs'] ?? '0.0' }}</td>
                         <td style="background-color: {{ $bg }}; text-align: right; border: 1px solid #cbd5e1;">{{ $item['issue'] ?? '0' }}</td>
                         <td style="background-color: {{ $bg }}; color: #15803d; font-weight: bold; text-align: right; border: 1px solid #cbd5e1;">{{ $item['finish'] ?? '0' }}</td>
                         <td style="background-color: {{ $bg }}; color: #b91c1c; text-align: right; border: 1px solid #cbd5e1;">{{ $item['pending'] ?? '0' }}</td>
                     </tr>
                 @endforeach
                 <tr>
-                    <td colspan="5" style="background-color: #f1f5f9; border: 1px solid #cbd5e1; text-align: right; font-size: 9px; color: #475569;">
+                    <td colspan="4" style="background-color: #f1f5f9; border: 1px solid #cbd5e1; text-align: right; font-size: 9px; color: #475569;">
                         @if(($eg['target'] ?? 0) > 0)
                             Target: {{ $eg['target_fmt'] }} | {{ $eg['target_status'] }} ({{ $eg['target_pct'] }}%)
                         @endif
                     </td>
+                    <td style="background-color: #f1f5f9; color: #0f172a; font-weight: bold; text-align: right; border: 1px solid #cbd5e1;">{{ $eg['total_hours_fmt'] ?? '' }}</td>
+                    <td style="background-color: #f1f5f9; border: 1px solid #cbd5e1;"></td>
                     <td style="background-color: #f1f5f9; color: #0f172a; font-weight: bold; text-align: right; border: 1px solid #cbd5e1;">{{ $eg['total_finish_fmt'] ?? '0' }}</td>
                     <td style="background-color: #f1f5f9; border: 1px solid #cbd5e1;"></td>
                 </tr>
             @endforeach
             @if(count($empGroups) > 1)
                 <tr>
-                    <td colspan="4" style="background-color: #e2e8f0; border: 1px solid #cbd5e1; text-align: right; font-size: 9px; color: #334155;">
+                    <td colspan="5" style="background-color: #e2e8f0; border: 1px solid #cbd5e1; text-align: right; font-size: 9px; color: #334155;">
                         @if(($g['target'] ?? 0) > 0)
                             Target: {{ $g['target_fmt'] }} | {{ $g['target_status'] }} ({{ $g['target_pct'] }}%)
                         @endif
@@ -99,12 +103,13 @@
             @endif
         @empty
             <tr>
-                <td colspan="7" style="text-align: center; border: 1px solid #cbd5e1;">No records found for selected filters.</td>
+                <td colspan="8" style="text-align: center; border: 1px solid #cbd5e1;">No records found for selected filters.</td>
             </tr>
         @endforelse
     </tbody>
     @if(!empty($groups))
         @php
+            $sumHrs = 0;
             $sumIssue = 0;
             $sumFinish = 0;
             $sumFinishTargeted = 0;
@@ -113,14 +118,15 @@
         @endphp
         <tfoot>
             <tr>
-                <td colspan="7"></td>
+                <td colspan="8"></td>
             </tr>
             <tr>
-                <th colspan="7" style="font-size: 11px; font-weight: bold; text-align: left; background-color: #ffffff; color: #0f172a;">SERVICE SUMMARY</th>
+                <th colspan="8" style="font-size: 11px; font-weight: bold; text-align: left; background-color: #ffffff; color: #0f172a;">SERVICE SUMMARY</th>
             </tr>
             <tr>
                 <th style="background-color: #1e3a5f; color: #ffffff; font-weight: bold; text-align: left; border: 1px solid #cbd5e1;">SERVICE</th>
                 <th style="background-color: #1e3a5f; color: #ffffff; font-weight: bold; text-align: center; border: 1px solid #cbd5e1;">EMPLOYEES</th>
+                <th style="background-color: #1e3a5f; color: #ffffff; font-weight: bold; text-align: right; border: 1px solid #cbd5e1;">HRS</th>
                 <th style="background-color: #1e3a5f; color: #ffffff; font-weight: bold; text-align: right; border: 1px solid #cbd5e1;">ISSUE</th>
                 <th style="background-color: #1e3a5f; color: #ffffff; font-weight: bold; text-align: right; border: 1px solid #cbd5e1;">FINISH</th>
                 <th style="background-color: #1e3a5f; color: #ffffff; font-weight: bold; text-align: right; border: 1px solid #cbd5e1;">PENDING</th>
@@ -130,6 +136,7 @@
             @foreach($groups as $sIdx => $g)
                 @php
                     $empCount = !empty($g['employees']) ? count($g['employees']) : 1;
+                    $sumHrs += (float) ($g['service_hours'] ?? 0);
                     $sumIssue += (float) ($g['total_issue'] ?? 0);
                     $sumFinish += (float) ($g['total_finish'] ?? 0);
                     if ((float) ($g['target'] ?? 0) > 0) {
@@ -145,6 +152,7 @@
                 <tr>
                     <td style="background-color: {{ $sBg }}; font-weight: bold; text-align: left; border: 1px solid #cbd5e1;">{{ $g['work'] ?? '' }}{{ !empty($g['work_target_label']) ? ' ' . $g['work_target_label'] : '' }}</td>
                     <td style="background-color: {{ $sBg }}; text-align: center; border: 1px solid #cbd5e1;">{{ $empCount }}</td>
+                    <td style="background-color: {{ $sBg }}; text-align: right; border: 1px solid #cbd5e1;">{{ $g['service_hours_fmt'] ?? number_format((float) ($g['service_hours'] ?? 0), 1) }}</td>
                     <td style="background-color: {{ $sBg }}; text-align: right; border: 1px solid #cbd5e1;">{{ $g['total_issue_fmt'] ?? '0' }}</td>
                     <td style="background-color: {{ $sBg }}; color: #15803d; font-weight: bold; text-align: right; border: 1px solid #cbd5e1;">{{ $g['total_finish_fmt'] ?? '0' }}</td>
                     <td style="background-color: {{ $sBg }}; color: #b91c1c; text-align: right; border: 1px solid #cbd5e1;">{{ $g['total_pending_fmt'] ?? '0' }}</td>
@@ -167,6 +175,7 @@
             <tr>
                 <td style="background-color: #e2e8f0; font-weight: bold; text-align: left; border: 1px solid #cbd5e1;">TOTAL</td>
                 <td style="background-color: #e2e8f0; font-weight: bold; text-align: center; border: 1px solid #cbd5e1;">-</td>
+                <td style="background-color: #e2e8f0; font-weight: bold; text-align: right; border: 1px solid #cbd5e1;">{{ number_format($sumHrs, 1) }}</td>
                 <td style="background-color: #e2e8f0; font-weight: bold; text-align: right; border: 1px solid #cbd5e1;">{{ number_format($sumIssue, 0) }}</td>
                 <td style="background-color: #e2e8f0; color: #15803d; font-weight: bold; text-align: right; border: 1px solid #cbd5e1;">{{ number_format($sumFinish, 0) }}</td>
                 <td style="background-color: #e2e8f0; color: #b91c1c; font-weight: bold; text-align: right; border: 1px solid #cbd5e1;">{{ number_format($sumPending, 0) }}</td>
