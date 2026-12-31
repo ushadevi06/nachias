@@ -4038,7 +4038,7 @@ class ProductionReportController extends Controller
             $serviceIds = $services->pluck('id')->all();
             $jcQtyById = $matchingJcs->pluck('grand_total_qty', 'id')->all();
             foreach ($serviceIds as $svcId) {
-                $serviceWipSums[$svcId] = $totalCuttingSum;
+                $serviceWipSums[$svcId] = 0.0;
             }
 
             // Global totals across all matching job cards
@@ -4081,9 +4081,8 @@ class ProductionReportController extends Controller
                         $issued = (float) $cs->issued;
                         $completed = (float) $cs->completed;
                         if ($issued > 0 || $completed > 0) {
-                            $jcQty = (float) ($jcQtyById[$cs->job_card_entry_id] ?? 0);
                             $wip = max(0, $issued - $completed);
-                            $serviceWipSums[$cs->service_id] = ($serviceWipSums[$cs->service_id] ?? 0) - $jcQty + $wip;
+                            $serviceWipSums[$cs->service_id] = ($serviceWipSums[$cs->service_id] ?? 0) + $wip;
                         }
                     }
                 }
@@ -4269,10 +4268,10 @@ class ProductionReportController extends Controller
                         } elseif ($wip > 0) {
                             $serviceCols['svc_' . $svc->id] = '<span class="fw-bold text-dark">' . number_format($wip, 0) . '</span>';
                         } else {
-                            $serviceCols['svc_' . $svc->id] = '<span class="text-muted">' . number_format($totalCuttingQty, 0) . '</span>';
+                            $serviceCols['svc_' . $svc->id] = '<span class="text-muted">-</span>';
                         }
                     } else {
-                        $serviceCols['svc_' . $svc->id] = '<span class="text-muted">' . number_format($totalCuttingQty, 0) . '</span>';
+                        $serviceCols['svc_' . $svc->id] = '<span class="text-muted">-</span>';
                     }
                 }
 
