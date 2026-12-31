@@ -83,6 +83,8 @@ class SalesMarketingReportController extends Controller
                     if ($search) {
                         $countQuery->where(function($q) use ($search) {
                             $q->where('so_no', 'like', "%{$search}%")
+                              ->orWhere('order_no', 'like', "%{$search}%")
+                              ->orWhere('orderaxe_ref_id', 'like', "%{$search}%")
                               ->orWhereHas('customer', function($c) use ($search) {
                                   $c->where('name', 'like', "%{$search}%");
                               });
@@ -3153,6 +3155,8 @@ class SalesMarketingReportController extends Controller
                     if ($search) {
                         $countQuery->where(function($q) use ($search) {
                             $q->where('so_no', 'like', "%{$search}%")
+                              ->orWhere('order_no', 'like', "%{$search}%")
+                              ->orWhere('orderaxe_ref_id', 'like', "%{$search}%")
                               ->orWhereHas('customer', function($c) use ($search) {
                                   $c->where('name', 'like', "%{$search}%");
                               });

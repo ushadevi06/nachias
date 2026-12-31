@@ -181,9 +181,9 @@ function buildStageWipHeaders(services, stageName) {
     theadHtml += '<th class="text-center" style="background-color: #fed7aa; min-width: 75px;">Days in WIP</th>';
     theadHtml += '<th class="text-center" style="background-color: #fed7aa; min-width: 95px;">' + (stageName || 'Cutting') + ' sent Date</th>';
     theadHtml += '<th class="text-center" style="background-color: #fed7aa; min-width: 75px;">Days taken</th>';
+    theadHtml += '<th class="text-center" style="background-color: #bbf7d0; min-width: 85px;">Store Stock</th>';
     theadHtml += '<th class="text-center" style="background-color: #fed7aa; min-width: 95px;">Outward Date</th>';
     theadHtml += '<th class="text-center" style="background-color: #fed7aa; min-width: 110px;">Outward Unit</th>';
-    theadHtml += '<th class="text-center" style="background-color: #bbf7d0; min-width: 85px;">Store Stock</th>';
     theadHtml += '</tr>';
 
     $('#stageWiseWipThead').html(theadHtml);
@@ -208,9 +208,9 @@ function buildStageWipHeaders(services, stageName) {
     tfootHtml += '<th>-</th>';
     tfootHtml += '<th>-</th>';
     tfootHtml += '<th>-</th>';
-    tfootHtml += '<th>-</th>';
-    tfootHtml += '<th>-</th>';
     tfootHtml += '<th id="foot_store_stock" class="text-center text-success fs-6">-</th>';
+    tfootHtml += '<th>-</th>';
+    tfootHtml += '<th>-</th>';
     tfootHtml += '</tr>';
 
     $('#stageWiseWipTfoot').html(tfootHtml);
@@ -292,9 +292,9 @@ function initStageWipDataTable(services, stageId) {
     });
     columns.push({ data: 'cutting_sent_date', className: 'text-center text-nowrap' });
     columns.push({ data: 'days_taken', className: 'text-center' });
+    columns.push({ data: 'store_stock', className: 'text-center fw-bold text-success' });
     columns.push({ data: 'outward_date', className: 'text-center text-nowrap' });
     columns.push({ data: 'outward_unit', className: 'text-center text-nowrap' });
-    columns.push({ data: 'store_stock', className: 'text-center fw-bold text-success' });
 
     window.stageWiseWipDt = $('#stageWiseWipTable').DataTable({
         processing: true,

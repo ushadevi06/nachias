@@ -2329,7 +2329,24 @@ class ProductionReportController extends Controller
         $jcQuery = JobCardEntry::whereBetween('job_card_date', [$calcFromDate, $calcToDate])
             ->with('serviceProvider');
         if ($unitId) {
-            $jcQuery->where('service_provider_id', $unitId);
+            $jcQuery->where(function ($uq) use ($stageId, $unitId) {
+                $uq->whereExists(function ($opSub) use ($stageId, $unitId) {
+                    $opSub->select(DB::raw(1))
+                        ->from('job_card_operations as jco_u')
+                        ->whereColumn('jco_u.job_card_entry_id', 'job_card_entries.id')
+                        ->where('jco_u.operation_stage_id', $stageId)
+                        ->where('jco_u.service_provider_id', $unitId);
+                })->orWhere(function ($fallbackQ) use ($stageId, $unitId) {
+                    $fallbackQ->where('job_card_entries.service_provider_id', $unitId)
+                        ->whereNotExists(function ($opAny) use ($stageId) {
+                            $opAny->select(DB::raw(1))
+                                ->from('job_card_operations as jco_any')
+                                ->whereColumn('jco_any.job_card_entry_id', 'job_card_entries.id')
+                                ->where('jco_any.operation_stage_id', $stageId)
+                                ->whereNotNull('jco_any.service_provider_id');
+                        });
+                });
+            });
         }
         $jobCards = $jcQuery->get();
 
@@ -3747,7 +3764,27 @@ class ProductionReportController extends Controller
                     ->leftJoin('process_schedules', 'tasks.stage_id', '=', 'process_schedules.id')
                     ->whereColumn('tasks.job_card_entry_id', 'job_card_entries.id')
                     ->whereNull('tasks.deleted_at')
-                    ->whereRaw('COALESCE(process_schedules.operation_stage_id, tasks.stage_id) > ?', [$stageId]);
+                    ->where(function ($lq) use ($stageId) {
+                        $lq->whereExists(function ($laterOp) use ($stageId) {
+                            $laterOp->select(DB::raw(1))
+                                ->from('job_card_operations as jco_later')
+                                ->whereColumn('jco_later.job_card_entry_id', 'job_card_entries.id')
+                                ->whereRaw('jco_later.operation_stage_id = COALESCE(process_schedules.operation_stage_id, tasks.stage_id)')
+                                ->whereRaw('jco_later.id > (
+                                    SELECT MAX(jco_cur.id)
+                                    FROM job_card_operations as jco_cur
+                                    WHERE jco_cur.job_card_entry_id = job_card_entries.id
+                                      AND jco_cur.operation_stage_id = ?
+                                )', [$stageId]);
+                        })->orWhere(function ($noCurOp) use ($stageId) {
+                            $noCurOp->whereNotExists(function ($curCheck) use ($stageId) {
+                                $curCheck->select(DB::raw(1))
+                                    ->from('job_card_operations as jco_cur2')
+                                    ->whereColumn('jco_cur2.job_card_entry_id', 'job_card_entries.id')
+                                    ->where('jco_cur2.operation_stage_id', $stageId);
+                            })->whereRaw('COALESCE(process_schedules.operation_stage_id, tasks.stage_id) > ?', [$stageId]);
+                        });
+                    });
             });
 
         if ((int) $stageId > 1) {
@@ -3766,6 +3803,27 @@ class ProductionReportController extends Controller
                         ->whereColumn('job_card_operations.job_card_entry_id', 'job_card_entries.id')
                         ->where('job_card_operations.operation_stage_id', $stageId)
                         ->whereNotNull('job_card_operations.inward_date');
+                })
+                ->orWhereExists(function ($prevTask) use ($stageId) {
+                    $prevTask->select(DB::raw(1))
+                        ->from('tasks')
+                        ->leftJoin('process_schedules', 'tasks.stage_id', '=', 'process_schedules.id')
+                        ->whereColumn('tasks.job_card_entry_id', 'job_card_entries.id')
+                        ->whereNull('tasks.deleted_at')
+                        ->where('tasks.status', 'Completed')
+                        ->whereRaw('COALESCE(process_schedules.operation_stage_id, tasks.stage_id) = (
+                            SELECT jco_prev.operation_stage_id
+                            FROM job_card_operations as jco_prev
+                            WHERE jco_prev.job_card_entry_id = job_card_entries.id
+                              AND jco_prev.id < (
+                                  SELECT MIN(jco_cur.id)
+                                  FROM job_card_operations as jco_cur
+                                  WHERE jco_cur.job_card_entry_id = job_card_entries.id
+                                    AND jco_cur.operation_stage_id = ?
+                              )
+                            ORDER BY jco_prev.id DESC
+                            LIMIT 1
+                        )', [$stageId]);
                 });
             });
         }
@@ -3796,7 +3854,24 @@ class ProductionReportController extends Controller
             $jcQuery->where('brand_id', $brandId);
         }
         if ($unitId) {
-            $jcQuery->where('service_provider_id', $unitId);
+            $jcQuery->where(function ($uq) use ($stageId, $unitId) {
+                $uq->whereExists(function ($opSub) use ($stageId, $unitId) {
+                    $opSub->select(DB::raw(1))
+                        ->from('job_card_operations as jco_u')
+                        ->whereColumn('jco_u.job_card_entry_id', 'job_card_entries.id')
+                        ->where('jco_u.operation_stage_id', $stageId)
+                        ->where('jco_u.service_provider_id', $unitId);
+                })->orWhere(function ($fallbackQ) use ($stageId, $unitId) {
+                    $fallbackQ->where('job_card_entries.service_provider_id', $unitId)
+                        ->whereNotExists(function ($opAny) use ($stageId) {
+                            $opAny->select(DB::raw(1))
+                                ->from('job_card_operations as jco_any')
+                                ->whereColumn('jco_any.job_card_entry_id', 'job_card_entries.id')
+                                ->where('jco_any.operation_stage_id', $stageId)
+                                ->whereNotNull('jco_any.service_provider_id');
+                        });
+                });
+            });
         }
 
         if ($search !== '') {
