@@ -14,7 +14,7 @@
                 <h4>Swatch Details ({{ $swatch->swatch_no }})</h4>
                 <div class="d-flex gap-2 flex-wrap">
                     @if(!empty($firstArtNo))
-                    <button type="button" class="btn btn-primary" id="generateBarcodeBtn" data-bs-toggle="modal" data-bs-target="#barcodeModal" data-art-no="{{ $firstArtNo }}" data-swatch-no="{{ $swatch->swatch_no }}">
+                    <button type="button" class="btn btn-primary" id="generateBarcodeBtn" onclick="openSwatchBarcodeModal()" data-art-no="{{ $firstArtNo }}" data-swatch-no="{{ $swatch->swatch_no }}">
                         <i class="ri ri-barcode-line me-1"></i> Generate Barcode
                     </button>
                     @endif
@@ -328,6 +328,16 @@
     }
 </style>
 <script>
+    function openSwatchBarcodeModal() {
+        var el = document.getElementById('barcodeModal');
+        if (!el) return;
+        if (typeof bootstrap !== 'undefined' && bootstrap.Modal) {
+            bootstrap.Modal.getOrCreateInstance(el).show();
+        } else if (window.jQuery && $.fn.modal) {
+            $('#barcodeModal').modal('show');
+        }
+    }
+
     $(function () {
         $('#printBarcodeBtn').on('click', function () {
             var content = document.getElementById('barcodePrintArea').innerHTML;
