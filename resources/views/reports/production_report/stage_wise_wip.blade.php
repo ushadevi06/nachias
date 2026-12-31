@@ -114,7 +114,7 @@ window.initStageWiseWipTable = function() {
     if (services && services.length) {
         window.currentWipServices = services;
         buildStageWipHeaders(services, stageText);
-        initStageWipDataTable(services, stageId);
+        initStageWipDataTable(services, stageId, stageText);
     } else {
         var fromDate = $('.start_date').val() || '';
         var toDate = $('.end_date').val() || '';
