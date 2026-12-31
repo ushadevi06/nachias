@@ -143,7 +143,7 @@ window.initStageWiseWipTable = function() {
                 if (meta.abstract_matrix) {
                     buildStageWipMatrix(meta.abstract_matrix);
                 }
-                initStageWipDataTable(meta.services, stageId);
+                initStageWipDataTable(meta.services, stageId, meta.stage_name);
             },
             error: function(xhr, status, error) {
                 $('#stageWiseWipTbody').html('<tr><td colspan="20" class="text-center py-4 text-danger fw-bold">Failed to load Stage WIP records (' + (xhr.status || status) + '). Please try again.</td></tr>');
@@ -158,12 +158,15 @@ window.initStageWiseWipTable = function() {
 };
 
 function buildStageWipHeaders(services, stageName) {
+    var isCuttingStage = String(stageName || '').toUpperCase().indexOf('CUTTING') !== -1;
     var theadHtml = '<tr>';
     theadHtml += '<th class="text-center" style="background-color: #e0f2fe; width: 45px;">S. No</th>';
     theadHtml += '<th class="text-center" style="background-color: #e0f2fe; min-width: 85px;">Date</th>';
     theadHtml += '<th class="text-center" style="background-color: #e0f2fe; min-width: 85px;">Inward Date</th>';
     theadHtml += '<th class="text-center" style="background-color: #e0f2fe; min-width: 95px;">CUT NO</th>';
-    theadHtml += '<th class="text-center" style="background-color: #e0f2fe; min-width: 80px;">UOM / MTRS</th>';
+    if (isCuttingStage) {
+        theadHtml += '<th class="text-center" style="background-color: #e0f2fe; min-width: 80px;">UOM / MTRS</th>';
+    }
     theadHtml += '<th class="text-center" style="background-color: #e0f2fe; min-width: 110px;">STYLE</th>';
     theadHtml += '<th class="text-center" style="background-color: #e0f2fe; min-width: 75px;">SLEEVE (Full)</th>';
     theadHtml += '<th class="text-center" style="background-color: #e0f2fe; min-width: 75px;">SLEEVE (Half)</th>';
@@ -194,7 +197,9 @@ function buildStageWipHeaders(services, stageName) {
     tfootHtml += '<th>-</th>';
     tfootHtml += '<th>-</th>';
     tfootHtml += '<th>-</th>';
-    tfootHtml += '<th id="foot_mtrs" class="text-center text-primary">-</th>';
+    if (isCuttingStage) {
+        tfootHtml += '<th id="foot_mtrs" class="text-center text-primary">-</th>';
+    }
     tfootHtml += '<th>-</th>';
     tfootHtml += '<th id="foot_fs" class="text-center">-</th>';
     tfootHtml += '<th id="foot_hs" class="text-center">-</th>';
@@ -237,19 +242,23 @@ function buildServiceCheckboxes(services) {
     $('#serviceColumnCheckboxes').html(chkHtml);
 }
 
-function initStageWipDataTable(services, stageId) {
+function initStageWipDataTable(services, stageId, stageName) {
     if ($.fn.DataTable.isDataTable('#stageWiseWipTable')) {
         $('#stageWiseWipTable').DataTable().clear().destroy();
         $('#stageWiseWipTbody').empty();
     }
 
+    var isCuttingStage = String(stageName || '').toUpperCase().indexOf('CUTTING') !== -1;
     var columns = [
         { data: 's_no', className: 'text-center' },
         { data: 'date', className: 'text-center text-nowrap' },
         { data: 'inward_date', className: 'text-center text-nowrap' },
-        { data: 'cut_no', className: 'text-center' },
-        { data: 'mtrs', className: 'text-center' },
-        {
+        { data: 'cut_no', className: 'text-center' }
+    ];
+    if (isCuttingStage) {
+        columns.push({ data: 'mtrs', className: 'text-center' });
+    }
+    columns.push({
             data: 'style',
             className: 'text-center text-nowrap',
             render: function(data, type, row) {
@@ -271,7 +280,7 @@ function initStageWipDataTable(services, stageId) {
         { data: 'hs_qty', className: 'text-center' },
         { data: 'total_cutting_qty', className: 'text-center text-primary fw-bold' },
         { data: 'delivery_date', className: 'text-center text-nowrap' }
-    ];
+    );
 
     $.each(services, function(idx, s) {
         columns.push({

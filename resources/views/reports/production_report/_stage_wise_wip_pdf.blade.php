@@ -142,6 +142,7 @@
     $tickSvg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="14" height="14"><path fill="none" stroke="#16a34a" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>';
     $tickDataUri = 'data:image/svg+xml;base64,' . base64_encode($tickSvg);
     $stageName = $meta['stage_name'] ?? 'CUTTING';
+    $isCuttingStage = stripos($stageName, 'CUTTING') !== false;
     $totals = $meta['totals'] ?? [];
     $matrix = $meta['abstract_matrix'] ?? null;
 @endphp
@@ -170,27 +171,29 @@
 <table class="wip-table">
     <thead>
         <tr>
-            <th class="bg-info-soft" style="width: 24px;">S.No</th>
-            <th class="bg-info-soft nowrap" style="width: 52px;">Date</th>
-            <th class="bg-info-soft" style="width: 66px;">CUT NO</th>
-            <th class="bg-info-soft" style="width: 46px;">UOM / MTRS</th>
-            <th class="bg-info-soft" style="width: 68px;">STYLE</th>
-            <th class="bg-info-soft" style="width: 36px;">SLEEVE (Full)</th>
-            <th class="bg-info-soft" style="width: 36px;">SLEEVE (Half)</th>
-            <th class="bg-info-mid" style="width: 48px;">TOTAL {{ strtoupper($stageName) }} QTY</th>
-            <th class="bg-info-soft nowrap" style="width: 52px;">Delivery Date</th>
+            <th class="bg-info-soft" style="width: 26px;">S.No</th>
+            <th class="bg-info-soft nowrap" style="width: 58px;">Date</th>
+            <th class="bg-info-soft" style="width: 82px;">CUT NO</th>
+            @if($isCuttingStage)
+                <th class="bg-info-soft" style="width: 48px;">UOM / MTRS</th>
+            @endif
+            <th class="bg-info-soft" style="width: 88px;">STYLE</th>
+            <th class="bg-info-soft" style="width: 38px;">SLEEVE (Full)</th>
+            <th class="bg-info-soft" style="width: 38px;">SLEEVE (Half)</th>
+            <th class="bg-info-mid" style="width: 54px;">TOTAL {{ strtoupper($stageName) }} QTY</th>
+            <th class="bg-info-soft nowrap" style="width: 58px;">Delivery Date</th>
             @foreach($visibleServices as $svc)
                 @php
                     $svcLabel = $svc['code'] ?: ($svc['name'] ?? ('SVC ' . $svc['id']));
                 @endphp
-                <th class="bg-svc">{{ $svcLabel }}</th>
+                <th class="bg-svc" style="width: 36px;">{{ $svcLabel }}</th>
             @endforeach
-            <th class="bg-timeline" style="width: 32px;">Days in WIP</th>
-            <th class="bg-timeline nowrap" style="width: 52px;">{{ ucfirst(strtolower($stageName)) }} sent Date</th>
-            <th class="bg-timeline" style="width: 32px;">Days taken</th>
-            <th class="bg-store" style="width: 42px;">Store Stock</th>
-            <th class="bg-timeline nowrap" style="width: 52px;">Outward Date</th>
-            <th class="bg-timeline" style="width: 56px;">Outward Unit</th>
+            <th class="bg-timeline" style="width: 36px;">Days in WIP</th>
+            <th class="bg-timeline nowrap" style="width: 60px;">{{ ucfirst(strtolower($stageName)) }} sent Date</th>
+            <th class="bg-timeline" style="width: 36px;">Days taken</th>
+            <th class="bg-store" style="width: 44px;">Store Stock</th>
+            <th class="bg-timeline nowrap" style="width: 58px;">Outward Date</th>
+            <th class="bg-timeline" style="width: 82px;">Outward Unit</th>
         </tr>
     </thead>
     <tbody>
@@ -199,7 +202,9 @@
                 <td>{{ $row['s_no'] ?? '' }}</td>
                 <td class="nowrap">{{ $row['date'] ?? '-' }}</td>
                 <td class="fw-bold">{{ trim(strip_tags(html_entity_decode($row['cut_no'] ?? '-'))) }}</td>
-                <td>{{ $row['mtrs'] ?? '-' }}</td>
+                @if($isCuttingStage)
+                    <td>{{ $row['mtrs'] ?? '-' }}</td>
+                @endif
                 <td>{{ trim(strip_tags(html_entity_decode($row['style'] ?? '-'))) }}</td>
                 <td>{{ $row['fs_qty'] ?? '-' }}</td>
                 <td>{{ $row['hs_qty'] ?? '-' }}</td>
@@ -212,7 +217,7 @@
                         $isMuted = strpos($rawVal, 'text-muted') !== false;
                         $cleanVal = trim(strip_tags(html_entity_decode($rawVal)));
                     @endphp
-                    <td>
+                    <td style="width: 36px;">
                         @if($isTick)
                             <img src="{{ $tickDataUri }}" alt="Done" class="tick-img">
                         @elseif($isMuted)
@@ -231,7 +236,7 @@
             </tr>
         @empty
             <tr>
-                <td colspan="{{ 15 + count($visibleServices) }}" class="text-muted" style="padding: 14px;">No records found</td>
+                <td colspan="{{ ($isCuttingStage ? 15 : 14) + count($visibleServices) }}" class="text-muted" style="padding: 14px;">No records found</td>
             </tr>
         @endforelse
     </tbody>
@@ -241,7 +246,9 @@
                 <td class="text-right">TOTAL</td>
                 <td>-</td>
                 <td>-</td>
-                <td class="text-primary">{{ $totals['mtrs'] ?? '0' }}</td>
+                @if($isCuttingStage)
+                    <td class="text-primary">{{ $totals['mtrs'] ?? '0' }}</td>
+                @endif
                 <td>-</td>
                 <td>{{ $totals['fs_qty'] ?? '0' }}</td>
                 <td>{{ $totals['hs_qty'] ?? '0' }}</td>
