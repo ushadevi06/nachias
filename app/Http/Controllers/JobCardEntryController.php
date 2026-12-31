@@ -129,7 +129,7 @@ class JobCardEntryController extends Controller
                 if (auth()->id() == 1 || auth()->user()->can('view_details job-card')) {
                     $action .= '<a href="' . url('job_card_entries/view/' . $jc->id) . '" class="dropdown-item"><i class="icon-base ri ri-eye-line me-2"></i>View</a>';
                 }
-                if (!$isClosed && (auth()->id() == 1 || auth()->user()->can('issue-item job-card'))) {
+                if (auth()->id() == 1 || auth()->user()->can('issue-item job-card')) {
                     $action .= '<a href="' . url('job_card_entries/view-item/' . $jc->id) . '" class="dropdown-item"><i class="icon-base ri ri-list-check-2 me-2"></i>Issue Item</a>';
                 }
                 $isCanvas = (isset($jc->brand) && stripos($jc->brand->brand_name ?? '', 'CANVAS') !== false);
@@ -5503,9 +5503,6 @@ class JobCardEntryController extends Controller
             $jobCard = $currentIssueItem->jobCard;
         } else {
             $jobCard = JobCardEntry::findOrFail($id);
-        if (strtolower($jobCard->status ?? '') === 'closed') {
-            return redirect('job_card_entries')->with('danger', 'Closed Job Card cannot be deleted.');
-        }
             $currentIssueItem = $jobCard->issueItems->first();
         }
 

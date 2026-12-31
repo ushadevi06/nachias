@@ -387,6 +387,7 @@
                                             @endphp
                                             <tr data-line="{{ $lineNum }}">
                                                 <td>
+                                                    @if(strtolower($jobCard->status ?? '') !== 'closed')
                                                     <button type="button" class="btn btn-sm btn-icon edit-item-btn text-primary" data-bs-toggle="modal" data-bs-target="#editItemModal"
                                                         data-store="{{ $jobCard->issueStore->store_type_name ?? '-' }}" 
                                                         data-item="{{ $itemDisplayNamePlain }}" 
@@ -407,6 +408,7 @@
                                                         title="Edit">
                                                         <i class="ri ri-edit-line"></i>
                                                     </button>
+                                                    @endif
                                                     @if($savedItem && !empty($savedItem->barcode_no))
                                                         <a href="{{ route('job_card_entries.barcode_matrix', $savedItem->id) }}" class="btn btn-sm btn-icon text-success" title="Print Barcode" target="_blank">
                                                             <i class="ri ri-barcode-line"></i>
@@ -507,6 +509,7 @@
                                                     $defaultQty = $savedItem->qty_issue ?? ($savedItem ? $savedItem->qty_used : (($item->mtr > 0) ? $item->mtr : $calcQty));
                                                 @endphp
                                                 <td>
+                                                    @if(strtolower($jobCard->status ?? '') !== 'closed')
                                                     <button type="button" class="btn btn-sm btn-icon edit-item-btn text-primary" data-bs-toggle="modal" data-bs-target="#editItemModal"
                                                         data-store="{{ $jobCard->issueStore->store_type_name ?? '-' }}" 
                                                         data-item="{{ $materialName }}" 
@@ -526,6 +529,7 @@
                                                         title="Edit">
                                                         <i class="ri ri-edit-line"></i>
                                                     </button>
+                                                    @endif
                                                     {{-- Barcode Printing removed for Accessories as per user request --}}
                                                 </td>
                                                 <td>{{ $lineNumAcc++ }}</td>
@@ -635,6 +639,7 @@
                                             @endphp
                                             <tr data-line="{{ $lineNumDhoti }}">
                                                 <td>
+                                                    @if(strtolower($jobCard->status ?? '') !== 'closed')
                                                     <button type="button" class="btn btn-sm btn-icon edit-item-btn text-primary" data-bs-toggle="modal" data-bs-target="#editItemModal"
                                                         data-store="Dhoti Store"
                                                         data-item="{{ $materialName }}"
@@ -654,6 +659,7 @@
                                                         title="Edit">
                                                         <i class="ri ri-edit-line"></i>
                                                     </button>
+                                                    @endif
                                                 </td>
                                                 <td>{{ $lineNumDhoti++ }}</td>
                                                 <td>Dhoti Store</td>
