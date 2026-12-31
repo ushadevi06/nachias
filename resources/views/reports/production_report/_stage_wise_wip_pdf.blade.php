@@ -189,6 +189,8 @@
             <th class="bg-timeline nowrap" style="width: 52px;">{{ ucfirst(strtolower($stageName)) }} sent Date</th>
             <th class="bg-timeline" style="width: 32px;">Days taken</th>
             <th class="bg-store" style="width: 42px;">Store Stock</th>
+            <th class="bg-timeline nowrap" style="width: 52px;">Outward Date</th>
+            <th class="bg-timeline" style="width: 56px;">Outward Unit</th>
         </tr>
     </thead>
     <tbody>
@@ -224,10 +226,12 @@
                 <td class="nowrap">{{ $row['cutting_sent_date'] ?? '-' }}</td>
                 <td>{{ $row['days_taken'] ?? '-' }}</td>
                 <td class="text-success">{{ $row['store_stock'] ?? '-' }}</td>
+                <td class="nowrap">{{ $row['outward_date'] ?? '-' }}</td>
+                <td>{{ trim(strip_tags(html_entity_decode($row['outward_unit'] ?? '-'))) ?: '-' }}</td>
             </tr>
         @empty
             <tr>
-                <td colspan="{{ 13 + count($visibleServices) }}" class="text-muted" style="padding: 14px;">No records found</td>
+                <td colspan="{{ 15 + count($visibleServices) }}" class="text-muted" style="padding: 14px;">No records found</td>
             </tr>
         @endforelse
     </tbody>
@@ -250,6 +254,8 @@
                 <td>-</td>
                 <td>-</td>
                 <td class="text-success">{{ $totals['store_stock'] ?? '0' }}</td>
+                <td>-</td>
+                <td>-</td>
             </tr>
         </tfoot>
     @endif

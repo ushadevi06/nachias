@@ -625,19 +625,19 @@
                                 </button>
                             </div>
 
-                            <div class="table-responsive">
-                                <table class="table" id="production-stages-table">
+                            <div class="table-responsive text-nowrap">
+                                <table class="table align-middle" id="production-stages-table">
                                     <thead class="table-light">
                                         <tr>
-                                            <th>Stage *</th>
-                                            <th>Issue Unit (Plant) *</th>
-                                            <th>Rate *</th>
-                                            <th>Issue Date *</th>
-                                            <th>Deadline Date *</th>
-                                            <th>Inward Date</th>
-                                            <th>Outward Date</th>
-                                            <th>Remarks</th>
-                                            <th>Action</th>
+                                            <th style="min-width: 220px;">Stage *</th>
+                                            <th style="min-width: 200px;">Issue Unit (Plant) *</th>
+                                            <th style="min-width: 105px;">Rate *</th>
+                                            <th style="min-width: 145px;">Issue Date *</th>
+                                            <th style="min-width: 145px;">Deadline Date *</th>
+                                            <th style="min-width: 145px;">Inward Date</th>
+                                            <th style="min-width: 145px;">Outward Date</th>
+                                            <th style="min-width: 200px;">Remarks</th>
+                                            <th style="min-width: 165px;">Action</th>
                                         </tr>
                                     </thead>
                                     <tbody>
